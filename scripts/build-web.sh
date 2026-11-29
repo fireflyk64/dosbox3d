@@ -20,6 +20,8 @@
 #              then only accepts .zip files, not GOG installers)
 #   SKIP_RETROVEGA=1    do not build RetroVega (retrovega/build.sh: Open Watcom
 #              and the art venv); the page then has no built-in game
+#   WC1RE_WEB  a wc1-re checkout's out-web/ (its make modern-web): the
+#              page then flies the Kilrathi Saga in wc1-re's port too
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -192,6 +194,13 @@ mkdir -p "$OUT/so3" && cp "$ROOT/web/so3/so3.json" "$ROOT/web/so3/so3.enc" "$OUT
 # the shareware the page offers to play at once, the archives exactly as their publishers released them (their own
 # VENDOR.DOC lets anyone pass them around unchanged, free of charge): docs/raptor.md, docs/terminalvelocity.md
 mkdir -p "$OUT/demos" && cp "$ROOT"/web/demos/*.zip "$OUT/demos/"
+# wc1-re's port of the Kilrathi Saga, for the program "wc1re" (web/gamefiles.js): the Windows release GOG's 35th
+# Anniversary Edition has beside the DOS game, flown in the same rooms
+if [ -n "${WC1RE_WEB:-}" ]; then
+    cp "$WC1RE_WEB/wc1re.js" "$WC1RE_WEB/wc1re.wasm" "$OUT/"
+else
+    echo "note: no WC1RE_WEB (a wc1-re out-web/); the page will not offer the Kilrathi Saga" >&2
+fi
 if [ -f "$DEPS/inno-build/innoextract.js" ]; then
     cp "$DEPS/inno-build/innoextract.js" "$DEPS/inno-build/innoextract.wasm" "$OUT/"
 else

@@ -67,7 +67,7 @@ function gameDirs(paths, detect) {
 }
 
 self.onmessage = async (ev) => {
-  const { type, blob, detect = [], discs = [] } = ev.data;
+  const { type, blob, detect = [], discs = [], unpack = [] } = ev.data;
   if (type !== "extract") return;
   const log = (line) => self.postMessage({ type: "log", line });
   try {
@@ -103,6 +103,12 @@ self.onmessage = async (ev) => {
     const dirOf = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
     const discGame = paths.some((p) => dirs.includes(dirOf(p)) && withDisc.has(p.slice(p.lastIndexOf("/") + 1).toUpperCase()));
     const big = discGame ? bigFilesOutside(dirs, paths, sizes) : [];
+    // (and what a game takes from elsewhere in the installer: the registry's `unpack`, the Kilrathi Saga beside the
+    // Anniversary Edition's DOS game)
+    if (dirs.length) {
+      const wanted = unpack.map((s) => new RegExp(s, "i"));
+      for (const p of paths) if (wanted.some((r) => r.test(p)) && !big.includes(p)) big.push(p);
+    }
     if (dirs.length) log(`${paths.length} files in the installer: unpacking only ${dirs.join(", ")}${big.length ? ` and ${big.join(", ")}` : ""}`);
     const FS = await run(["--extract", ...common, ...[...dirs, ...big].flatMap((d) => ["--include", "/" + d]), "--output-dir", "/out"], log);
     const files = [];

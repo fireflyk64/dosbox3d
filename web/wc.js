@@ -17,12 +17,17 @@ import { initTouch } from "./touch.js";
 import { initVoice } from "./voice.js";
 import { loadSo3 } from "./so3.js";
 import { readZip, extractInstaller, looksLikeInstaller, identifyGame, installFiles, expandSplitZips, expandInnerZips, expandCdImages, ISO_LAYOUTS,
-         saveGame, loadGames, forgetGame, totalSize, gameById, gameByTag, programsIn, knownBuild, legacyOf, legacyAdvice, GAMES } from "./gamefiles.js";
+         saveGame, loadGames, forgetGame, totalSize, gameById, gameByTag, programsIn, knownBuild, legacyOf, legacyAdvice, GAMES,
+         missingEngines } from "./gamefiles.js";
 import { newRoomCode, normalizeCode, roomTag, GAME_TAGS, MAX_CHARS, CALLSIGNS, pickCallsign, givesWay, sameName } from "./chatfilter.js";
 import { initHall, OTHER_SERVER, serverDown } from "./hall.js";
 import { createSetProvider, readTarGz } from "./rvsets.js";
 import { buildFields, compareBuild, RELOAD_HOW } from "./build.js";
 import { zipStore, isZip } from "./savezip.js";
+
+// wc1-re's port (the Kilrathi Saga's program), where this deployment has it (scripts/build-web.sh, WC1RE_WEB).
+fetch("./wc1re.js", { method: "HEAD" }).then((r) => { if (!r.ok) missingEngines.add("wc1re"); })
+  .catch(() => missingEngines.add("wc1re"));
 
 const $ = (id) => document.getElementById(id);
 const logEl = $("log");
@@ -2883,8 +2888,10 @@ async function start(fromGesture) {
       relay: $("relay").checked,
       verbose: $("verbose").checked,
     };
-    status("Loading the emulator…");
-    const { default: createDOSBox } = await import("./dosbox.js");
+    // (wc1-re's port for its program, the Kilrathi Saga: the same configuration, environment and room as DOSBox's)
+    const wc1re = !!(gameInfo() && gameInfo().engine === "wc1re");
+    status(wc1re ? "Loading wc1-re…" : "Loading the emulator…");
+    const { default: createDOSBox } = await import(wc1re ? "./wc1re.js" : "./dosbox.js");
     // (WCNET_EXIT_STACK: should the game end by itself, its stack goes into the log.)
     const env = { WCNET_LOG: cfg.verbose ? "2" : "1", WCNET_EXIT_STACK: "1", SDL_EMSCRIPTEN_KEYBOARD_ELEMENT: "#canvas" };
     // (A room of one runs the game alone, as it is: soloRoom.)
@@ -3062,7 +3069,14 @@ async function start(fromGesture) {
       + (RENDERER ? `[sdl]\nrenderer=${RENDERER}\n` : "");
     if (conf) { Module.FS.writeFile("/game.conf", conf); args.unshift("-conf", "/game.conf"); }
     if (ipx && game.netCommand) args.push("-c", game.netCommand);
-    Module.callMain([...args, "-c", cmd]);
+    if (wc1re) {
+      // The port reads its game from where it starts: the Kilrathi Saga's files (KS/, gamefiles.js); ?cmd= is its
+      // command line there (WC1's own "Origin ...").
+      Module.FS.chdir(`${GAME_ROOT}/${gameInfo().root}`);
+      Module.callMain((query.get("cmd") || "").split(" ").filter(Boolean));
+    } else {
+      Module.callMain([...args, "-c", cmd]);
+    }
     if (gameInfo() && gameInfo().id === "rv") {
       rvSets.loadManifest().catch((e) => log(`rv/ships.json: ${e.message}`));
       setInterval(() => rvSets.poll(liveFS()), 300);

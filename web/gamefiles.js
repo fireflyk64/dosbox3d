@@ -19,6 +19,9 @@
 // Commander II's): the directory is recognised by the game's own executable
 // and the page lets the player choose among the programs in it
 // (programsIn).
+// `engine`: what runs the program, DOSBox unless it says "wc1re": wc1-re's
+// port of the Kilrathi Saga (https://github.com/neuromancer/wc1-re), built for
+// the browser (wc1re.js), on the Windows release's files.
 // Optional: `campaign`, the missions the host can pick for everybody: the
 // series as the game numbers them, each with a name and its missions (a
 // count, or one note per mission), and how a picked mission reaches the game:
@@ -811,8 +814,19 @@ const armadaMachine = {
 export const GAMES = [
   { id: "wc1", tag: "WC1", title: "Wing Commander", detect: ["WC.EXE"], run: "wc", multiplayer: true,
     build: { para: 0x1231, off: 0x0187, text: "Loading WING COMMANDER" },
+    // GOG's 35th Anniversary Edition has the Kilrathi Saga beside the DOS game (Kilrathi_Saga/): its program, its
+    // game data and its streams (not its videos, which wc1-re does not play) come along as KS/, for wc1re.
+    gather: [{ name: /^WC1\.EXE$/i }, { tree: /(?:^|\/)Kilrathi_Saga\/((?:GAMEDAT|STREAMS)\/[^/]+)$/i, to: "KS/" }],
+    unpack: /(?:^|\/)Kilrathi_Saga\/(?:wc1\.exe|STREAMS\/[^/]+|GAMEDAT\/[^/]+(?<!\.mp4|\.zip))$/i,
     saves: ["GAMEDAT/SAVEGAME.WLD"], cycles: 3630, fps: WC1_FPS, capHull: true, joystick: true, prepare: wc1MusicOnFm,
     pointer: { fromGame: true },
+    campaign: { series: WC1_SERIES, hints: WC1_HINTS } },
+  // The Kilrathi Saga's Windows release (1996), flown by wc1-re's port instead of DOSBox: the same game and the same
+  // rooms (its co-op is the hooks' protocol: https://github.com/fireflyk64/wc1-re-mp), so a pilot here flies with
+  // pilots in DOSBox, and with wc1-re's native port. Its files are the Kilrathi Saga's (KS/, the gather above).
+  { id: "wc1re", tag: "WC1", partOf: "wc1", title: "Wing Commander (the Kilrathi Saga, wc1-re)", short: "Kilrathi Saga",
+    detect: ["WC1.EXE"], engine: "wc1re", root: "KS", run: "", multiplayer: true, fps: WC1_FPS,
+    saves: ["KS/GAMEDAT/SAVEGAME.WLD"],
     campaign: { series: WC1_SERIES, hints: WC1_HINTS } },
   // SM2.EXE is the game's last build, with the Crusade campaign (it can
   // load the other two from a saved game), and keeps its saved games in a
@@ -1033,9 +1047,12 @@ export const gameById = (id) => GAMES.find((g) => g.id === id) || null;
 export const gameByTag = (tag) => GAMES.find((g) => g.tag === tag) || null;
 // The registry's programs in a game directory (its files, paths relative to
 // it): the game itself first, then the add-ons that came with it.
+// The engines this deployment of the page lacks (web/wc.js: no wc1re.js beside it): their programs are not offered.
+export const missingEngines = new Set();
 export function programsIn(files) {
   const top = new Set(files.filter((f) => !f.path.includes("/")).map((f) => f.path.toUpperCase()));
-  return GAMES.filter((g) => g.detect.some((d) => top.has(d))).sort((a, b) => (a.partOf ? 1 : 0) - (b.partOf ? 1 : 0));
+  return GAMES.filter((g) => g.detect.some((d) => top.has(d)) && !missingEngines.has(g.engine))
+    .sort((a, b) => (a.partOf ? 1 : 0) - (b.partOf ? 1 : 0));
 }
 
 // Is the game's executable, among a game directory's files, the build the
@@ -1178,6 +1195,7 @@ export function extractInstaller(file, onLog) {
   const blob = file instanceof Blob ? file : new Blob([file]);
   const detect = [...new Set(GAMES.filter((g) => !g.partOf).flatMap((g) => g.detect))];
   const discs = [...new Set(GAMES.filter((g) => g.disc).flatMap((g) => g.detect))];
+  const unpack = GAMES.filter((g) => g.unpack).map((g) => g.unpack.source);
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./inno-worker.js", import.meta.url), { type: "module" });
     worker.onmessage = (ev) => {
@@ -1187,7 +1205,7 @@ export function extractInstaller(file, onLog) {
       else if (m.type === "error") { worker.terminate(); reject(new Error(m.message)); }
     };
     worker.onerror = (e) => { worker.terminate(); reject(new Error("installer extraction failed: " + (e.message || e))); };
-    worker.postMessage({ type: "extract", blob, detect, discs });
+    worker.postMessage({ type: "extract", blob, detect, discs, unpack });
   });
 }
 
@@ -1296,9 +1314,9 @@ function gatherFiles(game, root, all, gameFiles) {
     const parts = f.path.split("/");
     if (parts.slice(0, -1).some((d) => JUNK_DIRS.has(d.toLowerCase()))) continue;
     const name = base(f.path);
-    const rule = rules.find((r) => r.name.test(name));
+    const rule = rules.find((r) => (r.tree ? r.tree.test(f.path) : r.name.test(name)));
     if (!rule) continue;
-    const to = (rule.to || "") + name;
+    const to = (rule.to || "") + (rule.tree ? rule.tree.exec(f.path)[1] : name);
     if (have.has(to.toUpperCase())) continue;
     const was = picked.get(to.toUpperCase());
     if (!was || better(f.path, was.from)) picked.set(to.toUpperCase(), { to, from: f.path, data: f.data });
