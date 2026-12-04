@@ -124,6 +124,7 @@ void wc3_missile_counts(unsigned *sent, unsigned *made);
 // The campaign: the story flags' fingerprint; the host's game saved in slot 99 (done: the save's and the index's bytes,
 // read from C:); a guest's game loading the host's (the files written to C:, load(99) at the room's frame).
 Bit32u wc3_flags_hash();
+Bit32u wc3_code_hash(Bit32u index); // the room's gameflow code from its start through the end of the code at index
 void wc3_save_campaign(void (*done)(bool ok, const std::string &save, const std::string &index));
 bool wc3_load_campaign(const std::string &save, const std::string &index);
 

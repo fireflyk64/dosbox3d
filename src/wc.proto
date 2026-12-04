@@ -1016,6 +1016,8 @@ message Wc3Follow {
     optional uint32 index = 4;
     optional uint32 flags_hash = 5;     // the host's story flags as the click found them: a guest at another point of
                                         // the story drops it (and takes the host's campaign instead)
+    optional uint32 code_hash = 6;      // (WC3) the room's gameflow code through the end of the hotspot's: a talk sets
+                                        // flags (Rachel's first: flag 10) but never this, so a guest compares this one
 }
 
 // Wing Commander IV: the host's choice in a scene (the value the scene player gave the gameflow), in order from 1 per

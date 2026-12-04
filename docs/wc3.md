@@ -85,6 +85,20 @@ The host's clicks on Flight Control's briefing and flight deck and any choice in
 there are swallowed.  Verified natively (`scripts/wc3net-duo.sh`): the guest, left in the hangar, walked to Flight
 Control, saw the briefing, took Hobbes and went to the flight deck with the host.
 
+A follow is for the guest's point of the story when the room's gameflow code from its start through the end
+(0xFACE7FFF) of the hotspot's code is the host's (Wc3Follow.code_hash; only that far: the buffer's tail is what earlier
+rooms left).  The story flags are not compared there: a talk sets them (Rachel's first, in Flight Control, sets flag
+10), and a host that had talked to her had its "Fly MISSION" dropped by every guest that had not (the guest then stood
+in Flight Control with its own launch swallowed until the host was back).  WC4, whose guests follow every click, still
+compares the flags.
+
+A guest that comes in late (or again, its page reloaded) is sent the host's follows since its last flight (the
+briefing, the wingman, the launch; at most 8, kept by a host alone too, the trip ended by the host's first room after
+a flight) and is led through them as the others were.  While the host flies, for whatever reason (the user's rule),
+a guest's own clicks on the briefing, the wingman and "Fly MISSION" are its own: it can make its way to the launch and
+join the host in space (a follow of the same hotspot still waiting is dropped as done; WC3_NOTRIP=1 on the host
+sends no trip, to test that way).
+
 ## 5. Flying together (first stage)
 
 Each space object is updated once a frame by 0x3315C (`[esp+4]` the object's name record; ESI after the prologue):

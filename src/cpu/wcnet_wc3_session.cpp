@@ -10,7 +10,10 @@
  *  gump and code index go to the guests (Wc3Follow), in order; a guest whose gameflow is idle in that room runs the
  *  same code (the briefing plays, the same wingman is chosen, the launch), one brought to Flight Control first when it
  *  stands elsewhere.  A guest's own clicks on those hotspots are swallowed while the host is there (alone it plays as
- *  the game always did).
+ *  the game always did).  A follow is for the same point of the story when the room's gameflow code through the
+ *  hotspot's is the host's (a talk, Rachel's, sets flags but changes no code).  A guest that comes in late (or again)
+ *  is sent the host's follows since its last flight (kept by the host alone too).  While the host flies, for whatever
+ *  reason, a guest's own clicks there are its own: it can make its way to the launch and join the host in space.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +45,7 @@ enum {
     kStateEveryMs = 100,
     kStaleMs = 1500,
     kMaxFollows = 16,               // (a list has a cap: follows not yet taken)
+    kMaxTrip = 8,                   // (the host's follows since its last flight, for a guest that comes in late: capped)
     kRoomMoveEveryMs = 4000,        // a guest brought to Flight Control: the poke again no sooner than this
 };
 
@@ -79,7 +83,7 @@ struct Net {
     }
 };
 
-struct Follow { Bit32u serial; int room, gump; Bit32u index; Bit32u flags; bool hasFlags; };
+struct Follow { Bit32u serial; int room, gump; Bit32u index; Bit32u flags; bool hasFlags; Bit32u code; bool hasCode; };
 
 Net *g_net = NULL;
 double g_nextTryMs = 0, g_pollAt = 0, g_stateAt = -1e9, g_noticeAt = -1;
@@ -93,6 +97,10 @@ Bit32u g_choiceTaken = 0;           // (a guest's) the last one taken
 std::map<Bit32u, int> g_choices;    // (a guest's) the host's not taken yet, by serial
 double g_choiceWaitSince = 0;       // (a guest's) waiting for the host's next since then (emulated ms), 0 not
 bool g_followRunning = false;       // (a guest's) a follow's code queued or under way
+std::deque<Follow> g_trip;          // (the host's) its follows since its last flight: a guest that comes in is sent them
+bool g_tripFlown = false;           // (the host's) flown since the trip began: its next room ends it
+bool g_storyElsewhere = false;      // (a guest's) a follow found us at another point of the story: the campaign wanted
+double g_ownWayNoticeAt = -1e9;     // (a guest's) told that the launch is ours to make (the host flying)
 double g_roomMoveAt = -1e9;
 // the campaign: (the host's) a save under way, its serial; (a guest's) the host's save to load
 bool g_saveRunning = false;
@@ -305,6 +313,20 @@ void handle(Peer *p, NetworkMessage &msg) {
             reply.mutable_wc3_hello()->set_seats((Bit32u)g_net->seats);
             reply.mutable_wc3_hello()->set_choice_serial(g_choiceSerial);
             p->conn.send(reply);
+            // (the briefing, the wingman and the launch it missed: its game follows them as the others' did)
+            for (size_t i = 0; i < g_trip.size() && !getenv("WC3_NOTRIP"); i++) {     // (WC3_NOTRIP=1: a test's)
+                NetworkMessage out;
+                Wc3Follow *f = out.mutable_wc3_follow();
+                f->set_serial(g_trip[i].serial);
+                f->set_room(g_trip[i].room);
+                f->set_gump(g_trip[i].gump);
+                f->set_index(g_trip[i].index);
+                if (g_trip[i].hasFlags) f->set_flags_hash(g_trip[i].flags);
+                if (g_trip[i].hasCode) f->set_code_hash(g_trip[i].code);
+                p->conn.send(out);
+            }
+            if (!g_trip.empty() && !getenv("WC3_NOTRIP")) wclog(1, "WC3: %s sent our %u follows since our last flight", h.callsign().c_str(),
+                                       (unsigned)g_trip.size());
             char line[160];
             snprintf(line, sizeof(line), "%s joined as pilot %d of %d", p->callsign.c_str(), player + 1, g_net->seats);
             notice(line);
@@ -492,7 +514,8 @@ void handle(Peer *p, NetworkMessage &msg) {
             wclog(1, "WC3: follows waiting past %d: the oldest dropped", (int)kMaxFollows);
             g_follows.pop_front();
         }
-        Follow fl = { f.serial(), f.room(), f.gump(), f.index(), f.flags_hash(), f.has_flags_hash() };
+        Follow fl = { f.serial(), f.room(), f.gump(), f.index(), f.flags_hash(), f.has_flags_hash(), f.code_hash(),
+                      f.has_code_hash() };
         g_follows.push_back(fl);
         wclog(1, "WC3: the host ran gump %d's code (index %u) in room %d: to follow (serial %u)", fl.gump,
               (unsigned)fl.index, fl.room, (unsigned)fl.serial);
@@ -628,6 +651,14 @@ bool follow_before(int serial) {
     return false;
 }
 
+// (a guest's, WC3) the host flies, for whatever reason (the user's rule, 2026-12-04): the briefing, the wingman and the
+// launch are ours to click too, and we join it in space (its follows still lead us if we have some)
+bool own_way() {
+    if (!g_net || g_net->host || wc3_follow_all()) return false;
+    const Remote &h = g_net->remotes[0];
+    return h.known && PIC_FullIndex() - h.at < kStaleMs && h.inFlight;
+}
+
 // (a guest's) the host's next follow taken when our gameflow is idle where it can be
 void follow_think(double now) {
     if (g_net->host || g_followRunning) return;
@@ -641,23 +672,34 @@ void follow_think(double now) {
             while (!g_choices.empty() && g_choices.begin()->first <= g_choiceTaken) g_choices.erase(g_choices.begin());
         }
         if (wc3_load_campaign(g_saveIn.save(), g_saveIn.index())) notice("Taking " + g_net->remotes[0].callsign + "'s campaign");
+        g_storyElsewhere = false;
         return;
     }
     if (g_follows.empty()) return;
     if (!wc3_room_idle()) return;
     const Follow &f = g_follows.front();
     const int room = wc3_room();
-    if (room == f.room && f.hasFlags && f.flags != wc3_flags_hash()) {
-        // (we are at another point of the story than the host was: its campaign taken instead, the host sends it.
-        // Compared only in the follow's room: the host's flags were read there, after the room's own entry code, which
-        // sets some (the briefing's end to the wingman room: a second between, the flags not yet the host's))
-        wclog(1, "WC3: the host's follow %u is for another point of the story (flags %08x, ours %08x): dropped, the "
-                 "host's campaign wanted", (unsigned)f.serial, (unsigned)f.flags, (unsigned)wc3_flags_hash());
+    // (another point of the story than the host's: its campaign taken instead, the host sends it.  WC3 compares the
+    // room's code (flags differ after a talk only one of us had: Rachel's sets flag 10); WC4, whose guests follow every
+    // click, the flags.  Compared only in the follow's room: the host's were read there, after the room's own entry
+    // code, which sets some flags (the briefing's end to the wingman room: a second between, the flags not yet the
+    // host's))
+    const bool byCode = !wc3_follow_all() && f.hasCode;
+    const Bit32u ours = room == f.room ? (byCode ? wc3_code_hash(f.index) : wc3_flags_hash()) : 0;
+    if (room == f.room && (byCode || f.hasFlags) && ours != (byCode ? f.code : f.flags)) {
+        wclog(1, "WC3: the host's follow %u is for another point of the story (%s %08x, ours %08x): dropped, the "
+                 "host's campaign wanted", (unsigned)f.serial, byCode ? "code" : "flags", (unsigned)(byCode ? f.code : f.flags),
+              (unsigned)ours);
         g_follows.clear();
+        g_storyElsewhere = true;
         return;
     }
+    if (room == f.room && byCode && f.hasFlags && f.flags != wc3_flags_hash())
+        wclog(1, "WC3: the host's follow %u: the same code, other flags (%08x, ours %08x: a talk): followed",
+              (unsigned)f.serial, (unsigned)f.flags, (unsigned)wc3_flags_hash());
     if (room == f.room) {
         g_followRunning = true;
+        g_storyElsewhere = false;
         wc3_run_gump_code(f.index, follow_before, follow_done, (int)f.serial);
         wclog(1, "WC3: following the host: gump %d's code (index %u) in room %d", f.gump, (unsigned)f.index, f.room);
         if (f.room == kWc3RoomFlightControl && f.gump == kWc3GumpBriefing) notice("Following " + g_net->remotes[0].callsign + " into the briefing");
@@ -665,7 +707,8 @@ void follow_think(double now) {
     } else if (f.room == kWc3RoomFlightControl && now - g_roomMoveAt >= kRoomMoveEveryMs) {
         g_roomMoveAt = now;
         wc3_go_flight_control();
-        notice(g_net->remotes[0].callsign + " is going to the briefing: to Flight Control");
+        notice(g_net->remotes[0].inFlight ? "Catching up with " + g_net->remotes[0].callsign + ": to Flight Control"
+                                          : g_net->remotes[0].callsign + " is going to the briefing: to Flight Control");
     }
 }
 
@@ -901,6 +944,13 @@ void wc3_session_tick() {
         }
         follow_think(now);
         campaign_think(now);
+        if (g_net->host) {
+            if (wc3_in_flight()) g_tripFlown = true;
+            else if (g_tripFlown && wc3_room_idle()) {
+                g_tripFlown = false;
+                g_trip.clear();         // (back from the flight: the next trip's follows from its briefing on)
+            }
+        }
     }
     if (now - g_stateAt >= kStateEveryMs) send_state(now);
     flight_tick(now);
@@ -919,6 +969,9 @@ void wc3_session_shutdown() {
     g_tried = false;
     g_follows.clear();
     g_followRunning = false;
+    g_storyElsewhere = false;
+    g_trip.clear();
+    g_tripFlown = false;
     g_choices.clear();
     g_choiceSerial = g_choiceTaken = 0;
     g_choiceWaitSince = 0;
@@ -1052,14 +1105,32 @@ void wc3_session_notice_autopilot() {
 }
 
 bool wc3_session_gump(int room, int gump, Bit32u index) {
-    if (!g_net || !others()) return false;
+    // (alone, the host still keeps its WC3 trip: a guest that comes in after its launch is sent it)
+    if (!g_net || (!others() && !(g_net->host && !wc3_follow_all()))) return false;
     const bool follows = wc3_follow_all() ||
                          (room == kWc3RoomFlightControl && (gump == kWc3GumpBriefing || gump == kWc3GumpFlightDeck)) ||
                          room == kWc3RoomWingman;
     if (!follows) return false;
     if (!g_net->host) {
-        notice(wc3_follow_all() ? g_net->remotes[0].callsign + " leads the way: you follow"
-                                : "The briefing and the launch are " + g_net->remotes[0].callsign + "'s: you follow");
+        const std::string &lead = g_net->remotes[0].callsign;
+        if (own_way()) {
+            if (PIC_FullIndex() - g_ownWayNoticeAt > 20000) {
+                g_ownWayNoticeAt = PIC_FullIndex();
+                notice(lead + " is flying: the briefing and the launch are yours, you join " + lead + " in space");
+            }
+            // (a follow of the same hotspot still waiting: done by us now)
+            for (size_t i = 0; i < g_follows.size();) {
+                if (g_follows[i].room != room || g_follows[i].gump != gump) { i++; continue; }
+                g_followTaken = std::max(g_followTaken, g_follows[i].serial);
+                g_follows.erase(g_follows.begin() + (long)i);
+            }
+            wclog(1, "WC3: gump %d's code (index %u) in room %d: ours (the host flying)", gump, (unsigned)index, room);
+            return false;               // (the game's own)
+        }
+        if (wc3_follow_all()) notice(lead + " leads the way: you follow");
+        else if (g_storyElsewhere) notice(lead + "'s game is at another point of the story: theirs comes to you " +
+                                          (g_net->remotes[0].inFlight ? "when they are back from flying" : "in a moment"));
+        else notice("The briefing and the launch are " + lead + "'s: you follow");
         return true;                    // (swallowed)
     }
     NetworkMessage msg;
@@ -1069,9 +1140,15 @@ bool wc3_session_gump(int room, int gump, Bit32u index) {
     f->set_gump(gump);
     f->set_index(index);
     f->set_flags_hash(wc3_flags_hash());
+    if (!wc3_follow_all()) {
+        f->set_code_hash(wc3_code_hash(index));
+        Follow fl = { g_followSerial, room, gump, index, f->flags_hash(), true, f->code_hash(), true };
+        if (g_trip.size() >= kMaxTrip) g_trip.pop_front();
+        g_trip.push_back(fl);
+    }
     send_all(msg, false);
-    wclog(1, "WC3: gump %d's code (index %u) in room %d: the guests follow (serial %u)", gump, (unsigned)index, room,
-          (unsigned)g_followSerial);
+    wclog(1, "WC3: gump %d's code (index %u) in room %d: the guests follow (serial %u%s)", gump, (unsigned)index, room,
+          (unsigned)g_followSerial, others() ? "" : "; none here yet: kept for one that comes");
     return false;
 }
 

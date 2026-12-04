@@ -6,7 +6,11 @@
 // wingman's choice and the flight deck, launched when the host did, each flies the other as its wingman (positions
 // from reports).  Voice (VOICE=0: not): both pages opt in before Fly (Chrome's fake microphone) and, the games
 // flying, the voice links are up both ways with sound coming in.  PAGES=3: a third pilot too (a ship made for it on
-// each of the others' games, docs/wc3.md 5.6).  The canvases every 10 s in SHOT_DIR.  Ends "WC3 DUO OK".
+// each of the others' games, docs/wc3.md 5.6).  LATE=1: the host talks to Rachel before the flight deck (her first
+// talk sets a story flag the guest has not got) and the guest's page is reloaded once the host has launched: the host
+// sends it its briefing, wingman and launch, the guest follows them (the same room code, other flags) and joins it in
+// space (the autopilots made after it; no Darkets, missile or landing checked).  The canvases every 10 s in SHOT_DIR.
+// Ends "WC3 DUO OK".
 //
 //   node scripts/web-wc3duo.mjs PAGE_URL LOBBY_URL ROOM [seconds]
 //   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, USER_DATA (the profile), HOST_EXTRA, GUEST_EXTRA, PAGE_ENV
@@ -15,11 +19,14 @@ import path from "node:path";
 import fs from "node:fs";
 
 const [pageUrl, lobbyUrl, room, secondsArg = "290"] = process.argv.slice(2);
+const LATE = process.env.LATE === "1";
+// (LATE: Rachel at 0.1:0.6 after the wingman, her talk to about 95 s; the flight deck at 110, the launch at 150)
 const route = "6:esc,10:esc,15:!mouse=0.5:0.9,16:!button=0:1,16.2:!button=0:0,27:!mouse=0.12:0.45,27.5:!button=0:1,"
-  + "27.7:!button=0:0,32:esc,34:esc,37:!mouse=0.12:0.46,37.5:!button=0:1,37.7:!button=0:0,52:!mouse=0.96:0.5,"
-  + "52.5:!button=0:1,52.7:!button=0:0,92:a";
-const hostScript = [route, process.env.HOST_EXTRA || "115:a,130:!say=Form_on_me,200:!w3status=2"].filter(Boolean).join(",");
-const guestScript = ["6:esc,10:esc,44:esc,46:esc", process.env.GUEST_EXTRA || "170:!w3near=Darket#1:20000,172:!w3launch=Darket#1,180:!w3launch=Darket#1"].filter(Boolean).join(",");
+  + "27.7:!button=0:0,32:esc,34:esc,37:!mouse=0.12:0.46,37.5:!button=0:1,37.7:!button=0:0,"
+  + (LATE ? "50:!mouse=0.1:0.6,50.5:!button=0:1,50.7:!button=0:0,110:!mouse=0.96:0.5,110.5:!button=0:1,110.7:!button=0:0,150:a"
+          : "52:!mouse=0.96:0.5,52.5:!button=0:1,52.7:!button=0:0,92:a");
+const hostScript = [route, process.env.HOST_EXTRA || (LATE ? "175:a" : "115:a,130:!say=Form_on_me,200:!w3status=2")].filter(Boolean).join(",");
+const guestScript = ["6:esc,10:esc,44:esc,46:esc", process.env.GUEST_EXTRA || (LATE ? "" : "170:!w3near=Darket#1:20000,172:!w3launch=Darket#1,180:!w3launch=Darket#1")].filter(Boolean).join(",");
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
 const shotDir = process.env.SHOT_DIR || ".";
@@ -91,11 +98,25 @@ await new Promise((r) => setTimeout(r, 2000));
 for (const p of pages.slice(1)) if (await p.page.$eval("#fly", (b) => !b.disabled)) await p.page.click("#fly");
 const seconds = Number(secondsArg);
 let voiceSeen = null;
+let reloaded = false;
 for (let t = 10; t <= seconds; t += 10) {
   await new Promise((r) => setTimeout(r, 10000));
+  if (LATE && !reloaded && host.logs.some((l) => /wc3: launched/.test(l))) {
+    // (the user's case: the guest's page reloaded with the host already in space; its game starts again and joins)
+    reloaded = true;
+    console.log(`${stamp()} [guest] the page reloaded (the host has launched)`);
+    guest.logs.length = 0;
+    await guest.page.reload();
+    await guest.page.waitForTimeout(5000);
+    if (await guest.page.inputValue("#program") !== "wc3") await guest.page.selectOption("#program", "wc3").catch(() => {});
+    await guest.page.waitForFunction(() => document.getElementById("roster").children.length >= 2, null, { timeout: 60000 }).catch(() => {});
+    await guest.page.evaluate(() => { const b = document.getElementById("fullStart"); if (b && b.checked) b.click(); });
+    if (VOICE) await guest.page.selectOption("#voice", "on").catch(() => {});
+    if (await guest.page.$eval("#fly", (b) => !b.disabled)) await guest.page.click("#fly");
+  }
   for (const p of pages) await p.page.locator("#canvas").screenshot({ path: path.join(shotDir, `duo-${p.who}-${t}.png`) }).catch(() => {});
   // (the voice, once both games fly: the links up both ways, sound coming in)
-  if (VOICE && !voiceSeen && t >= 150) {
+  if (VOICE && !voiceSeen && t >= 150 && (!LATE || (reloaded && guest.logs.some((l) => /wc3: launched/.test(l))))) {
     const seen = [];
     for (const p of pages) {
       const links = await p.page.evaluate(() => window.__wcVoiceLinks()).catch(() => ({}));
@@ -112,17 +133,24 @@ for (let t = 10; t <= seconds; t += 10) {
 const has = (p, re) => p.logs.some((l) => re.test(l));
 check(has(host, /WC3: HOST at room/), "host: the room's host");
 check(has(host, /GUESTCHEAT joined as pilot \d/), "host: the guest joined");
+if (LATE) {
+  check(reloaded, "guest: the page reloaded once the host had launched");
+  check(has(host, /GUESTCHEAT sent our 3 follows since our last flight/), "host: the reloaded guest sent its briefing, wingman and launch");
+  check(has(guest, /WC3: the host's follow 3: the same code, other flags/), "guest: the launch followed though the host had talked to Rachel");
+}
 check(has(guest, /WC3: following the host: gump 4's code/), "guest: followed the host into the briefing");
 check(has(guest, /WC3: following the host: gump 5's code/), "guest: took the wingman the host chose");
 check(has(guest, /WC3: following the host: gump 19's code/), "guest: followed the host to the flight deck");
 check(has(host, /wc3: launched/) && has(guest, /wc3: launched/), "both launched");
 check(has(guest, /HOSTCHEAT launched: launching/), "guest: launched when the host did");
 check(has(guest, /WC3: our autopilot \(2 of the host's 2\)/), "guest: made the host's autopilot (the launch and nav 1)");
-check(has(guest, /wc3: object [0-9a-f]+ Darket#1/) && has(host, /wc3: object [0-9a-f]+ Darket#1/), "both: the same two Darkets at nav 1");
-check(has(guest, /WC3: HOSTCHEAT: Form on me/), "guest: the host's line on its screen (the comms prompt's channel)");
-check(has(guest, /wc3: our IRMISS missile at Darket#1: told/) && has(host, /wc3: @\d's IRMISS missile launched here at Darket#1/),
-  "host: the guest's missile launched from its ship there, at the same Darket (an IRMISS: the hardpoint given them)");
-check(has(guest, /wc3: the flight ended as landed/), "guest: landed when the host did");
+if (!LATE) {
+  check(has(guest, /wc3: object [0-9a-f]+ Darket#1/) && has(host, /wc3: object [0-9a-f]+ Darket#1/), "both: the same two Darkets at nav 1");
+  check(has(guest, /WC3: HOSTCHEAT: Form on me/), "guest: the host's line on its screen (the comms prompt's channel)");
+  check(has(guest, /wc3: our IRMISS missile at Darket#1: told/) && has(host, /wc3: @\d's IRMISS missile launched here at Darket#1/),
+    "host: the guest's missile launched from its ship there, at the same Darket (an IRMISS: the hardpoint given them)");
+  check(has(guest, /wc3: the flight ended as landed/), "guest: landed when the host did");
+}
 const flights = (p) => p.logs.filter((l) => /WC3 flight:/.test(l));
 check(flights(host).length > 3 && flights(guest).length > 3, `both: each other's ship flown from reports (${flights(host).length} / ${flights(guest).length} lines)`);
 if (VOICE) {

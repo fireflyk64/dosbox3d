@@ -1921,6 +1921,20 @@ Bit32u wc3_flags_hash() {
     return h;
 }
 
+// The room's gameflow code (it begins with the room's head) from its start through the end (0xFACE7FFF) of the code at
+// index: the same at the same point of the story on every machine, whatever was talked about there (a talk sets flags,
+// not code).  Only that much: the buffer's tail past the room's code is what earlier rooms left.
+Bit32u wc3_code_hash(Bit32u index) {
+    Bit32u h = 2166136261u;
+    if (!g_found || !kGfCode || index >= 0x1200) return 0;
+    for (Bit32u i = 0; i < 0x1200; i++) {
+        const Bit32u v = wc3_r32(kGfCode + 4 * i);
+        for (int b = 0; b < 4; b++) { h ^= (v >> (8 * b)) & 0xFF; h *= 16777619u; }
+        if (i >= index && v == 0xFACE7FFFu) break;
+    }
+    return h;
+}
+
 namespace {
 // The drive the game's hard-disk files are on (WC3\WC3.CFG, WC4DVD.EXE: C:), a host directory.
 localDrive *game_drive() {
