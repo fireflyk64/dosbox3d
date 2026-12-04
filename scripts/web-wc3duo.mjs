@@ -26,7 +26,8 @@ const route = "6:esc,10:esc,15:!mouse=0.5:0.9,16:!button=0:1,16.2:!button=0:0,27
   + (LATE ? "50:!mouse=0.1:0.6,50.5:!button=0:1,50.7:!button=0:0,110:!mouse=0.96:0.5,110.5:!button=0:1,110.7:!button=0:0,150:a"
           : "52:!mouse=0.96:0.5,52.5:!button=0:1,52.7:!button=0:0,92:a");
 const hostScript = [route, process.env.HOST_EXTRA || (LATE ? "175:a" : "115:a,130:!say=Form_on_me,200:!w3status=2")].filter(Boolean).join(",");
-const guestScript = ["6:esc,10:esc,44:esc,46:esc", process.env.GUEST_EXTRA || (LATE ? "" : "170:!w3near=Darket#1:20000,172:!w3launch=Darket#1,180:!w3launch=Darket#1")].filter(Boolean).join(",");
+// (the guest also rams the host's ship three times at 150 s: our game must leave that ship's hits to the host's)
+const guestScript = ["6:esc,10:esc,44:esc,46:esc", process.env.GUEST_EXTRA || (LATE ? "" : "150:!w3near=@0:0,152:!w3near=@0:0,154:!w3near=@0:0,170:!w3near=Darket#1:20000,172:!w3launch=Darket#1,180:!w3launch=Darket#1")].filter(Boolean).join(",");
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
 const shotDir = process.env.SHOT_DIR || ".";
@@ -60,6 +61,7 @@ async function openPage(who, script, callsign, makeRoom = 0) {
   u.searchParams.set("env.WCNET_KEYSCRIPT", script);
   u.searchParams.set("env.WCNET_KEYSCRIPT_FROM", "boot");
   u.searchParams.set("env.WCNET_LOG", "2");
+  u.searchParams.set("env.WC3_COLLIDELOG", "1");     // (the hits with a pilot's ship in them, and how each was decided)
   for (const kv of (process.env.PAGE_ENV || "").split(/\s+/).filter(Boolean)) {
     const i = kv.indexOf("=");
     u.searchParams.set("env." + kv.slice(0, i), kv.slice(i + 1));
@@ -151,6 +153,10 @@ if (!LATE) {
     "host: the guest's missile launched from its ship there, at the same Darket (an IRMISS: the hardpoint given them)");
   check(has(guest, /wc3: the flight ended as landed/), "guest: landed when the host did");
 }
+if (!LATE && !process.env.GUEST_EXTRA) {
+  check(has(guest, /wc3 collide\(\w+ HOBBES, \w+ PLAYER\): skipped/), "guest: rammed the host's ship, the hit on it left to the host's game");
+}
+check(!pages.some((p) => has(p, /WC3 SYNC/)), "no ship blown up by a game not its owner's (WC3 SYNC)");
 const flights = (p) => p.logs.filter((l) => /WC3 flight:/.test(l));
 check(flights(host).length > 3 && flights(guest).length > 3, `both: each other's ship flown from reports (${flights(host).length} / ${flights(guest).length} lines)`);
 if (VOICE) {

@@ -164,6 +164,9 @@ struct GameTable {
     Bit32u kMisName, kFnMisLaunch, kScratch;
     int replayClickX, replayClickY; // (thousandths of the screen: the game's Replay chosen with a click there once its
                                 // flight is over: WC4's "Replay the Mission"; 0 the R key in the flight: WC3)
+    // what a hit hurts: WC3's collide(?, ship, other) the ship alone (the game calls it both ways for two ships that
+    // meet); WC4's contact(a, b) both of its objects once the frame's contacts are resolved
+    bool hitsBoth;
 };
 
 // Wing Commander III 1.4 (GOG's): WC3.EXE, MetaWare High C/C++ under Origin's DPMI loader.  The code's first bytes
@@ -361,6 +364,7 @@ GameTable wc4_table() {
     // shapes meet, either order; resolved later: damage, a missile's hits?); one not recorded never hits (WC3's
     // collide skipped)
     t.kFnCollide = 0x412090; t.kCollideFirstArg = 0; t.kCollideShipArg = 1; t.kCollideOtherArg = 2;
+    t.hitsBoth = true;            // (a contact resolved hurts both objects)
     // the autopilot: the A key's command (0x404FA0(0), stdcall): its scene (the camera AUTOPILT) to the next nav point,
     // or at the last with the mission done (the nav map's state 0xFEED00A2) the flight's end ([0x4B39C4] = 2)
     t.kFnAutopilot = 0x404FA0;
@@ -512,6 +516,7 @@ struct Pilot {
     int makeTries;
     double makeAt;
     Copy copy;                          // (its reports smoothed)
+    Bit32u lostRec;                     // (its ship seen blown up here with its pilot alive: told once, the watchdog)
 };
 Pilot g_pilots[kWc3Seats];
 double g_frameAt = -1e9;            // (the gameflow's frame function last entered)
@@ -848,6 +853,12 @@ bool ai_ship(Bit32u rec) {
     return true;
 }
 
+// A ship's hits ours to decide: our own ship; another pilot's ship never (its pilot's game decides, while it reports);
+// an AI ship when we own it; anything else when we are the host.
+int pilot_of(Bit32u rec);
+bool pilot_fresh(int seat);
+bool hit_ours(Bit32u rec);
+
 // A ship dying (blown up, its death under way); false where the game's mark is not known yet.
 bool ship_dying(Bit32u rec) { return kObjDying && wc3_r8(rec + kObjDying) != 0; }
 
@@ -1021,6 +1032,11 @@ void object_update(Bit32u rec) {
         kill_ship(rec);
         o.dying = true;
         wclog(1, "wc3: %s blown up (its owner's)", id_of(o).c_str());
+    } else if (dying && !o.dying) {
+        // (the watchdog: our copy of another's ship blown up by our own game, its owner having said nothing -- a hit
+        // decided here that was not ours to decide; the ships no longer agree)
+        o.dying = true;
+        wclog(0, "WC3 SYNC: %s blown up here by our game, not by its owner (seat %d)", id_of(o).c_str(), owner_of_id(id_of(o)));
     }
 }
 
@@ -1293,6 +1309,14 @@ bool pilot_fresh(int seat) {
     if (seat < 0 || seat >= kWc3Seats) return false;
     const Pilot &p = g_pilots[seat];
     return p.known && wc3_session_active() && PIC_FullIndex() - p.at < 2000 && !p.dead;
+}
+
+bool hit_ours(Bit32u rec) {
+    if (rec == wc3_r32(kPlayerShip)) return true;
+    const int pilot = pilot_of(rec);
+    if (pilot >= 0) return !(pilot_fresh(pilot) || g_pilots[pilot].made);     // (a pilot gone: the game's wingman again)
+    if (ai_ship(rec)) return owner_of(rec) == self_seat();
+    return wc3_session_host();
 }
 
 // (a pilot's ship: where its reports have it now, smoothed)
@@ -2073,10 +2097,15 @@ void wc3_check_hooks(Bit32u eip) {
         return;
     }
     if (eip == kFnCollide) {
-        // a ship hit: only its own machine's game decides (the guests' ships theirs, the AI's the host's).  (WC4's is a
-        // contact of two objects in either order: the ship the one of them that is a flight's ship.)
-        Bit32u ship = entry_arg(kFnCollide, kCollideShipArg), otherObj = entry_arg(kFnCollide, kCollideOtherArg);
-        if ((!g_objects.count(ship) && g_objects.count(otherObj)) || otherObj == wc3_r32(kPlayerShip)) std::swap(ship, otherObj);
+        // a ship hit: only its own machine's game decides (the guests' ships theirs, the AI's their owners').  WC3's
+        // collide hurts its ship argument alone (two ships that meet: called both ways, each machine runs the one for
+        // its own ship); WC4's contact hurts both objects, so it is run only where every ship in it is ours.  (Before:
+        // the hit of a ship on ours was decided as ours, and the other pilot's ship or another's AI ship took the
+        // damage here: rammed, the other pilot "ejected" on our screen alone.)
+        const Bit32u a1 = entry_arg(kFnCollide, kCollideShipArg), a2 = entry_arg(kFnCollide, kCollideOtherArg);
+        const Bit32u player = wc3_r32(kPlayerShip);
+        Bit32u ship = a1, otherObj = a2;
+        if (g_t->hitsBoth && ((!g_objects.count(ship) && g_objects.count(otherObj)) || otherObj == player)) std::swap(ship, otherObj);
         {
             const Msl *m = msl_of(otherObj);     // (a missile's copy not ours to decide hits nothing)
             if (!m) m = msl_of(ship);
@@ -2094,18 +2123,19 @@ void wc3_check_hooks(Bit32u eip) {
                 }
             }
         }
-        if (ship == wc3_r32(kPlayerShip) && wc3_cheat()) {
+        if (ship == player && wc3_cheat()) {
             skip_function(eip, 0);       // (the CHEAT callsign)
             return;
         }
         // (a pilot's ship: its pilot's game; an AI's: its owner's; anything else: the host's)
-        const int pilot = pilot_of(ship);
-        const bool elsewhere = ship == wc3_r32(kPlayerShip) ? false
-            : pilot >= 0 ? (pilot_fresh(pilot) || g_pilots[pilot].made)
-            : ai_ship(ship) ? owner_of(ship) != self_seat()
-            : !wc3_session_host();
-        if (wc3_session_active() && wc3_flying() && !g_saved.active && elsewhere) {
-            skip_function(eip, 0);
+        const bool elsewhere = g_t->hitsBoth && g_objects.count(otherObj) ? !hit_ours(ship) || !hit_ours(otherObj)
+                                                                          : !hit_ours(ship);
+        const bool skip = wc3_session_active() && wc3_flying() && !g_saved.active && elsewhere;
+        if (skip) skip_function(eip, 0);
+        if (getenv("WC3_COLLIDELOG") && (pilot_of(a1) >= 0 || pilot_of(a2) >= 0 || a1 == player || a2 == player)) {
+            // (research: a hit with a pilot's ship in it: the game's arguments, the decision)
+            wclog(1, "wc3 collide(%06x %s, %06x %s): %s (t=%.2f)", (unsigned)a1, object_name(a1).c_str(), (unsigned)a2,
+                  object_name(a2).c_str(), skip ? "skipped" : "run", PIC_FullIndex() / 1000.0);
         }
         return;
     }
@@ -2160,6 +2190,12 @@ void wc3_check_hooks(Bit32u eip) {
             return;
         }
         const int pilot = pilot_of(reg_esi);
+        if (pilot >= 0 && pilot_fresh(pilot) && ship_dying(reg_esi) && g_pilots[pilot].lostRec != reg_esi) {
+            // (the watchdog: the other pilot's ship blown up by our game while its pilot flies on)
+            g_pilots[pilot].lostRec = reg_esi;
+            wclog(0, "WC3 SYNC: pilot %d's ship (%s) blown up here by our game while its pilot flies on", pilot + 1,
+                  object_name(reg_esi).c_str());
+        }
         if (pilot >= 0) {
             if (pilot_fresh(pilot) && !ship_dying(reg_esi)) {
                 apply_pilot(pilot, reg_esi);

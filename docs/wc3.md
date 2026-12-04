@@ -143,6 +143,15 @@ to the guests (Wc3Dead: their copy blown up the game's way, at once or as it spa
 report (`dead`: the other's copy of its ship blown up).  The CHEAT callsign (Wing Commander 1's test aid: a callsign
 with CHEAT in it takes no damage) skips collide for our own ship.
 
+collide hurts its ship argument alone; two ships that meet are each given theirs (the game calls it both ways, and
+every frame they touch: in the bay the player and the Victory).  So each machine runs the call for its own ship and
+skips the other's: rammed, each pilot's ship takes its damage on its own machine and the other's copy of it none.
+(Until 2026-12-04 the decision followed WC4's either-way contact: a hit with our ship as the other object was ours,
+and the guest's game hurt its copy of the host's ship: the user's playtest, the guest clipped Hobbes, "Hobbes said
+he was ejecting", the rest of the mission out of step.)  `WC3_COLLIDELOG=1` logs every hit with a pilot's ship in it
+and its decision.  A watchdog logs `WC3 SYNC: ...` when our game blows up a copy of another machine's ship (an AI ship
+its owner has not told dead, or a pilot's ship while its pilot flies on): the browser tests check for none.
+
 The autopilot (0x25458, called by the player's command handler 0x250A4 for commands 0xFEED00A5-A7; the bay's launch
 is one too) is the host's: each of the host's counts (`Wc3Pilot.autopilots`), a guest presses A until its game has made
 as many (once launched; its own presses are held: "the autopilot is the host's").  The flight's status 0xE4638 (1

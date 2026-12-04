@@ -111,8 +111,11 @@ WC4's entries (all checked natively with `scripts/wc4net-duo.sh`, two machines o
   Each machine's missiles are launched on the others' at the same target (the pirates by name, a pilot as @seat); a
   copy ends with its authority's.
 - Hits: the frame's contacts 0x412090(a, b) (thiscall on [0x4C5238]; two objects whose shapes meet, either order) are
-  WC3's collide: a pilot's ship is hit only on its own machine, the AI's only on the host, a missile's copy hits
-  nothing, the CHEAT callsign's ship never.
+  WC3's collide: a pilot's ship is hit only on its own machine, the AI's only on its owner's, a missile's copy hits
+  nothing, the CHEAT callsign's ship never.  A contact hurts both objects once resolved (the table's hitsBoth), so it
+  is recorded only where every ship in it is ours: two pilots' ships that meet, or a pilot's and another machine's AI
+  ship, hurt neither (before 2026-12-04 a contact with our ship in it was ours, and the guest's clip of Maniac in the
+  simulator's duel hurt its copy of the host's ship: its duel ended there alone).
 - Deaths: a ship's +0x84 set (its update then makes the explosion and counts +0xCC down from 0x300): the host's AI
   ships blown up are blown up on the guests.  The player's own flag [0x4BD1F0] is set only at the end of its ship's
   spin (+0xC0 nonzero: out of control, its brain no longer called) as the flight ends with status 4: each machine

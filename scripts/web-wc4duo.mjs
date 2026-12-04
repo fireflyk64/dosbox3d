@@ -183,6 +183,7 @@ if (!DEATH && !PICK) {
 const flights = (p) => p.logs.filter((l) => /WC3 flight:/.test(l));
 check(flights(host).length > 3 && flights(guest).length > 3, `both: each other's ship flown from reports (${flights(host).length} / ${flights(guest).length} lines)`);
 check(!pages.some((p) => has(p, /W32: (UNIMPLEMENTED|EXCEPTION)/)), "nothing missing, no exception");
+check(!pages.some((p) => has(p, /WC3 SYNC/)), "no ship blown up by a game not its owner's (WC3 SYNC)");
 if (VOICE) {
   check(!!voiceSeen && voiceSeen.every((v) => v.up >= 1 && v.sound >= 1), `voice: the links up with sound coming in while the games fly (${JSON.stringify(voiceSeen)})`);
 }
