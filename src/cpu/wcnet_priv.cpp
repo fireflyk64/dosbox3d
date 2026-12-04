@@ -2346,8 +2346,15 @@ bool priv_check_hooks(Bit32u ip) {
             if (next <= bp) break;
             bp = next;
         }
-        wclog(1, "Privateer: the game reports error %04X%s (near heap free %d, largest block %d; from%s)", code,
-              code == 0x1303 ? ": its near heap has no block big enough (out of memory: the program ends)" : "", total, largest, chain);
+        // (each code's first 20 reports, then one in 1,000 with the count: after a crash the game reported 1307 over and
+        // over, and a native run's log grew to 14 GB)
+        static std::map<Bit16u, unsigned> reported;
+        const unsigned n = ++reported[code];
+        if (n <= 20 || n % 1000 == 0) {
+            wclog(1, "Privateer: the game reports error %04X%s (near heap free %d, largest block %d; from%s)%s", code,
+                  code == 0x1303 ? ": its near heap has no block big enough (out of memory: the program ends)" : "", total, largest, chain,
+                  n == 20 ? " (its next reports: one in 1,000)" : n > 20 ? (" (report " + std::to_string(n) + ")").c_str() : "");
+        }
         return true;
     }
     if (ip == kWingSpawn && codeSeg == (Bit16u)(g_privLoadSeg + kSeg077)) {
