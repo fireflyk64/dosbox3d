@@ -1372,12 +1372,30 @@ bool missile_launching(Bit32u hp) {
 }
 
 // (research: !w3dump's dumps, made in the game's own mapping)
-struct PendingDump { std::string name; Bit32u off, len; };
+struct PendingDump { std::string name; Bit32u off, len; std::string ship; };
 std::vector<PendingDump> g_dumps;
 void write_dumps() {
     const char *dir = getenv("WCNET_DUMP_DIR");
+    // (a ship's dump, !w3shipdump: its record and each object its +0x80..+0xBF points to, 0x400 bytes each)
+    for (size_t i = 0, n = g_dumps.size(); i < n; i++) {
+        if (g_dumps[i].ship.empty()) continue;
+        const std::string ship = g_dumps[i].ship, name = g_dumps[i].name;
+        const Bit32u rec = ship == "me" ? wc3_r32(kPlayerShip) : target_object(ship);
+        g_dumps[i].ship.clear();
+        g_dumps[i].off = rec;
+        g_dumps[i].len = rec ? 0x400 : 0;
+        for (Bit32u o = 0x80; rec && o < 0xC0 && g_dumps.size() < 40; o += 4) {
+            const Bit32u ptr = wc3_r32(rec + o);
+            if (ptr < 0x100000 || ptr >= 0x1000000) continue;
+            char tag[16];
+            snprintf(tag, sizeof(tag), "_%02x", (unsigned)o);
+            PendingDump d = { name + tag, ptr, 0x400, std::string() };
+            g_dumps.push_back(d);
+        }
+    }
     for (size_t i = 0; i < g_dumps.size(); i++) {
         const PendingDump &d = g_dumps[i];
+        if (!d.len) continue;
         const std::string path = std::string(dir && dir[0] ? dir : ".") + "/" + d.name + ".bin";
         FILE *f = fopen(path.c_str(), "wb");
         if (!f) continue;
@@ -2436,10 +2454,23 @@ bool wc3_script_item(const std::string &item, double t) {
         const size_t c1 = spec.find(':'), c2 = c1 == std::string::npos ? c1 : spec.find(':', c1 + 1);
         if (c2 != std::string::npos && g_dumps.size() < 8) {
             PendingDump d = { spec.substr(0, c1), (Bit32u)strtoul(spec.substr(c1 + 1, c2 - c1 - 1).c_str(), NULL, 16),
-                              (Bit32u)strtoul(spec.substr(c2 + 1).c_str(), NULL, 16) };
+                              (Bit32u)strtoul(spec.substr(c2 + 1).c_str(), NULL, 16), std::string() };
             g_dumps.push_back(d);
         }
         wclog(1, "key script %.1fs: wc3 dump %s", t, spec.c_str());
+        return true;
+    }
+    if (item.compare(0, 12, "!w3shipdump=") == 0) {
+        // !w3shipdump=<id>:<name>: a ship's record and the objects its +0x80..+0xBF point to (its systems), 0x400 bytes
+        // each, to WCNET_DUMP_DIR/<name>.bin and <name>_<offset>.bin at the next ship update (research: the damage
+        // model; "me" our own ship, ids as !w3near's)
+        const std::string spec = item.substr(12);
+        const size_t c = spec.find(':');
+        if (c != std::string::npos && g_dumps.size() < 8) {
+            PendingDump d = { spec.substr(c + 1), 0, 0, spec.substr(0, c) };
+            g_dumps.push_back(d);
+        }
+        wclog(1, "key script %.1fs: wc3 ship dump %s", t, spec.c_str());
         return true;
     }
     if (item.compare(0, 8, "!w3save=") == 0) {
