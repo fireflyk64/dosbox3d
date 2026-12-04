@@ -849,8 +849,13 @@ void flight_tick(double now) {
         g_deadSince = -1;
         g_replayKey = 0;
         g_autoKey = 0;
-        g_autoWanted = g_autoDone = 0;
-        g_hostAutopilots = 0;
+        // (the autopilots counted from none at the flight's first frame (wc3_session_flight_begins), not here: noticed a
+        // moment later, the bay's launch pressed at once (an A through the autopilot) was counted and then lost here,
+        // the host's count one short of the guests' or the guests' of the host's -- a nav point jumped too many or few)
+        if (!flying) {
+            g_autoWanted = g_autoDone = 0;
+            g_hostAutopilots = 0;
+        }
         if (!flying) wc3_pilots_reset();
         if (flying && g_replayWanted) {
             g_replayWanted = false;
@@ -1117,6 +1122,12 @@ void wc3_session_event(int kind, int status) {
         g_hostAutopilots++;
         wclog(1, "WC3: autopilot %d: told", g_hostAutopilots);
     }
+}
+
+void wc3_session_flight_begins() {
+    g_autoWanted = g_autoDone = 0;
+    g_hostAutopilots = 0;
+    g_autoKey = 0;
 }
 
 void wc3_session_autopilot_made() {

@@ -980,6 +980,7 @@ void object_update(Bit32u rec) {
             g_pilots[i].makeAt = 0;
         }
         wclog(1, "wc3: a flight begins");
+        wc3_session_flight_begins();
     }
     g_flightAt = now;
     if (rec == wc3_r32(kPlayerShip)) {
@@ -2159,10 +2160,12 @@ void wc3_check_hooks(Bit32u eip) {
     }
     if (eip == kFnAutopilot) {
         if (!wc3_session_active() || g_saved.active) return;
+        // (a launch from the bay goes through here only now and then -- an A pressed in the flight's first frames --
+        // so it is counted on no machine: the autopilots counted are those flown in space, our ship moved)
         if (wc3_session_host()) {
-            wc3_session_event(1, 0);
+            if (g_launched) wc3_session_event(1, 0);
         } else if (!g_launched) {
-            wc3_session_autopilot_made();   // (the bay's launch: ours, as the host's was its first)
+            // (the bay's launch: the game's own, not counted)
         } else if (PIC_FullIndex() > g_autoAllowUntil) {
             skip_function(eip, 0);       // (the host leads the autopilot)
             wc3_session_notice_autopilot();

@@ -151,6 +151,8 @@ void wc3_session_chat(const std::string &text);                     // a line ty
 void wc3_session_event(int kind, int status);                       // 1 autopilot, 2 the flight ended
 void wc3_session_notice_autopilot();                                // (a guest's own autopilot held)
 void wc3_session_autopilot_made();                                  // (a guest's) ours made after the host's
+void wc3_session_flight_begins();                                   // (the flight's first frame: its autopilots counted
+                                                                    // from none, before any A of that flight)
 
 // Research aids: every instruction comes here while one is on (a write watch, the EIP profile).
 bool wc3_tracing();

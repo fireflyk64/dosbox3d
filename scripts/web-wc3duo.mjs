@@ -145,7 +145,10 @@ check(has(guest, /WC3: following the host: gump 5's code/), "guest: took the win
 check(has(guest, /WC3: following the host: gump 19's code/), "guest: followed the host to the flight deck");
 check(has(host, /wc3: launched/) && has(guest, /wc3: launched/), "both launched");
 check(has(guest, /HOSTCHEAT launched: launching/), "guest: launched when the host did");
-check(has(guest, /WC3: our autopilot \(2 of the host's 2\)/), "guest: made the host's autopilot (the launch and nav 1)");
+// (the autopilots flown in space are counted, the bay's launch on no machine: it goes through the autopilot only now and
+// then, so the counts had depended on when A was pressed)
+check(has(guest, /WC3: our autopilot \(1 of the host's 1\)/) && !has(guest, /WC3: our autopilot \(2 of/),
+  "guest: made the host's autopilot to nav 1 (and no more)");
 if (!LATE) {
   check(has(guest, /wc3: object [0-9a-f]+ Darket#1/) && has(host, /wc3: object [0-9a-f]+ Darket#1/), "both: the same two Darkets at nav 1");
   check(has(guest, /WC3: HOSTCHEAT: Form on me/), "guest: the host's line on its screen (the comms prompt's channel)");
