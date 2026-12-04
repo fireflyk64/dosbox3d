@@ -333,7 +333,7 @@ void handle(Peer *p, NetworkMessage &msg) {
                 if (g_trip[i].hasCode) f->set_code_hash(g_trip[i].code);
                 p->conn.send(out);
             }
-            if (!g_trip.empty() && !getenv("WC3_NOTRIP")) wclog(1, "WC3: %s sent our %u follows since our last flight", h.callsign().c_str(),
+            if (!g_trip.empty() && !getenv("WC3_NOTRIP")) wclog(1, "WC3: %s sent our %u follows since our last flight", callsign.c_str(),
                                        (unsigned)g_trip.size());
             char line[160];
             snprintf(line, sizeof(line), "%s joined as pilot %d of %d", p->callsign.c_str(), player + 1, g_net->seats);
