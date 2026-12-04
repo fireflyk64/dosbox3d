@@ -196,6 +196,24 @@ static bool is_objective_name_pointer(int i) {
     return at >= 0 && at % kObjectiveRecordSize >= kObjectiveNames && at % kObjectiveRecordSize < kObjectiveNamesEnd;
 }
 
+// The blob is another machine's memory, and the game indexes with two of each record's fields: the type word (two bytes
+// before the record's part of the blob: 0 a nav point, 1 to 4 a mission ship, -1 the table's end) and the byte after it,
+// that nav point (of 20) or mission ship (of 48).  The first record's type is our own.
+static bool mission_tree_in_range(const std::string &data) {
+    for (int at = 0; at < kMissionTreeSize; at += kObjectiveRecordSize) {
+        const int type = at ? (Bit16s)((Bit8u)data[at - 2] | ((Bit8u)data[at - 1] << 8)) : (Bit16s)rd16((Bit16u)(ds::navPointState - 2));
+        const int index = (Bit8s)data[at];
+        if (type == -1) {
+            continue;
+        }
+        if (type < 0 || type > 4 || index < 0 || index >= (type == 0 ? 20 : 48)) {
+            wclog(0, "the mission tree's record %d has type %d, index %d: keeping ours", at / kObjectiveRecordSize, type, index);
+            return false;
+        }
+    }
+    return true;
+}
+
 // (The nav-point progress table is WC.EXE's; WC2's is not mapped yet.)
 static void load_mission_tree_progress(const std::string &data) {
     if (!is_wc1()) {
@@ -203,6 +221,9 @@ static void load_mission_tree_progress(const std::string &data) {
     }
     if (data.length() != kMissionTreeSize) {
         wclog(0, "unexpected mission tree length %d", (int)data.length());
+        return;
+    }
+    if (!mission_tree_in_range(data)) {
         return;
     }
     for (int i = 0; i < kMissionTreeSize; i++) {
@@ -310,6 +331,12 @@ static void load_campaign_state(const std::string &data) {
     }
     if ((int)data.length() != n) {
         wclog(0, "the server's campaign record is %d bytes, ours %d: keeping ours", (int)data.length(), n);
+        return;
+    }
+    // (the record's first word is its own length, which the next record is measured by: it stays what it is, or a
+    // record that says it is longer has the one after it written past the game's block)
+    if ((Bit8u)data[0] != mem_readb(rec) || (Bit8u)data[1] != mem_readb(rec + 1)) {
+        wclog(0, "the server's campaign record gives another length for itself: keeping ours");
         return;
     }
     for (int i = 0; i < n; i++) {
@@ -582,7 +609,29 @@ static void chat_into_block(int local, const std::string &line) {
     wr16(ds::commTextTimer, (Bit16u)(rd16(ds::commTextTimer) + 1));
 }
 
-static void handle_incoming_chat(const Chat &chat) {
+// Another player's text as it is shown and logged: printable characters, and no more of them than a name or a chat
+// line can have (the page's own chat lines are 200 at most).  Any bytes arrive, of any length; a newline in a callsign
+// wrote log lines of its own.
+enum { kCallsignMost = 31, kChatMost = 256 };
+// The events taken from one frame of another machine's: a nav point's ships, a volley from every ship and the hits of
+// it are a few dozen; this is a hundred times that, and what stops a frame that has them without end.
+enum { kEventsMost = 4096 };
+
+static std::string shown_text(const std::string &text, size_t most) {
+    std::string out;
+    for (size_t i = 0; i < text.size() && out.size() < most; i++) {
+        const unsigned char c = (unsigned char)text[i];
+        if (c >= 0x20 && c != 0x7f) {
+            out.push_back((char)c);
+        }
+    }
+    return out;
+}
+
+static void handle_incoming_chat(const Chat &received) {
+    Chat chat = received;
+    chat.set_callsign(shown_text(received.callsign(), kCallsignMost));
+    chat.set_message(shown_text(received.message(), kChatMost));
     std::string formatted = chat.message();
     if (chat.callsign().length() > 1 && chat.callsign() != "BLUEHAIR") {
         formatted = chat.callsign() + ": " + chat.message();
@@ -595,7 +644,10 @@ static void handle_incoming_chat(const Chat &chat) {
         return;
     }
     incoming_text = formatted;
-    enqueue_chat_display(chat.ship_id(), chat.callsign(), chat.message());
+    // (the comm display is the flight's: a line that comes outside it is on the overlay, and no job waits for the launch)
+    if (g_session && g_session->in_space()) {
+        enqueue_chat_display(chat.ship_id(), chat.callsign(), chat.message());
+    }
 }
 
 // A line of our own: on the comms display in flight (it runs with the next
@@ -926,7 +978,6 @@ public:
             delete clients_[i];
         }
         for (size_t i = 0; i < arriving_.size(); i++) {
-            arriving_[i]->close();
             delete arriving_[i];
         }
         delete listener_;
@@ -1235,7 +1286,13 @@ public:
             if (!c->connected()) {
                 continue;
             }
+            msg.Clear();   // (a guest with nothing to say is not taken for the one before it, whose message this still held)
             if (c->conn.poll(CAT_CHAT, msg).ok() && msg.has_chat()) {
+                // (a guest speaks from its own ship, whatever its message says: ship 0 is the leader, whose name the
+                // other guests take from a chat)
+                msg.mutable_chat()->set_ship_id((Bit32u)c->net);
+                msg.mutable_chat()->set_callsign(shown_text(msg.chat().callsign(), kCallsignMost));
+                msg.mutable_chat()->set_message(shown_text(msg.chat().message(), kChatMost));
                 handle_incoming_chat(msg.chat());
                 for (size_t j = 0; j < clients_.size(); j++) {
                     if (j != i && clients_[j]->connected()) {
@@ -1712,7 +1769,10 @@ private:
             delete s;
             return false;
         }
-        arriving_.push_back(s);
+        // (a Connection from the first: the room's password is its business, and comes before the Connect)
+        Connection *arriving = new Connection();
+        arriving->adopt(s);
+        arriving_.push_back(arriving);
         return true;
     }
 
@@ -1721,36 +1781,33 @@ private:
     // alone over TCP waits for its first wingman): then the first one is waited for.
     void take_introductions(bool wait) {
         for (size_t i = 0; i < arriving_.size();) {
-            Stream *s = arriving_[i];
-            std::string bytes;
-            RecvStatus st = s->recv(bytes, wait && i == 0);
+            Connection *arriving = arriving_[i];
+            NetworkMessage msg;
+            RecvStatus st = wait && i == 0 ? arriving->recv(CAT_GAME, msg) : arriving->poll(CAT_GAME, msg);
             if (st.no_data()) {
                 i++;
                 continue;
             }
             arriving_.erase(arriving_.begin() + i);
-            NetworkMessage msg;
-            if (!st.ok() || !msg.ParseFromString(bytes) || !msg.has_connect()) {
-                wclog(0, "client did not introduce itself (%s)", s->describe().c_str());
-                s->close();
-                delete s;
+            if (!st.ok() || !msg.has_connect()) {
+                wclog(0, "client did not introduce itself (%s)", arriving->describe().c_str());
+                delete arriving;
                 continue;
             }
-            adopt_client(s, msg.connect());
+            adopt_client(arriving, msg.connect());
+            delete arriving;
         }
     }
 
-    void adopt_client(Stream *s, const Connect &connect) {
+    void adopt_client(Connection *arriving, const Connect &connect) {
         RemoteClient *c = allocate_client();
         if (!c) {
-            wclog(1, "no free player slot; refusing %s", s->describe().c_str());
-            s->close();
-            delete s;
+            wclog(1, "no free player slot; refusing %s", arriving->describe().c_str());
             return;
         }
-        c->roomSeat = s->room_seat();
-        c->conn.adopt(s);
-        c->callsign = connect.callsign();
+        c->roomSeat = arriving->room_seat();
+        c->conn.take_over(*arriving);
+        c->callsign = shown_text(connect.callsign(), kCallsignMost);
         c->leftThisMission = false;
         presencePlace_ = -1;            // (the newcomer told where the host is at the next tick)
         c->missionTreeProgress.clear();
@@ -2224,13 +2281,13 @@ private:
             }
             if (c->seat == SEAT_GUNNER) {
                 c->mannedTurret = frame.has_manned_turret() ? (int)frame.manned_turret() - 1 : -1;
-                for (int i = 0; i < frame.event_size(); i++) {
+                for (int i = 0; i < frame.event_size() && i < kEventsMost; i++) {
                     if (frame.event(i).has_turret()) {
                         enqueue_turret_fire(frame.event(i).turret());
                     }
                 }
             } else {
-                for (int i = 0; i < frame.event_size(); i++) {
+                for (int i = 0; i < frame.event_size() && i < kEventsMost; i++) {
                     if (frame.event(i).has_copilot()) {
                         apply_copilot(c, frame.event(i).copilot().action());
                     }
@@ -2306,7 +2363,8 @@ private:
                 }
             }
         }
-        for (int i = 0; i < frame.event_size(); i++) {
+        // (a frame's events are a job each for the game: a pilot's frame has a few shots and hits, never kEventsMost)
+        for (int i = 0; i < frame.event_size() && i < kEventsMost; i++) {
             const Event &ev = frame.event(i);
             if (ev.has_fire()) {
                 Event copy;
@@ -2314,8 +2372,13 @@ private:
                 copy.mutable_fire()->set_shooter(c->net);
                 enqueue_remote_event(copy);
             } else if (ev.has_damage()) {
-                // One of that player's own rocks or mines hit a ship of ours.
-                enqueue_reported_damage(ev.damage());
+                // One of that player's own rocks or mines hit a ship of ours, or its guns did: the shooter is that
+                // player, whatever the report says.
+                Damage reported = ev.damage();
+                if (reported.has_shooter()) {
+                    reported.set_shooter((Bit32u)c->net);
+                }
+                enqueue_reported_damage(reported);
             } else if (ev.has_taunt() && is_rv()) {
                 // RetroVega: that player taunted a ship our AI flies: it turns on that player's ship.
                 int ship = NetworkShipId::from_net((int)ev.taunt().ship_id()).to_local();
@@ -2704,7 +2767,7 @@ private:
     }
 
     Listener *listener_;
-    std::vector<Stream *> arriving_;  // connections whose Connect has not come yet (take_introductions)
+    std::vector<Connection *> arriving_;  // connections whose Connect has not come yet (take_introductions)
     std::vector<RemoteClient *> clients_;
     std::vector<int> allowedIds_;
     Bit32u epoch_;
@@ -3472,6 +3535,12 @@ private:
         missionTreeProgress_.clear();
         objectiveFlags_.clear();
         load_campaign_state(b.campaign_state());
+        // (Wing Commander 1 indexes its campaign's table with both: thirteen series, four missions each at most)
+        if (is_wc1() && (b.series_id() < 1 || b.series_id() > 13 || b.mission_id() > 3)) {
+            wclog(0, "the server flies series %u mission %u, which the campaign has not", b.series_id(), b.mission_id());
+            drop("the server's mission is not one of the campaign's");
+            return;
+        }
         wr8(ds::currentMission, (Bit8u)b.mission_id());
         wr8(ds::currentSeries, (Bit8u)b.series_id());
         if (g_traits.missionTables && b.has_mission_ship_table()) {
@@ -3628,7 +3697,7 @@ private:
         }
         if (frame.humans_size() > 0) {
             std::set<int> humans;
-            for (int i = 0; i < frame.humans_size(); i++) {
+            for (int i = 0; i < frame.humans_size() && i < 256; i++) {   // (a room's pilots: a few)
                 humans.insert((int)frame.humans(i));
             }
             if (humans != humans_) {
@@ -3685,7 +3754,7 @@ private:
                 pendingHealth_.push_back(su);
             }
         }
-        for (int i = 0; i < frame.event_size(); i++) {
+        for (int i = 0; i < frame.event_size() && i < kEventsMost; i++) {
             enqueue_remote_event(frame.event(i));
         }
     }
