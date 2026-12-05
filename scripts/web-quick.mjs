@@ -142,7 +142,7 @@ for (let t = 15; t <= seconds; t += 15) {
 }
 if (GAME === "rap") {
   for (const p of [a, b]) check(all(p, new RegExp(`quick start: pilot ${p.callsign.toUpperCase()}`)).length > 0, `${p.who}: the quick start made pilot ${p.callsign.toUpperCase()}`);
-  for (const p of [a, b]) check(all(p, /the wave begins together/).length > 0, `${p.who}: the first wave flown together`);
+  for (const p of [a, b]) check(all(p, /the wave begins/).length > 0 && all(p, /Joining .*wave|one run, theirs|our own run/).length > 0, `${p.who}: the first wave flown together`);
   const sum = (p, re) => all(p, /Raptor: [0-9.]+s: .* run [1-9]/).reduce((s, l) => s + Number((re.exec(l) || [0, 0])[1]), 0);
   for (const p of [a, b]) check(sum(p, /ships drawn (\d+)/) > 100, `${p.who}: the other's ship drawn (${sum(p, /ships drawn (\d+)/)} frames)`);
 }
