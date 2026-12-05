@@ -475,11 +475,21 @@ trip gave 12 frames a second with the host's emulator at 85% of real time
   stops the game instead of being left behind -- for a good while: a client
   in flight that is in a scene of its own (a comm answer, a mission's
   cutscene) comes back, and a host that ran ahead would part the games (a
-  time limit was considered and refused on 2026-10-14).  A client that has
-  held the game five minutes longer than it has let it run is let go
-  (`held_too_long`, 2026-12-04, from the second review of wc1-re#56; the
-  user: "lets set it to 5 minutes for now"): a slow link's short waits
-  never add up, and a game frozen for good no longer freezes the host's.  What the server
+  time limit was considered and refused on 2026-10-14).  Each side sends a
+  `Presence` every 3 s whatever its game is doing (2026-12-05), saying
+  whether its game stands still in the flight (paused, a menu, a scene of
+  its own: its loop's top has not run for 2 s), and the host relays a
+  guest's to the others with its callsign.  A client that keeps its link
+  alive so is waited for as long as it does, and the host's picture says
+  "CALLSIGN paused" across its middle while its game stands still (a guest
+  waiting for the host says the same of whoever it is); one that has sent
+  nothing for 30 s has gone with its link up (its page closed, its machine
+  asleep) and is let go (`gone_quiet`).  The user: "it should be able to
+  pause indefinitely since these games are usually 2 or 3 players tops ...
+  As long as they didn't exit the page"; "If they did exit the page
+  probably 30 seconds is already a lot".  A client of an older build, which
+  sends no `Presence`, is let go after five minutes with nothing from it
+  (from 2026-12-04, the second review of wc1-re#56).  What the server
   waits for is a client *in the flight loop*: a client whose loop has
   returned (a landing, a death, the debriefing, the barracks, the DOS
   prompt) says so at once on the reliable channel (`Frame.flying` =
@@ -492,9 +502,10 @@ trip gave 12 frames a second with the host's emulator at 85% of real time
   game landed and went on to the debriefing while the host waited.
 * **A wingman whose host is lost in flight flies on alone** (2026-10-15).
   A wingman's game that loses the server in the middle of a mission (the
-  link failed, the host's game went away, or, since 2026-12-04, the host
-  has sent nothing for five minutes in flight or at the launch with its
-  link still up: `host_gone_quiet`) closes the session (`drop`) and
+  link failed, the host's game went away, or the host has sent nothing in
+  flight or at the launch with its link still up: 30 s from a host that
+  sends `Presence`, five minutes with no frame from an older one,
+  `host_gone_quiet`) closes the session (`drop`) and
   flies the rest of the mission by itself: its own copy of the game has the
   other ships and their AI.  No connection is sought until that flight is
   over (`g_aloneThisFlight` in wcnet_hooks.cpp, cleared when the flight

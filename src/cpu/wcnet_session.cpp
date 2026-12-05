@@ -589,6 +589,24 @@ static void set_wait_note(const std::string &note) {
     GFX_RedrawOverlay();
 }
 
+// Whether our game stands still in the flight (Presence.paused: paused, a menu, a scene of its own): the flight loop's top
+// last ran at g_loopAt (real ms), or a wait of ours held the game there; -1 out of the flight.  The top runs many times
+// a second while the game flies.
+static double g_loopAt = -1;
+enum { kStillMs = 2000 };
+static void flight_loop_ran() { g_loopAt = perf_now_ms(); }
+static void flight_loop_left() { g_loopAt = -1; }
+static bool game_stands_still() { return g_loopAt >= 0 && perf_now_ms() - g_loopAt > kStillMs; }
+
+// Presence is the link's sign of life (wc.proto): each side sends one every kPresenceEveryMs whatever its game is doing,
+// and a side that has had one from the other waits for it as long as they come.  A pause of any length is a pause (the
+// user, 2026-12-05: "it should be able to pause indefinitely since these games are usually 2 or 3 players tops ... As
+// long as they didn't exit the page"); a side that has sent nothing for kQuietMostMs has gone with its link up, its page
+// closed or its machine asleep ("If they did exit the page probably 30 seconds is already a lot").  A side that has never
+// sent one (an older build) sends nothing while its game stands still: it has the five minutes it had.  A pilot whose
+// game stands still is said to be paused while the others wait for it, as long as its Presence says so (kPausedFreshMs).
+enum { kPresenceEveryMs = 3000, kPausedFreshMs = 3 * kPresenceEveryMs, kQuietMostMs = 30000, kOldQuietMostMs = 300000 };
+
 // (local: the speaker's slot here, kInvalidSlot for a notice of the layer's own; the game picks a face by it)
 // Test aid: the picture as shown when a wait that stops the emulator begins (WCNET_DUMP_DIR/<name>.ppm): what the
 // player looks at all through it
@@ -894,9 +912,11 @@ struct RemoteClient {
     double driftWorst = 0, driftWorstKm = 0, driftWindowAt = 0;
     int driftUpdates = 0;
     int eventsLeft = 0;          // of its events, how many more this frame of ours replays (kGuestEventsMost)
-    // How long it has held the flight, less the time it has let it run (real ms), and when that was last looked at.
-    double heldMs = 0, heldCheckedAt = -1;
-    bool holding = false;
+    // Its Presence: whether one has come (it keeps its link alive), and whether its game stands still, as of when
+    // (real ms).
+    bool keepsAlive = false;
+    bool paused = false;
+    double pausedAt = -1;
 
     explicit RemoteClient(int n)
         : net(n), seat(SEAT_WINGMAN), mannedTurret(-1), acked(0), lastFrame(0), lastFrameAt(0), fps(-1),
@@ -958,6 +978,7 @@ private:
 class ServerSession : public Session {
     int presencePlace_;                 // (presence_tick: what was last said, and when)
     bool presenceBriefed_;
+    bool presencePaused_ = false;
     double presenceAt_;
 public:
     // Takes ownership of the listener.
@@ -1104,6 +1125,7 @@ public:
     }
 
     virtual void on_mission_reset() {
+        flight_loop_left();
         despawn_all_ships();
         spawns_.clear();
         health_.reset();
@@ -1146,6 +1168,7 @@ public:
     }
 
     virtual void on_mission_ended() {
+        flight_loop_left();
         liven_everyone();
         // (A pilot who flew in this mission, to its end or until they died, ejected or landed, has flown one with
         // us: the next briefing waits for them.)
@@ -1199,6 +1222,7 @@ public:
     }
 
     virtual void on_frame_top() {
+        flight_loop_ran();
         if (ignoreNextFrameTop_) {
             ignoreNextFrameTop_ = false;
             return;
@@ -1244,36 +1268,45 @@ public:
     // doing"): the host's own place to every guest when it changes or its mission begins or ends, and every few seconds,
     // with whether its mission has begun (a guest's briefing door opens then: rvBriefingLock); a guest gone, its place
     // forgotten.  Forced at the mission's start: the host may wait at its briefing for a guest (wait_for_lockstep), no
-    // async tick running meanwhile, and that guest's door must open
+    // async tick running meanwhile, and that guest's door must open.  In every game it is the link's sign of life, with
+    // whether our game stands still (kPresenceEveryMs).
     void presence_tick(bool force) {
-        if (!is_rv()) {
-            return;
-        }
-        int place = rv_where();
+        int place = 0;
         bool briefed = within_briefed_mission;
-        if (briefed && place >= 1 && place <= 5) {
-            place = 3;                      // (its mission begun at the door: the briefing)
-        }
-        for (int n = 1; n < 4; n++) {
-            bool here = false;
-            for (size_t i = 0; i < clients_.size(); i++) {
-                here = here || (clients_[i]->connected() && clients_[i]->net == n);
+        if (is_rv()) {
+            place = rv_where();
+            if (briefed && place >= 1 && place <= 5) {
+                place = 3;                  // (its mission begun at the door: the briefing)
             }
-            if (!here) {
-                rv_set_peer_where(n, 0);
+            for (int n = 1; n < 4; n++) {
+                bool here = false;
+                for (size_t i = 0; i < clients_.size(); i++) {
+                    here = here || (clients_[i]->connected() && clients_[i]->net == n);
+                }
+                if (!here) {
+                    rv_set_peer_where(n, 0);
+                }
             }
         }
+        const bool paused = game_stands_still();
         double now = perf_now_ms();
-        if (!force && place == presencePlace_ && briefed == presenceBriefed_ && now - presenceAt_ < 3000.0) {
+        if (!force && place == presencePlace_ && briefed == presenceBriefed_ && paused == presencePaused_ &&
+            now - presenceAt_ < kPresenceEveryMs) {
             return;
+        }
+        if (paused != presencePaused_) {
+            wclog(1, "our game %s", paused ? "stands still: the others are told we have paused" : "flies again");
         }
         presencePlace_ = place;
         presenceBriefed_ = briefed;
+        presencePaused_ = paused;
         presenceAt_ = now;
         NetworkMessage msg;
         msg.mutable_presence()->set_player(0);
         msg.mutable_presence()->set_place((Bit32u)place);
         msg.mutable_presence()->set_briefed(briefed);
+        msg.mutable_presence()->set_paused(paused);
+        msg.mutable_presence()->set_callsign(shown_text(get_callsign(), kCallsignMost));
         for (size_t i = 0; i < clients_.size(); i++) {
             if (clients_[i]->connected()) {
                 clients_[i]->conn.send(msg);
@@ -1304,9 +1337,17 @@ public:
                     }
                 }
             } else if (msg.has_presence()) {
-                // a guest's place (RetroVega's rvWhere): ours to show, and the other guests' (by its player number)
+                // a guest's place (RetroVega's rvWhere): ours to show, and the other guests' (by its player number);
+                // its sign of life, and whether its game stands still
                 rv_set_peer_where(c->net, (int)msg.presence().place());
+                if (msg.presence().paused() != c->paused) {
+                    wclog(1, "player %d's game %s", c->net, msg.presence().paused() ? "stands still: paused" : "flies again");
+                }
+                c->keepsAlive = true;
+                c->paused = msg.presence().paused();
+                c->pausedAt = perf_now_ms();
                 msg.mutable_presence()->set_player((Bit32u)c->net);
+                msg.mutable_presence()->set_callsign(shown_text(c->callsign, kCallsignMost));
                 msg.mutable_presence()->clear_briefed();
                 for (size_t j = 0; j < clients_.size(); j++) {
                     if (j != i && clients_[j]->connected()) {
@@ -1813,6 +1854,9 @@ private:
         c->conn.take_over(*arriving);
         c->callsign = shown_text(connect.callsign(), kCallsignMost);
         c->leftThisMission = false;
+        c->keepsAlive = false;
+        c->paused = false;
+        c->pausedAt = -1;
         presencePlace_ = -1;            // (the newcomer told where the host is at the next tick)
         c->missionTreeProgress.clear();
         c->objectiveFlags.clear();
@@ -1921,6 +1965,7 @@ private:
             }
             take_introductions(false);
             take_briefing_requests();
+            presence_tick(false);
         }
         wclog(1, "the other player is at the briefing: the mission begins");
     }
@@ -2023,9 +2068,6 @@ private:
             return false;
         }
         game->set_assigned_player_id(c->net);
-        c->heldMs = 0;
-        c->heldCheckedAt = -1;
-        c->holding = false;
         if (is_wc1()) {
             game->set_protocol(kProtocol);
         }
@@ -2288,25 +2330,17 @@ private:
         return false;
     }
 
-    // A guest that has held the flight five minutes longer than it has let it run is left behind (the user,
-    // 2026-12-04: "lets set it to 5 minutes for now"): a slow link's short waits never add up, one long stop does.  We
-    // look at least once a frame while we fly: a longer gap between two looks is our own stop (a scene, the machine
-    // asleep).
-    enum { kHeldMostMs = 300000, kHeldGapMs = 1000 };
-    bool held_too_long(RemoteClient *c, bool holding, double now) {
-        if (c->heldCheckedAt >= 0 && now - c->heldCheckedAt < kHeldGapMs) {
-            c->heldMs += c->holding ? now - c->heldCheckedAt : c->heldCheckedAt - now;
-            if (c->heldMs < 0) {
-                c->heldMs = 0;
-            }
-        }
-        c->heldCheckedAt = now;
-        c->holding = holding;
-        if (c->heldMs <= kHeldMostMs) {
+    // A guest the flight waits for that has gone quiet (kQuietMostMs, or kOldQuietMostMs for one that has never sent a
+    // Presence) is left behind.  What has come is taken first (drain_client): a stop of our own (the machine asleep)
+    // finds the guest's messages waiting for us.
+    bool gone_quiet(RemoteClient *c, double now) {
+        const double most = c->keepsAlive ? kQuietMostMs : kOldQuietMostMs;
+        if (!behind(c) || now - c->conn.heard_at() <= most) {
             return false;
         }
-        show_notice((c->callsign.empty() ? std::string("A wingman") : c->callsign) + " held the game too long");
-        wclog(0, "player %d held the game too long: flying on without it", c->net);
+        show_notice((c->callsign.empty() ? std::string("A wingman") : c->callsign) +
+                    (c->keepsAlive ? " has sent nothing for 30 seconds" : " has sent nothing for five minutes"));
+        wclog(0, "player %d has sent nothing for %d seconds: flying on without it", c->net, (int)(most / 1000));
         c->disconnect();
         return true;
     }
@@ -2674,7 +2708,7 @@ private:
                 c->disconnect();
                 continue;
             }
-            if (!serverOnlyFlush && held_too_long(c, behind(c), now)) {
+            if (!serverOnlyFlush && gone_quiet(c, now)) {
                 continue;
             }
             if (!serverOnlyFlush) {
@@ -2725,8 +2759,9 @@ public:
     // For ClientLagJob: takes in what has arrived; true while a client is
     // still too far behind for the server to go on.
     // *who: the first waited for, as the note says it ("Waiting for GUEST to launch...": no frame of its since its
-    // start state went, its pilot still on the deck; *launching says which it is)
-    bool clients_behind(std::string *who = NULL, bool *launching = NULL) {
+    // start state went, its pilot still on the deck; "GUEST paused": its game stands still), and *atOnce whether the
+    // note is said at once (those two: not a glitch of the link's)
+    bool clients_behind(std::string *who = NULL, bool *atOnce = NULL) {
         bool waiting = false;
         const double now = perf_now_ms();
         for (size_t i = 0; i < clients_.size(); i++) {
@@ -2737,20 +2772,23 @@ public:
             if (!drain_client(c, true)) {
                 wclog(1, "player %d disconnected", c->net);
                 c->disconnect();
-            } else if (held_too_long(c, behind(c), now)) {
-                // (left behind: see held_too_long)
+            } else if (gone_quiet(c, now)) {
+                // (left behind)
             } else if (behind(c)) {
                 // A while: a wingman in flight that is in a scene of its own
                 // comes back, and running ahead would part the games.  One
                 // out of the flight loop says so (Frame.flying) and is not
                 // waited for; one whose game is gone closes its link
-                // (on_program_ended); one stopped for good is left behind.
+                // (on_program_ended); one stopped for good is left behind; one whose
+                // game stands still is waited for as long as it says so.
                 if (!waiting && who) {
-                    std::string name = c->callsign.empty() ? std::string("the other player") : c->callsign;
-                    *who = c->lastFrameAt < c->startSentAt ? "Waiting for " + name + " to launch..."
-                                                           : "Waiting for " + name + "...";
-                    if (launching) {
-                        *launching = c->lastFrameAt < c->startSentAt;
+                    const bool launching = c->lastFrameAt < c->startSentAt;
+                    const bool paused = c->paused && now - c->pausedAt < kPausedFreshMs;
+                    *who = paused ? (c->callsign.empty() ? std::string("The other player") : c->callsign) + " paused"
+                         : launching ? "Waiting for " + (c->callsign.empty() ? std::string("the other player") : c->callsign) + " to launch..."
+                         : "Waiting for " + (c->callsign.empty() ? std::string("the other player") : c->callsign) + "...";
+                    if (atOnce) {
+                        *atOnce = launching || paused;
                     }
                 }
                 waiting = true;
@@ -2911,7 +2949,16 @@ private:
 
 class ClientSession : public Session {
     int presencePlace_;                 // (on_async_tick: our place as last said, and when)
+    bool presencePaused_ = false;
     double presenceAt_;
+    // The others' Presence, by player number (the host's 0): whose, whether its game stands still, as of when (real ms).
+    struct PeerPresence {
+        std::string callsign;
+        bool paused = false;
+        double at = -1;
+    };
+    std::map<int, PeerPresence> peers_;
+    bool hostKeepsAlive_ = false;       // the host has sent its own Presence: it keeps the link alive
 public:
     ClientSession()
         : presencePlace_(-1), presenceAt_(0), shipNet_(0), seat_(SEAT_WINGMAN), chase_(true), seatFrames_(-1), lastServerFrame_(0), lastServerFrameAt_(0),
@@ -3025,6 +3072,7 @@ public:
     }
 
     virtual void on_mission_reset() {
+        flight_loop_left();
         despawn_all_ships();
         entities_.reset();
         humans_.clear();
@@ -3066,6 +3114,7 @@ public:
     }
 
     virtual void on_mission_ended() {
+        flight_loop_left();
         liven_everyone();
         within_briefed_mission = false;
         // Out of the flight loop: said to the server, which waits for the
@@ -3114,6 +3163,7 @@ public:
     }
 
     virtual void on_frame_top() {
+        flight_loop_ran();
         if (ignoreNextFrameTop_) {
             ignoreNextFrameTop_ = false;
             return;
@@ -3235,17 +3285,33 @@ public:
     }
     bool is_dead() const { return dead_; }
 
-    // A host that has sent nothing for five minutes, in flight or at the launch, has stopped with its link up (its
-    // machine asleep, its game frozen): we fly on alone.  (The wait at the briefing has no end: a host may sit in the
-    // barracks as long as it likes.)
-    enum { kHostQuietMostMs = 300000 };
+    // A host that has gone quiet in flight or at the launch has stopped with its link up (its page closed, its machine
+    // asleep): we fly on alone.  Quiet is kQuietMostMs with nothing at all from a host that keeps the link alive
+    // (Presence), kOldQuietMostMs with no frame of an older one's.  What has come is taken before this is asked.  (The
+    // wait at the briefing has no end: a host may sit in the barracks as long as it likes.)
     bool host_gone_quiet(double waitBegan) {
-        if (dead_ || perf_now_ms() - std::max(waitBegan, lastServerFrameAt_) <= kHostQuietMostMs) {
+        const double now = perf_now_ms();
+        if (dead_ || (hostKeepsAlive_ ? now - conn_.heard_at() <= kQuietMostMs
+                                      : now - std::max(waitBegan, lastServerFrameAt_) <= kOldQuietMostMs)) {
             return false;
         }
-        show_notice("The host has sent nothing for five minutes: flying on alone");
-        drop("the host has sent nothing for five minutes: flying on alone");
+        const char *why = hostKeepsAlive_ ? "The host has sent nothing for 30 seconds: flying on alone"
+                                          : "The host has sent nothing for five minutes: flying on alone";
+        show_notice(why);
+        drop(why);
         return true;
+    }
+
+    // The pilot whose game stands still, as its Presence says (the host's first), while we wait: "" when none is.
+    std::string paused_pilot() const {
+        const double now = perf_now_ms();
+        for (std::map<int, PeerPresence>::const_iterator it = peers_.begin(); it != peers_.end(); ++it) {
+            if (it->second.paused && now - it->second.at < kPausedFreshMs) {
+                return !it->second.callsign.empty() ? it->second.callsign
+                       : it->first == 0 ? std::string("The host") : std::string("The other player");
+            }
+        }
+        return "";
     }
 
     // How long the server may be silent in the high-latency mode before we
@@ -3340,12 +3406,18 @@ public:
         } else if (st.ok() && msg.has_in_flight_scene()) {
             host_scene((int)msg.in_flight_scene().scene());
         } else if (st.ok() && msg.has_presence()) {
-            // where another pilot is (the host's: whether its mission has begun, our briefing door open then)
+            // where another pilot is (the host's: whether its mission has begun, our briefing door open then), and
+            // whether its game stands still; the host's own is its sign of life (a guest's is relayed by any host)
             int player = msg.presence().has_player() ? (int)msg.presence().player() : 0;
             rv_set_peer_where(player, (int)msg.presence().place());
             if (player == 0) {
                 rv_set_briefing_lock(!msg.presence().briefed());
+                hostKeepsAlive_ = true;
             }
+            PeerPresence &peer = peers_[player];
+            peer.callsign = shown_text(msg.presence().callsign(), kCallsignMost);
+            peer.paused = msg.presence().paused();
+            peer.at = perf_now_ms();
         } else if (st.ok()) {
             handle_incoming_chat(msg.chat());
         } else if (st.failed()) {
@@ -3359,15 +3431,22 @@ public:
                 wclog(1, "connected to %s as %s (in the base)", conn_.describe().c_str(), callsign_.c_str());
             }
         }
-        // our own place to the host when it changes and every few seconds (RetroVega's rvWhere)
-        if (is_rv() && !dead_ && conn_.is_open() && hasSentConnect_) {
-            int place = rv_where();
+        // our own Presence to the host when it changes and every few seconds: our place (RetroVega's rvWhere), whether
+        // our game stands still, and our sign of life (kPresenceEveryMs)
+        if (!dead_ && conn_.is_open() && hasSentConnect_) {
+            int place = is_rv() ? rv_where() : 0;
+            const bool paused = game_stands_still();
             double now = perf_now_ms();
-            if (place != presencePlace_ || now - presenceAt_ >= 3000.0) {
+            if (place != presencePlace_ || paused != presencePaused_ || now - presenceAt_ >= kPresenceEveryMs) {
+                if (paused != presencePaused_) {
+                    wclog(1, "our game %s", paused ? "stands still: the host is told we have paused" : "flies again");
+                }
                 presencePlace_ = place;
+                presencePaused_ = paused;
                 presenceAt_ = now;
                 NetworkMessage mine;
                 mine.mutable_presence()->set_place((Bit32u)place);
+                mine.mutable_presence()->set_paused(paused);
                 conn_.send(mine);
             }
         }
@@ -3888,16 +3967,17 @@ private:
 
 bool ClientLagJob::start() {
     std::string note;
-    bool launching = false;
-    if (g_session != server_ || !server_->clients_behind(&note, &launching)) {
+    bool atOnce = false;
+    flight_loop_ran();  // (our game waits, it has not paused)
+    if (g_session != server_ || !server_->clients_behind(&note, &atOnce)) {
         done_ = true;
         set_wait_note("");
         perf_idle_wait(PIC_FullIndex() - began_);
         return false;
     }
-    // (a guest still on the deck: said at once; a guest's link glitching in flight: only after a good while, the
-    // picture stands still meanwhile and the players know the network for what it is)
-    if (PIC_FullIndex() - began_ > (launching ? kLaunchNoteMs : kWaitNoteMs)) {
+    // (a guest still on the deck or paused: said at once; a guest's link glitching in flight: only after a good while,
+    // the picture stands still meanwhile and the players know the network for what it is)
+    if (PIC_FullIndex() - began_ > (atOnce ? kLaunchNoteMs : kWaitNoteMs)) {
         set_wait_note(note);
     }
     idle_call();
@@ -3905,6 +3985,7 @@ bool ClientLagJob::start() {
 }
 
 bool StartStateJob::start() {
+    flight_loop_ran();
     if (g_session != client_ || client_->is_dead() || !client_->start_state_waiting() || client_->host_gone_quiet(waitBegan_)) {
         done_ = true;
         set_wait_note("");
@@ -3919,17 +4000,25 @@ bool StartStateJob::start() {
 }
 
 bool ServerFrameJob::start() {
+    flight_loop_ran();
     // (The session can be gone: a drop tears it down at the next safe point.)
     if (g_session != client_) {
         done_ = true;
+        set_wait_note("");
         perf_idle_wait(PIC_FullIndex() - began_);
         return false;
     }
     bool due = client_->scene_due();  // (consumed whether or not a frame came)
     if (client_->take_server_frame() || due || client_->host_gone_quiet(waitBegan_)) {
         done_ = true;
+        set_wait_note("");
         perf_idle_wait(PIC_FullIndex() - began_);
         return false;
+    }
+    // (the host's game, or another guest's it waits for, stands still: said, as a guest still on the deck is)
+    const std::string paused = client_->paused_pilot();
+    if (PIC_FullIndex() - began_ > kLaunchNoteMs) {
+        set_wait_note(paused.empty() ? "" : paused + " paused");
     }
     idle_call();
     return true;

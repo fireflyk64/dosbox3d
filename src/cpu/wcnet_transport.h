@@ -131,6 +131,8 @@ public:
     // Look at the next queued message of `cat` without consuming it.
     const NetworkMessage *peek(MessageCategory cat) const;
     size_t queued(MessageCategory cat) const { return queues_[cat].size(); }
+    // When a message last came on the link, any of the game's (real ms; when it was taken up, before one has).
+    double heard_at() const { return heardAt_; }
 
 private:
     RecvStatus read_one(NetworkMessage &msg, bool blocking);
@@ -155,6 +157,7 @@ private:
     bool unpark(MessageCategory cat, NetworkMessage &msg);
     size_t parkedBytes_[NUM_CATEGORIES] = { 0 };
     std::deque<NetworkMessage> queues_[NUM_CATEGORIES];
+    double heardAt_ = 0;
 };
 
 // TCP.  Both return NULL on failure (logged).

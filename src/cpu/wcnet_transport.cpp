@@ -188,6 +188,7 @@ void Connection::adopt(Stream *stream) {
     password_ = link_password();
     authSent_ = false;
     authSeen_ = password_.empty();
+    heardAt_ = perf_now_ms();
 }
 
 void Connection::take_over(Connection &from) {
@@ -200,6 +201,7 @@ void Connection::take_over(Connection &from) {
     heldBestEffort_.swap(from.heldBestEffort_);
     heldAfter_ = from.heldAfter_;
     heldFailed_ = from.heldFailed_;
+    heardAt_ = from.heardAt_;
     for (int i = 0; i < NUM_CATEGORIES; i++) {
         queues_[i].swap(from.queues_[i]);
         parkedBytes_[i] = from.parkedBytes_[i];
@@ -521,6 +523,7 @@ RecvStatus Connection::poll_best_effort(NetworkMessage &msg) {
     if (!authSeen_ || msg.has_auth()) {
         return RecvStatus::STATUS_NO_DATA;
     }
+    heardAt_ = perf_now_ms();
     return RecvStatus::STATUS_OK;
 }
 
@@ -545,6 +548,7 @@ RecvStatus Connection::read_one(NetworkMessage &msg, bool blocking) {
         if (msg.has_auth()) {
             continue;   // (the password itself is no message of the game's)
         }
+        heardAt_ = perf_now_ms();
         if (wclog_level() >= 3) {
             wclog(3, "RECV %s", msg.DebugString().c_str());
         }
