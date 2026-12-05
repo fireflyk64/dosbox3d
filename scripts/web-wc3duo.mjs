@@ -78,7 +78,7 @@ async function openPage(who, script, callsign, makeRoom = 0) {
     await page.dispatchEvent("#seats", "change");
     await page.click("#join");
   }
-  return { page, logs, who };
+  return { page, logs, who, url: u.toString() };
 }
 
 const host = await openPage("host", hostScript, "HOSTCHEAT", PAGES > 2 ? PAGES : 0);
@@ -108,7 +108,7 @@ for (let t = 10; t <= seconds; t += 10) {
     reloaded = true;
     console.log(`${stamp()} [guest] the page reloaded (the host has launched)`);
     guest.logs.length = 0;
-    await guest.page.reload();
+    await guest.page.goto(guest.url);       // (the room's address again: the page's own reload goes back to its lobby)
     await guest.page.waitForTimeout(5000);
     if (await guest.page.inputValue("#program") !== "wc3") await guest.page.selectOption("#program", "wc3").catch(() => {});
     await guest.page.waitForFunction(() => document.getElementById("roster").children.length >= 2, null, { timeout: 60000 }).catch(() => {});
