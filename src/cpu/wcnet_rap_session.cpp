@@ -98,6 +98,27 @@ Bit32u g_lastFrameSent = 0xFFFFFFFFu;
 std::vector<Bit32u> g_hitsOut;  // (index, damage) pairs not yet sent
 bool g_deadIn = false;          // another pilot blown up: ours at the next frame
 bool g_deadOut = false;         // ours blown up (told)
+// The one-game page's first launch (WCQUICK=1, WCQUICKPILOTS=N: its host's game started with N pilots in the room, the
+// menus passed by: docs/quickplay.md): the others' games start a moment after the host's, from the host's word, and
+// would find it gone on alone; so it waits for N - 1 of them there, at most kQuickWaitMs.  Once.
+enum { kQuickWaitMs = 30000 };
+int g_quickPilots = -1;         // (-1: not read yet; 0: no such wait)
+double g_quickUntil = 0;
+int others();
+bool quick_waits(double now) {
+    if (g_quickPilots < 0) {
+        const char *q = getenv("WCQUICK"), *n = getenv("WCQUICKPILOTS");
+        g_quickPilots = q && q[0] == '1' && n ? std::max(0, std::min((int)kMaxSeats, atoi(n))) : 0;
+    }
+    if (g_quickPilots < 2 || !g_net || !g_net->host) return false;
+    if (g_quickUntil == 0) g_quickUntil = now + kQuickWaitMs;
+    if (now >= g_quickUntil) {
+        wclog(1, "Raptor: quick start: %d of the %d pilots' games came to the launch: flying with them", others() + 1, g_quickPilots);
+        g_quickPilots = 0;
+        return false;
+    }
+    return others() < g_quickPilots - 1;
+}
 unsigned g_drawn = 0;
 
 void notice(const std::string &text) {
@@ -406,6 +427,10 @@ void send_state(double now) {
 // Is the launch over (every pilot there, or gone)?  The guests take the host's wave then.
 void launch_think(double now) {
     if (!g_atLaunch || g_go) return;
+    if (quick_waits(now)) {
+        if (now - g_noticeAt > 4000) notice("Waiting for the other pilots' games to start (Esc: fly alone)");
+        return;
+    }
     if (!others()) {
         g_go = true;
         g_run = 0;
@@ -424,6 +449,7 @@ void launch_think(double now) {
         if (all) {
             g_go = true;
             g_run = g_launchSerial;
+            g_quickPilots = 0;          // (the one-game page's first launch, if it was: over)
             wclog(1, "Raptor: everybody at the launch: run %u", g_run);
         } else if (now - g_launchSince > 1000 && now - g_noticeAt > 4000) {
             notice("Waiting for the others to choose a sector at the ship computer (Esc: fly alone)");
@@ -513,7 +539,7 @@ void rap_session_shutdown() {
 bool rap_session_active() { return others() > 0; }
 
 bool rap_session_launch_arrive() {
-    if (!g_net || !others()) {
+    if (!g_net || (!others() && !quick_waits(PIC_FullIndex()))) {
         g_run = 0;
         return false;
     }

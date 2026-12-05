@@ -56,7 +56,7 @@ Bit32u g_data[D_COUNT];
 Bit32u g_top = 0;
 
 enum Place { P_GAME, P_FRAME, P_DRAW, P_WAIT, P_GAME_END, P_ADD, P_ADD_AFTER, P_KILL, P_LAUNCH, P_IDLE, P_SHOTS, P_SHOTS_AFTER,
-             P_TILE_MONEY, P_COUNT };
+             P_TILE_MONEY, P_Q_CREDITS, P_Q_PLAYMAIN, P_Q_MENU, P_Q_HANGAR, P_Q_SHIPCOMP, P_COUNT };
 Bit32u g_places[P_COUNT];
 Bit32u g_waitLoop = 0, g_killSkip = 0;
 Bit32s g_maxShadows = 0;        // MAX_SHADOWS, as SHADOW_Add's cmp has it
@@ -80,6 +80,19 @@ struct Pending { int index; Bit32s damage; double at; };
 std::vector<Pending> g_pending;
 unsigned g_frames = 0, g_damageSent = 0, g_damageTaken = 0, g_remoteKills = 0;
 bool g_god = false;             // (the aid !rapgod=1: our energy kept full)
+// The quick start (WCQUICK=1: the site's one-game pages, web/quick.html; the user, 2026-12-05: "sidestep the menu screens
+// and go right into flight for the first level with the callsign set to whatever was typed in the webpage"): the
+// intro and the credits passed by, and at main's call of WIN_MainMenu a pilot made as WIN_Register makes one (its name
+// and call sign WCCALLSIGN, the difficulty WCQUICKDIFF, Rookie when not given), the game's own functions called for it
+// (OBJS_Init, RAP_SetPlayerDiff, OBJS_Add, OBJS_GetNext: each called from that call's place, returning to it); then the
+// hangar's choice is Fly Mission and the ship computer's Bravo's first wave, the launch (the others awaited there as
+// ever) next.  Again after a death (a new pilot, as the game would make the player do).  An Esc to the main menu out
+// of the hangar is the game's own.
+bool g_quickOn = false;         // WCQUICK=1
+bool g_quick = false;           // the next main menu makes the pilot
+bool g_quickFly = false;        // the next hangar and ship computer: Bravo's first wave
+int g_quickStep = 0;
+Bit32u g_fnObjsInit = 0, g_fnObjsAdd = 0, g_fnSetDiff = 0, g_fnGetNext = 0;
 // (the aid !rapshot=<frame>:<name>: the game's last frame at that frame of the wave, WCNET_DUMP_DIR/<name>.ppm)
 std::vector<std::pair<Bit32u, std::string> > g_shotsAt;
 // (the aid !raplayers=<first>:<last>:<prefix>: in each wave frame of that range, the game's frame just before the others'
@@ -189,6 +202,38 @@ bool scan() {
     host_writed(MemBase + idle + 3, g_places[P_LAUNCH] - (idle + 7));
     g_places[P_IDLE] = idle;
     g_maxShadows = MemBase[place_of(A_SHADOW_ADD) + (0x172EB - 0x172BF)];     // (cmp [num_shadows], MAX_SHADOWS: its byte)
+    // the quick start's places (main's calls, WIN_MainLoop's) and the game's functions it calls (their calls' targets)
+    const char *quick = getenv("WCQUICK");
+    g_quickOn = quick && quick[0] == '1';
+    if (g_quickOn) {
+        const Bit32u menu = place_of(A_MAIN_LOOP), hangar = place_of(A_HANGAR_CALL);
+        g_places[P_Q_CREDITS] = menu - (0x12645 - 0x125AC);
+        g_places[P_Q_PLAYMAIN] = menu - (0x12645 - 0x125CE);
+        g_places[P_Q_MENU] = menu;
+        g_places[P_Q_HANGAR] = hangar;
+        g_places[P_Q_SHIPCOMP] = hangar + (0x257D8 - 0x25794);
+        const Bit32u calls[] = { g_places[P_Q_CREDITS], g_places[P_Q_PLAYMAIN], menu, hangar, g_places[P_Q_SHIPCOMP],
+                                 place_of(A_FINTRAIN), place_of(A_FINTRAIN) + (0x25976 - 0x25951), place_of(A_SETDIFF),
+                                 place_of(A_GETNEXT) };
+        for (size_t i = 0; i < sizeof calls / sizeof calls[0]; i++) {
+            if (MemBase[calls[i]] != 0xE8) {
+                wclog(1, "Raptor: the quick start's call at %08x is not a call: the menus as the game has them", calls[i]);
+                g_quickOn = false;
+                for (int p = P_Q_CREDITS; p <= P_Q_SHIPCOMP; p++) g_places[p] = 0;
+                break;
+            }
+        }
+        if (g_quickOn) {
+            const auto target = [](Bit32u at) { return at + 5 + r32(at + 1); };
+            g_fnObjsInit = target(place_of(A_FINTRAIN));
+            g_fnObjsAdd = target(place_of(A_FINTRAIN) + (0x25976 - 0x25951));
+            g_fnSetDiff = target(place_of(A_SETDIFF));
+            g_fnGetNext = target(place_of(A_GETNEXT));
+            g_quick = true;
+            g_quickFly = false;
+            g_quickStep = 0;
+        }
+    }
     return true;
 }
 
@@ -790,9 +835,109 @@ bool rap_fast_hook(Bit32u eip) {
     return false;
 }
 
+namespace {
+
+// --- the quick start ---------------------------------------------------------------------------------------------
+
+// The pilot's name and call sign: WCCALLSIGN as the game's font has it (capitals, digits, a space, - and .), at most 11
+// characters (the callsign's 12 bytes with their end), "PILOT" when nothing is left.
+std::string quick_callsign() {
+    std::string out;
+    const char *env = getenv("WCCALLSIGN");
+    for (const char *c = env ? env : ""; *c && out.size() < 11; c++) {
+        const char u = (char)toupper((unsigned char)*c);
+        if ((u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || u == '-' || u == '.' || (u == ' ' && !out.empty())) out += u;
+    }
+    while (!out.empty() && out[out.size() - 1] == ' ') out.erase(out.size() - 1);
+    return out.empty() ? "PILOT" : out;
+}
+
+// A function of the game called from main's call of WIN_MainMenu: it returns there (the place watched again: the next
+// step).  The program is flat (DOS/4GW: SS's base 0), its calls Watcom's register calls (the first argument in eax).
+void quick_call(Bit32u fn, Bit32u eax) {
+    reg_esp -= 4;
+    w32(reg_esp, g_places[P_Q_MENU]);
+    reg_eax = eax;
+    reg_eip = fn;
+}
+
+// main's call of WIN_MainMenu, a quick start pending: the pilot made, step by step, as WIN_Register makes one
+void quick_menu() {
+    const Bit32u plr = D(D_PLR_SWEAPON) - 40;
+    switch (g_quickStep++) {
+    case 0: {
+        const std::string name = quick_callsign();
+        const char *d = getenv("WCQUICKDIFF");
+        const int diff = d && d[0] >= '0' && d[0] <= '3' ? d[0] - '0' : 1;     // (DIFF_1, Rookie, unless asked)
+        if (!ram(plr, 88)) { g_quickStep = 99; return; }
+        memset(MemBase + plr, 0, 88);
+        memcpy(MemBase + plr, name.c_str(), name.size());          // name [20] (the game's own sets it to the call sign)
+        memcpy(MemBase + plr + 20, name.c_str(), name.size());     // callsign [12]
+        w32(plr + 40, 0xFFFFFFFFu);                                 // sweapon EMPTY
+        for (int i = 0; i < 4; i++) w32(D(D_PLR_DIFF) + 4 * (Bit32u)i, (Bit32u)diff);
+        w32(plr + 80, diff == 0 ? 1 : 0);                           // trainflag
+        w32(plr + 84, diff == 0 ? 0 : 1);                           // fintrain
+        w32(D(D_CUR_GAME), 0);
+        for (int i = 0; i < 4; i++) w32(D(D_GAME_WAVE) + 4 * (Bit32u)i, 0);
+        w32(D(D_INGAMEFLAG), 0);
+        wclog(1, "Raptor: quick start: pilot %s (difficulty %d), Bravo's first wave", name.c_str(), diff);
+        quick_call(g_fnObjsInit, 0);
+        return;
+    }
+    case 1: quick_call(g_fnSetDiff, 0); return;
+    case 2: quick_call(g_fnObjsAdd, 0); return;             // S_FORWARD_GUNS
+    case 3: case 4: case 5: quick_call(g_fnObjsAdd, kEnergy); return;
+    case 6:
+        w32(plr + 36, 10000);                               // plr.score: the new pilot's money
+        quick_call(g_fnGetNext, 0);
+        return;
+    default:
+        // (the menu not called: WIN_MainLoop next, the hangar and the ship computer passed by)
+        reg_eip = g_places[P_Q_MENU] + 5;
+        g_quick = false;
+        g_quickFly = g_quickStep == 8;
+        g_quickStep = 0;
+        return;
+    }
+}
+
+// a quick start's place: true when it was one
+bool quick_hook(Bit32u eip) {
+    if (!g_quickOn) return false;
+    if (eip == g_places[P_Q_CREDITS] || eip == g_places[P_Q_PLAYMAIN]) {
+        if (g_quick) reg_eip = eip + 5;                     // (the credits, the intro: not shown)
+        return true;
+    }
+    if (eip == g_places[P_Q_MENU]) {
+        if (g_quick) quick_menu();
+        return true;
+    }
+    if (eip == g_places[P_Q_HANGAR]) {
+        if (g_quickFly) {
+            reg_eax = 2;                                    // HANG_MISSION
+            reg_eip = eip + 5;
+        }
+        return true;
+    }
+    if (eip == g_places[P_Q_SHIPCOMP]) {
+        if (g_quickFly) {
+            w32(D(D_CUR_GAME), 0);                          // Bravo
+            w32(D(D_GAME_WAVE), 0);
+            reg_eax = 1;
+            reg_eip = eip + 5;
+            g_quickFly = false;
+        }
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
 void rap_check_hooks(Bit32u eip) {
     if (!g_found) return;
     if (rap_fast_hook(eip)) return;
+    if (quick_hook(eip)) return;
     if (eip == g_places[P_FRAME]) {
         g_frame++;
         g_frames++;
@@ -889,6 +1034,11 @@ void rap_check_hooks(Bit32u eip) {
         rap_session_wave_start();
     } else if (eip == g_places[P_GAME_END]) {
         g_inWave = false;
+        // (a quick start's pilot shot down: the next main menu makes another)
+        if (g_quickOn) {
+            const Bit32u energy = r32(D(D_P_OBJS) + 4 * kEnergy);
+            if (!energy || (Bit32s)r32(energy + 8) <= 0) g_quick = true;
+        }
         own_restore();
         rap_session_wave_end();
     } else if (eip == g_places[P_LAUNCH]) {
