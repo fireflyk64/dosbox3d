@@ -476,10 +476,10 @@ trip gave 12 frames a second with the host's emulator at 85% of real time
   in flight that is in a scene of its own (a comm answer, a mission's
   cutscene) comes back, and a host that ran ahead would part the games (a
   time limit was considered and refused on 2026-10-14).  A client that has
-  held the game two minutes longer than it has let it run is let go
+  held the game five minutes longer than it has let it run is let go
   (`held_too_long`, 2026-12-04, from the second review of wc1-re#56; the
-  user: "2 minutes seems fine"): a slow link's short waits never add up,
-  and a game frozen for good no longer freezes the host's.  What the server
+  user: "lets set it to 5 minutes for now"): a slow link's short waits
+  never add up, and a game frozen for good no longer freezes the host's.  What the server
   waits for is a client *in the flight loop*: a client whose loop has
   returned (a landing, a death, the debriefing, the barracks, the DOS
   prompt) says so at once on the reliable channel (`Frame.flying` =

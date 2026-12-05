@@ -2288,10 +2288,11 @@ private:
         return false;
     }
 
-    // A guest that has held the flight two minutes longer than it has let it run is left behind (the user,
-    // 2026-12-04: "2 minutes seems fine"): a slow link's short waits never add up, one long stop does.  We look at
-    // least once a frame while we fly: a longer gap between two looks is our own stop (a scene, the machine asleep).
-    enum { kHeldMostMs = 120000, kHeldGapMs = 1000 };
+    // A guest that has held the flight five minutes longer than it has let it run is left behind (the user,
+    // 2026-12-04: "lets set it to 5 minutes for now"): a slow link's short waits never add up, one long stop does.  We
+    // look at least once a frame while we fly: a longer gap between two looks is our own stop (a scene, the machine
+    // asleep).
+    enum { kHeldMostMs = 300000, kHeldGapMs = 1000 };
     bool held_too_long(RemoteClient *c, bool holding, double now) {
         if (c->heldCheckedAt >= 0 && now - c->heldCheckedAt < kHeldGapMs) {
             c->heldMs += c->holding ? now - c->heldCheckedAt : c->heldCheckedAt - now;
