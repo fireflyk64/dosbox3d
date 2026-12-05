@@ -27,7 +27,7 @@ const check = (ok, what) => { console.log(`${stamp()} ${ok ? "OK  " : "FAIL"} ${
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (p, name) => p.page.screenshot({ path: path.join(shotDir, name), fullPage: true }).catch((e) => console.log(`${stamp()} (no screenshot ${name}: ${String(e.message).split("\n")[0]})`));
 
-async function openPage(who, callsign, phone = false, hostNow = false) {
+async function openPage(who, callsign, phone = false, hostNow = false, script = "") {
   const ctx = await browser.newContext(phone ? { ...devices["Pixel 7"] } : { viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
   const logs = [];
@@ -43,6 +43,7 @@ async function openPage(who, callsign, phone = false, hostNow = false) {
   u.searchParams.set("server", lobbyUrl);
   u.searchParams.set("env.WCNET_LOG", "2");
   if (hostNow) u.searchParams.set("quickhost", "1");
+  if (script) { u.searchParams.set("env.WCNET_KEYSCRIPT", script); u.searchParams.set("env.WCNET_KEYSCRIPT_FROM", "boot"); }
   // (HALL=: a lobby of the test's own on the public server: no visitor's Play lands in the test's rooms)
   if (process.env.HALL) u.searchParams.set("hall", process.env.HALL);
   await page.goto(u.toString());
@@ -54,6 +55,47 @@ async function openPage(who, callsign, phone = false, hostNow = false) {
 const all = (p, re) => p.logs.filter((l) => re.test(l));
 const state = (p) => p.page.$eval("#qState", (el) => el.textContent);
 
+// DROPIN=1 (Raptor's open rooms): the first flies alone (Start now); the second comes 30 s later and is caught up with
+// it; the first's page is closed and the second flies on; a third comes into the second's room and is caught up with it
+if (process.env.DROPIN) {
+  const a1 = await openPage("first", "Alpha", false, false, "1:!rapgod=1");
+  await a1.page.click("#qPlay");
+  await a1.page.waitForFunction(() => !document.getElementById("qNow").hidden, null, { timeout: 90000 }).catch(() => {});
+  await a1.page.click("#qNow");
+  await sleep(30000);
+  const b1 = await openPage("second", "Bravo", !!process.env.PHONE, false, "1:!rapgod=1");
+  await b1.page.click("#qPlay");
+  for (let n = 0; n < 120 && !all(b1, /level with the others/).length; n++) await sleep(1000);
+  check(all(b1, /Joining Alpha's wave/).length > 0, "second: joined the first's wave");
+  check(all(b1, /fast-forwarding/).length > 0 && all(b1, /level with the others/).length > 0, `second: caught up (${(all(b1, /behind .*fast-forwarding/)[0] || "").slice(0, 80)})`);
+  await sleep(10000);
+  const drawnB = () => all(b1, /Raptor: [0-9.]+s: .* run [1-9]/).slice(-5).reduce((s, l) => s + Number((/ships drawn (\d+)/.exec(l) || [0, 0])[1]), 0);
+  check(drawnB() > 50, `second: the first's ship drawn while level (${drawnB()} in 5 s)`);
+  await shot(a1, "dropin-first.png"); await shot(b1, "dropin-second.png");
+  // the first goes (its page closed, as a phone's does)
+  const roomB = await b1.page.evaluate(() => (document.getElementById("qState").textContent.match(/room (\S+?)\./) || [])[1] || "");
+  await a1.page.context().close();
+  await sleep(15000);
+  const framesB = () => all(b1, /Raptor: [0-9.]+s: \d+ frames, in a wave/).slice(-5).reduce((s, l) => s + Number((/: (\d+) frames/.exec(l) || [0, 0])[1]), 0);
+  check(all(b1, /Alpha left the room/).length > 0, "second: told the first left");
+  check(framesB() > 80, `second: flies on alone after the first left (${framesB()} frames in 5 s)`);
+  const c1 = await openPage("third", "Charlie", false, false, "1:!rapgod=1");
+  await c1.page.click("#qPlay");
+  for (let n = 0; n < 120 && !all(c1, /level with the others/).length; n++) await sleep(1000);
+  const roomC = await c1.page.evaluate(() => (document.getElementById("qState").textContent.match(/room (\S+?)\./) || [])[1] || "");
+  check(roomC && roomC === roomB, `third: in the second's room after the first left (${roomB}, ${roomC})`);
+  check(all(c1, /Joining Bravo's wave/).length > 0 && all(c1, /level with the others/).length > 0, "third: joined the second's wave, caught up");
+  check(all(c1, /the run's \d+ hits so far taken/).length > 0, "third: the run's hits so far taken");
+  await sleep(10000);
+  await shot(b1, "dropin-second-2.png"); await shot(c1, "dropin-third.png");
+  const drawnC = all(c1, /Raptor: [0-9.]+s: .* run [1-9]/).slice(-5).reduce((s, l) => s + Number((/ships drawn (\d+)/.exec(l) || [0, 0])[1]), 0);
+  check(drawnC > 50, `third: the second's ship drawn (${drawnC} in 5 s)`);
+  for (const p of [b1, c1]) check(!all(p, /PAGE ERROR/).length, `${p.who}: no page errors`);
+  for (const p of [a1, b1, c1]) fs.writeFileSync(path.join(shotDir, `quick-${p.who}.log`), p.logs.join("\n") + "\n");
+  await browser.close();
+  console.log(failed ? `QUICK PAGE FAILED (${failed})` : "QUICK PAGE OK");
+  process.exit(failed ? 1 : 0);
+}
 const a = await openPage("first", "Alpha");
 // (/dosbox/'s own panels are not shown on a one-game page; its picture is not until the game runs)
 const shown = await a.page.evaluate(() => ["top", "deck", "pilotBar", "saves"].filter((id) => document.getElementById(id).offsetParent !== null));

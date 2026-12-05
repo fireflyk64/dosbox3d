@@ -15,6 +15,7 @@
  *  together: wcnet_rap_session.cpp).
  */
 #include <algorithm>
+#include <map>
 #include <string>
 #include <vector>
 #include <stdio.h>
@@ -56,7 +57,7 @@ Bit32u g_data[D_COUNT];
 Bit32u g_top = 0;
 
 enum Place { P_GAME, P_FRAME, P_DRAW, P_WAIT, P_GAME_END, P_ADD, P_ADD_AFTER, P_KILL, P_LAUNCH, P_IDLE, P_SHOTS, P_SHOTS_AFTER,
-             P_TILE_MONEY, P_Q_CREDITS, P_Q_PLAYMAIN, P_Q_MENU, P_Q_HANGAR, P_Q_SHIPCOMP, P_COUNT };
+             P_TILE_MONEY, P_Q_CREDITS, P_Q_PLAYMAIN, P_Q_MENU, P_Q_HANGAR, P_Q_SHIPCOMP, P_DRAW_BEGIN, P_COUNT };
 Bit32u g_places[P_COUNT];
 Bit32u g_waitLoop = 0, g_killSkip = 0;
 Bit32s g_maxShadows = 0;        // MAX_SHADOWS, as SHADOW_Add's cmp has it
@@ -76,9 +77,13 @@ int g_pendingAdd = -1;
 Bit16s g_tileBefore[kMapSize];
 bool g_tileRemoteKill[kMapSize];
 // the others' damage not yet taken (the enemy not here yet: a frame or two behind), by index
-struct Pending { int index; Bit32s damage; double at; };
-std::vector<Pending> g_pending;
+// (kept for the wave, since the open rooms: a pilot behind the others meets, later, the enemies they have hit -- or a
+// newcomer the whole run's, its catch-up; at most kMaxPending, an enemy's or a spot's own total)
+enum { kMaxPending = 8192 };
+std::map<int, Bit32s> g_pending;
 unsigned g_frames = 0, g_damageSent = 0, g_damageTaken = 0, g_remoteKills = 0;
+unsigned g_catchFrames = 0;     // frames fast-forwarded (catching up with the run's farthest)
+Bit32s g_catchEnergy = -1;      // our energy as the catching up began (-1: not catching up)
 bool g_god = false;             // (the aid !rapgod=1: our energy kept full)
 // The quick start (WCQUICK=1: the site's one-game pages, web/quick.html; the user, 2026-12-05: "sidestep the menu screens
 // and go right into flight for the first level with the callsign set to whatever was typed in the webpage"): the
@@ -194,6 +199,14 @@ bool scan() {
     g_places[P_SHOTS] = place_of(A_THINK) + (0x11642 - 0x11606);            // (call SHOTS_Think)
     g_places[P_SHOTS_AFTER] = g_places[P_SHOTS] + 5;
     g_places[P_TILE_MONEY] = place_of(A_TILE_KILL);                         // (add [plr.score], eax: 6 bytes)
+    // (Do_Game's loop: TILE_Display done -- the map drawn, and scrolled: its end moves tileyoff and tilepos, which the
+    // wave's enemies come by -- every Think () before it: a frame fast-forwarded goes from here, SHADOW_DisplayGround's
+    // call, to the wait's end, the rest of its drawing not done)
+    g_places[P_DRAW_BEGIN] = place_of(A_DRAW_PLAYER) + (0x11684 - 0x11651);
+    if (MemBase[g_places[P_DRAW_BEGIN]] != 0xE8) {
+        wclog(1, "Raptor: the frame's drawing is not where it was looked for: nobody fast-forwarded");
+        g_places[P_DRAW_BEGIN] = 0;
+    }
     // the holds' idle: in the code's first bytes (int 3; jmp $-1; then nops never run): jmp $; jmp <the launch>
     const Bit32u idle = place_of(A_BEGTEXT) + 3;
     MemBase[idle] = 0xEB;
@@ -293,13 +306,10 @@ void enemies_frame() {
             }
             // the others' damage to it
             Bit32s theirs = 0;
-            for (size_t i = 0; i < g_pending.size();) {
-                if (g_pending[i].index == g_slotId[s]) {
-                    theirs += g_pending[i].damage;
-                    g_pending.erase(g_pending.begin() + i);
-                } else {
-                    i++;
-                }
+            std::map<int, Bit32s>::iterator pend = g_slotId[s] >= 0 ? g_pending.find(g_slotId[s]) : g_pending.end();
+            if (pend != g_pending.end()) {
+                theirs = pend->second;
+                g_pending.erase(pend);
             }
             if (theirs > 0 && hits > 0) {
                 hits -= theirs;
@@ -316,15 +326,11 @@ void enemies_frame() {
     }
     // the others' damage to the map's tiles
     const Bit32u th = D(D_TILE_HITS), td = D(D_TILE_DEAD);
-    for (size_t i = 0; i < g_pending.size() && ram(th, 2 * kMapSize);) {
-        if (!(g_pending[i].index & kTileFlag)) {
-            i++;
-            continue;
-        }
-        const int spot = g_pending[i].index & ~kTileFlag;
+    for (std::map<int, Bit32s>::iterator it = g_pending.lower_bound(kTileFlag); it != g_pending.end() && ram(th, 2 * kMapSize);) {
+        const int spot = it->first & ~kTileFlag;
         if (spot >= 0 && spot < kMapSize && !host_readw(MemBase + td + 2 * spot)) {
             const Bit16s h = (Bit16s)host_readw(MemBase + th + 2 * spot);
-            const Bit16s after = (Bit16s)(h - g_pending[i].damage);
+            const Bit16s after = (Bit16s)(h - it->second);
             host_writew(MemBase + th + 2 * spot, (Bit16u)after);
             if (h >= 0 && after < 0) {
                 g_tileRemoteKill[spot] = true;
@@ -332,13 +338,9 @@ void enemies_frame() {
             }
             g_damageTaken++;
         }
-        g_pending.erase(g_pending.begin() + i);
+        g_pending.erase(it++);
     }
-    // (the others' damage to an enemy that has not come, or has gone: kept 4 s)
-    for (size_t i = 0; i < g_pending.size();) {
-        if (now - g_pending[i].at > 4000) g_pending.erase(g_pending.begin() + i);
-        else i++;
-    }
+    (void)now;
 }
 
 // --- drawing (natively, into the game's frame: its sprites' format, GFX_PutSprite's clipped way) -----------------
@@ -566,10 +568,11 @@ void report(double now) {
     RapLocal l;
     rap_local(&l);
     wclog(2, "Raptor: %.1fs: %u frames, %s, sector %d wave %d, ship at %d %d, energy %d, money %u; damage told %u, taken %u, "
-             "kills by the others %u; run %u; tiles destroyed %d; the others' ships drawn %u",
+             "kills by the others %u; run %u; tiles destroyed %d; the others' ships drawn %u; fast-forwarded %u at frame %u",
           now / 1000.0, g_frames, l.inWave ? "in a wave" : "not in a wave", l.game, l.wave, l.x, l.y, l.shield,
-          r32(D(D_PLR_SCORE)), g_damageSent, g_damageTaken, g_remoteKills, rap_session_run(), l.inWave ? tiles_dead() : 0, rap_session_drawn());
-    g_frames = g_damageSent = g_damageTaken = g_remoteKills = 0;
+          r32(D(D_PLR_SCORE)), g_damageSent, g_damageTaken, g_remoteKills, rap_session_run(), l.inWave ? tiles_dead() : 0, rap_session_drawn(),
+          g_catchFrames, g_frame);
+    g_frames = g_damageSent = g_damageTaken = g_remoteKills = g_catchFrames = 0;
 }
 
 }  // namespace
@@ -683,10 +686,10 @@ void rap_set_wave(int game, int wave, Bit32u diff, int plrdiff) {
 }
 
 void rap_take_hits(const std::vector<std::pair<int, int> > &hits) {
-    const double now = PIC_FullIndex();
-    for (size_t i = 0; i < hits.size() && g_pending.size() < 512; i++) {
-        Pending p = { hits[i].first, (Bit32s)hits[i].second, now };
-        g_pending.push_back(p);
+    for (size_t i = 0; i < hits.size(); i++) {
+        std::map<int, Bit32s>::iterator it = g_pending.find(hits[i].first);
+        if (it != g_pending.end()) it->second += (Bit32s)hits[i].second;
+        else if (g_pending.size() < kMaxPending) g_pending[hits[i].first] = (Bit32s)hits[i].second;
     }
 }
 
@@ -963,6 +966,19 @@ void rap_check_hooks(Bit32u eip) {
                 deadSentRun = rap_session_run();
                 rap_session_dead();
             }
+        }
+    } else if (eip == g_places[P_DRAW_BEGIN]) {
+        // Behind the farthest pilot of our run (come in late, a slow machine): this frame not drawn and not waited for,
+        // our ship unhurt, until we are level (nobody waits for us: rap_session_catching)
+        const Bit32u energy = r32(D(D_P_OBJS) + 4 * kEnergy);
+        if (g_inWave && rap_session_run() && rap_session_catching(g_frame)) {
+            // (unhurt: the energy it had as the catching up began, whatever came at it unseen)
+            if (energy && g_catchEnergy < 0) g_catchEnergy = (Bit32s)r32(energy + 8);
+            if (energy && g_catchEnergy > 0 && (Bit32s)r32(energy + 8) < g_catchEnergy) w32(energy + 8, (Bit32u)g_catchEnergy);
+            reg_eip = g_places[P_WAIT];
+            g_catchFrames++;
+        } else {
+            g_catchEnergy = -1;
         }
     } else if (eip == g_places[P_SHOTS]) {
         const Bit32u th = D(D_TILE_HITS);

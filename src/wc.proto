@@ -1047,6 +1047,7 @@ message RapHello {
     optional string callsign = 1;
     optional uint32 player = 2;
     optional uint32 seats = 3;
+    optional bool mesh = 4;             // an open room's: `player` the sender's own seat (everybody linked to everybody)
 }
 
 // A pilot's state: every frame of a wave, else ten times a second.  The launch: a pilot at the ship computer's
@@ -1079,6 +1080,7 @@ message RapHits {
     optional uint32 player = 1;
     optional uint32 run = 2;
     repeated uint32 hit = 3 [packed=true];
+    optional uint32 catchup = 4;        // 1 + the seat of a pilot come into the wave: every hit of the wave so far, for it alone
 }
 
 // A pilot blown up in the wave flown together: everybody's is over (the user's rule).

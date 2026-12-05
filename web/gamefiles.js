@@ -1145,8 +1145,11 @@ export const GAMES = [
   // shop; the enemies' and the ground's damage shared, the money the killer's, each game's bonuses its own pilot's; a
   // pilot shot down the end for all; each ship's stripes its seat's colour (docs/raptor.md).  The game runs 23 frames a second by its own clock.
   // (`quickStart`: on the site's one-game page, /raptor, the menus are passed by, WCQUICK: wcnet_rap.cpp's quick start)
+  // (`openRooms`: drop in, drop out, the user, 2026-12-05: "both tv and raptor work like privateer with drop-in-drop-out
+  // multiplayer ... If someone even the host leaves the others connected can still play": every pilot linked to every
+  // other, the room nobody's, a seat claimable; a pilot coming in joins the wave flown, fast-forwarded to the farthest)
   { id: "rap", tag: "RAP", title: "Raptor: Call of the Shadows", short: "Raptor", detect: ["RAP.EXE"], run: "rap", multiplayer: true, maxSeats: 4,
-    quickStart: true,
+    quickStart: true, openRooms: true,
     build: { text: "ENEMY_Think() - Invalid ANIMTYPE1" },
     cycles: 40000, screen: [320, 200], noFlight: true, noRoomOptions: true, prepare: rapPrepare,
     // (the game's archives -- FILE0000 and FILE0001 the shareware's, FILE0002 to FILE0004 the registered game's other
