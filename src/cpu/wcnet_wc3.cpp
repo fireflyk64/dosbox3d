@@ -1203,6 +1203,20 @@ Bit32u target_object(const std::string &name) {
     return 0;
 }
 
+// The aids' a|b|... list of ids: the first one alive here (target_object finds it), else the first (none there); at
+// most 8 looked at
+std::string first_alive(const std::string &ids) {
+    size_t at = 0;
+    for (int i = 0; i < 8 && at <= ids.size(); i++) {
+        const size_t bar = ids.find('|', at);
+        const std::string one = ids.substr(at, bar == std::string::npos ? std::string::npos : bar - at);
+        if (target_object(one)) return one;
+        if (bar == std::string::npos) break;
+        at = bar + 1;
+    }
+    return ids.substr(0, ids.find('|'));
+}
+
 // A hardpoint of the copy's ship given the sender's missiles when it has none of them (the other pilot's ship here is
 // the wingman's, its loadout not the pilot's): its name and kind written, the next missile made of them (the game's own
 // make, then what launch sets on the next missile), the target set, the launch, the displaced missile destroyed (its
@@ -2785,10 +2799,12 @@ bool wc3_script_item(const std::string &item, double t) {
     if (item.compare(0, 10, "!w3launch=") == 0) {
         // !w3launch=<target id>[:<shooter id>]: the next missile of our ship (or of that ship: an AI's, the host's)
         // launched at the target (a test aid: no lock to wait for); the launch goes through the game's own launch, so
-        // it is told and shared as any launch is
+        // it is told and shared as any launch is.  <target id> may be a list, a|b|...: the first of them alive (a rig's
+        // pirates die as fights go, one's missile taking the other's target first)
         std::string id = item.substr(10), shooter;
         const size_t colon = id.find(':');
         if (colon != std::string::npos) { shooter = id.substr(colon + 1); id = id.substr(0, colon); }
+        id = first_alive(id);
         const Bit32u me = shooter.empty() ? wc3_r32(kPlayerShip) : target_object(shooter), target = target_object(id);
         Bit32u hps[16];
         const int n = me ? ship_hardpoints(me, hps, 16) : 0;
@@ -2809,7 +2825,8 @@ bool wc3_script_item(const std::string &item, double t) {
         return true;
     }
     if (item.compare(0, 8, "!w3kill=") == 0 || item.compare(0, 8, "!w3face=") == 0) {
-        // !w3kill=<name#ordinal> blows that ship up (the game's way); !w3face=<name#ordinal> turns our ship towards it,
+        // !w3kill=<name#ordinal> blows that ship up (the game's way; a list a|b|...: the first of them alive);
+        // !w3face=<name#ordinal> turns our ship towards it,
         // !w3face=-<name#ordinal> away from it; !w3face=<id>:<ship id> turns that ship instead (ids as missiles' targets:
         // "@n" a pilot's ship) (test aids: a kill, a shot that hits, a heat seeker behind us, an enemy's aim)
         std::string id = item.substr(8), subject;
@@ -2817,6 +2834,7 @@ bool wc3_script_item(const std::string &item, double t) {
         if (away) id = id.substr(1);
         const size_t colon = id.find(':');
         if (colon != std::string::npos && item[3] == 'f') { subject = id.substr(colon + 1); id = id.substr(0, colon); }
+        if (item[3] == 'k') id = first_alive(id);
         const Bit32u rec = target_object(id);
         const Bit32u me = subject.empty() ? wc3_r32(kPlayerShip) : target_object(subject);
         if (rec && item[3] == 'k') {

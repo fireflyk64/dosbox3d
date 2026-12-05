@@ -4,7 +4,7 @@
 // through the movies, Up and Enter at their choices, 1 to Maniac's first question): the guest's choices are the
 // host's.  In the first flight the guest fires a missile at one pirate, the host fires one at the other, then blows
 // the first up (well after the guest's shot: a slower page's game runs late, 8 s in 150 s seen on a loaded machine;
-// the host's missile may end its pirate before a later one is fired);
+// each shot and the kill at the first of the two pirates alive: a missile may end the other's pirate first);
 // the host ends the flight (the guest lands), then clicks "Take shuttle to Confed HQ" in the hangar: the guest follows.
 // Checked: the guest joined; its scenes' choices the host's; each flies the other as Maniac's ship (positions from
 // reports); each one's missile launched on the other's game at the same pirate; the host's kill made on the guest's;
@@ -45,10 +45,10 @@ const PICK = process.env.PICK === "1";
 const pickRoute = "6:esc,7:up,8:enter,9:esc,10:up,11:enter,12:esc,13:up,14:enter,15:esc";
 const spaces = (shift) => { const s = []; for (let t = 100; t <= 300; t += 10) s.push(`${t + shift}:space`); return s.join(","); };
 const hostScript = PICK ? sorted([pickRoute, "45:a,45.2:-a", process.env.HOST_EXTRA || ""]) : DEATH ? sorted([opening.join(","), spaces(0.5), process.env.HOST_EXTRA || ""]) : sorted([opening.join(","), process.env.HOST_EXTRA ||
-  "150:!w3launch=genpir1#0,172:!w3kill=genpir2#0,180:!w3status=2,196:!mouse=0.15:0.5,197:!button=0:1,197.2:!button=0:0",
+  "150:!w3launch=genpir1#0|genpir2#0,172:!w3kill=genpir2#0|genpir1#0,180:!w3status=2,196:!mouse=0.15:0.5,197:!button=0:1,197.2:!button=0:0",
   after(206, 280, 0).join(",")]);
 const guestScript = PICK ? sorted([pickRoute, "30:space,40:space,50:space", process.env.GUEST_EXTRA || ""]) : DEATH ? sorted([opening.join(","), spaces(0.7), process.env.GUEST_EXTRA || "140:!w3poke=4bd1f0:1"])
-  : sorted([opening.join(","), process.env.GUEST_EXTRA || "140:!w3launch=genpir2#0",
+  : sorted([opening.join(","), process.env.GUEST_EXTRA || "140:!w3launch=genpir2#0|genpir1#0",
   after(186, 280, 1).join(",")]);
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
@@ -175,9 +175,14 @@ if (!DEATH && !PICK) {
   check(has(host, /wc3: launched/) && has(guest, /wc3: launched/), "both flew");
   check(has(host, /pilot 2 flies the wingman's ship here \(a1maniac\)/) && has(guest, /pilot 1 flies the wingman's ship here \(a1maniac\)/),
     "both: the other pilot in Maniac's ship");
-  check(has(guest, /wc3: @0's \w+ missile launched here at genpir1#0/), "guest: the host's missile launched from its ship there, at the same pirate");
-  check(has(host, /wc3: @1's \w+ missile launched here at genpir2#0/), "host: the guest's missile launched from its ship there, at the same pirate");
-  check(has(guest, /wc3: genpir2#0 blown up \((the host's|its owner's)\)/), "guest: the pirate the host blew up blown up there");
+  // (each one's missile at the first of its pirates alive: the same one on the other's game)
+  const sameTarget = (from, to, seat) => {
+    const m = from.logs.map((l) => l.match(/wc3: our \w+ missile at (genpir\d#0): told/)).find(Boolean);
+    return !!m && has(to, new RegExp(`wc3: @${seat}'s \\w+ missile launched here at ${m[1]}`));
+  };
+  check(sameTarget(host, guest, 0), "guest: the host's missile launched from its ship there, at the same pirate");
+  check(sameTarget(guest, host, 1), "host: the guest's missile launched from its ship there, at the same pirate");
+  check(has(guest, /wc3: genpir\d#0 blown up \((the host's|its owner's)\)/), "guest: the pirate the host blew up blown up there");
   check(has(guest, /flight is over: landing|landed: landing with the host/), "guest: landed when the host's flight ended");
   check(has(guest, /WC3: following the host: gump \d+'s code \(index \d+\) in room -12/), "guest: followed the host's click in the hangar");
 }
