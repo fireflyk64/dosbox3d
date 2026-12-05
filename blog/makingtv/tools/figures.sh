@@ -13,8 +13,8 @@ two() {  # name from to first-label=dir second-label=dir: both layouts (the tall
   py "$T/clips.py" video "$D/$1-wide.mp4" wide $2 $3 "$4" "$5"
   py "$T/clips.py" video "$D/$1-tall.mp4" tall $2 $3 "$4" "$5" --scale 0.75
 }
-# the wingmen over the base (each bracketed on the other's screen at times); the bunker blown on both screens
-two hero 87.5 94 "HOST'S SCREEN=$DH" "GUEST'S SCREEN=$DG"
+# the host blowing up the power station, the guest just behind (capture.sh strike); the bunker blown on both screens
+two hero 87 95 "HOST'S SCREEN=$C/strike/hlab" "GUEST'S SCREEN=$C/strike/glab"
 two bunker 72.5 79 "HOST'S SCREEN=$DH" "GUEST'S SCREEN=$DG"
 # the tunnel: the guest's screen first (the host ahead, diving into the mouth, inside)
 two tunnel 123 134 "GUEST'S SCREEN=$TG" "HOST'S SCREEN=$TH"

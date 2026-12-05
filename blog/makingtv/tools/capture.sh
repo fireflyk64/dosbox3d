@@ -5,10 +5,11 @@
 # machine is.  Needs a native build with !tvspanmap and WCNET_TV_OWNLOG, and the shareware unpacked and set up in TVDIR
 # (default ~/dev/tv/tvgame).  Several GB a run (each new picture is kept whole).
 #
-#   tools/capture.sh OUT [duo|tunnel|boss|shadows|wait|spans|all]
+#   tools/capture.sh OUT [duo|tunnel|boss|shadows|wait|spans|strike|all]
 #
 #   duo      two pilots: a bunker, the wingman's afterburner, a dogfight, apart (the owners), together again
 #   tunnel   the guest held for the host's launch (its screen), then both into the tunnel, one behind the other
+#   strike   the host firing on its run in at the power station until it blows up, the guest just behind on its wing
 #   boss     both on artic6.lvl at its boss, its hit zones gone in the guest's game only, the guest firing: one boss bar
 #   spans    one pilot at the bunker from the cockpit: frames by the routine that drew each pixel (!tvspanmap)
 #   wait     the host launches 30 s late: the guest's screen while it is held (no recording); then its span map
@@ -17,7 +18,7 @@
 # The route (scripts/tvrun.sh): in flight at ~62 s of each machine's own clock (the key scripts' seconds are since
 # its boot); the guest boots GUEST_LATE (1 s) after the host.
 set -e
-OUT=$(realpath -m "${1:?usage: capture.sh OUT [duo|tunnel|boss|shadows|wait|spans|all]}"); WHAT=${2:-all}
+OUT=$(realpath -m "${1:?usage: capture.sh OUT [duo|tunnel|boss|shadows|wait|spans|strike|all]}"); WHAT=${2:-all}
 ROOT=$(cd "$(dirname "$0")" && git rev-parse --show-toplevel)
 export DOSBOX=${DOSBOX:-$ROOT/build-native/src/dosbox} TVDIR=${TVDIR:-$HOME/dev/tv/tvgame}
 export SVGA=1 CYCLES=${CYCLES:-55000}
@@ -60,6 +61,18 @@ if want boss; then
   GX="$GX,106.3:!tvhp=4:0,107:!tvfly=obj:0,107.5:!tvfire=hold,$(nav 104 150),$(frames g 106 150 2)"
   R=$OUT/boss; mkdir -p "$R"
   OUT=$R PORT=${PORT3:-7483} GUEST_LATE=1 "$ROOT/scripts/tvnet-duo.sh" 160 "$HX" "$GX"
+fi
+
+if want strike; then
+  # the host put 100 units south of the power station (object 5) and flown nose-on at it, firing from 87.8 s (it blows
+  # up about 93 s); the guest turned the same way, then put on the host's wing as the clip begins (87 s of the host's):
+  # lower than the host, who is diving, or the host's ship sits off the bottom of the guest's screen
+  HX="62.5:!tvgod=1,84:!tvwarp=obj:5:100:12,84:!tvfly=aim:5,87.8:!tvfire=hold,94.5:!tvfire=0,$(frames h 87 95 2)"
+  GX="62.5:!tvgod=1,79:!tvfly=head:0:0,85.6:!tvwarp=partner:0.5:-0.4:2.4,85.6:!tvfly=partner:0.5:-0.4:2.4"
+  GX="$GX,$(frames g 86 94 2)"
+  R=$OUT/strike; mkdir -p "$R/hlab" "$R/glab"
+  OUT=$R PORT=${PORT5:-7485} GUEST_LATE=1 HOSTENV="WCLAB=$R/hlab" GUESTENV="WCLAB=$R/glab" \
+    "$ROOT/scripts/tvnet-duo.sh" 135 "$HX" "$GX"
 fi
 
 if want shadows; then

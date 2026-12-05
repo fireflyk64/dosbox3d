@@ -262,6 +262,9 @@ doubled into the 640-wide frame) a fixed few percent more; they are now made by 
   head:DEG:DEG | off` flies the ship by writing its attitude (eased turns, banked into them, over the hills to a
   ground target and down onto it), `!tvfire=1|hold|0` (fires when lined up within 140 units, or always),
   `!tvburn=SECONDS` (the afterburner's key held), `!tvfuel=N`, `!tvgod=1` (the shield kept full).
+  `!tvfly=aim:N` the nose straight at the object, no height kept over it (a run that shoots it: with `!tvfire=hold`
+  from about 68 units out the power station, object 5 of artic.lvl, blows up in under 5 s); `!tvwarp=partner[:right:up:back]`
+  puts the ship in that slot on the other pilot's wing at once, its heading kept (`!tvfly=head` first).
   `!tvfly=tun:N` flies into tunnel N's mouth the game's way (to a point 30 units short of it and 36 above, then a
   dive at it); `!tvtunnel=N` calls the game's tunnel entry at once; `!tvtunnelend` puts the ship at the tunnel's far
   end (the game's own way out takes it there); `!tvcraft` counts the level's craft (in the table, alive, awake = their
