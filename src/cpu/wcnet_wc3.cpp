@@ -2230,12 +2230,22 @@ void wc3_check_hooks(Bit32u eip) {
     }
     if (eip == kFnAutopilot) {
         if (!wc3_session_active() || g_saved.active) return;
-        // (a launch from the bay goes through here only now and then -- an A pressed in the flight's first frames --
-        // so it is counted on no machine: the autopilots counted are those flown in space, our ship moved)
+        // (a launch from the bay goes through here when its A comes in the flight's first frames, about the 5th to the
+        // 55th: the ship flies out toward the next nav point and jumps there a few seconds on (the gate's duo,
+        // 2026-12-04: the host at nav 1 at its frame 130, the guest left at the carrier, "3 minutes away"). So it is
+        // the host's autopilot like any (the counts start from none at the flight's first frame, before it); a
+        // guest's bay launch goes this way only when the host's count is ahead of ours, and is counted; else it is
+        // held: the launch's A comes again 3 s on, past those frames, a plain launch.)
         if (wc3_session_host()) {
-            if (g_launched) wc3_session_event(1, 0);
+            wc3_session_event(1, 0);
         } else if (!g_launched) {
-            // (the bay's launch: the game's own, not counted)
+            if (wc3_session_autopilot_wanted()) {
+                wclog(1, "WC3: our launch through the autopilot, as the host's");
+                wc3_session_autopilot_made();
+            } else {
+                skip_function(eip, 0);
+                wclog(1, "WC3: our launch through the autopilot held (the host's was not)");
+            }
         } else if (PIC_FullIndex() > g_autoAllowUntil) {
             skip_function(eip, 0);       // (the host leads the autopilot)
             if (!catch_up()) wc3_session_notice_autopilot();

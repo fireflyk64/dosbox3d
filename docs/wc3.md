@@ -154,11 +154,14 @@ its owner has not told dead, or a pilot's ship while its pilot flies on): the br
 
 The autopilot (0x25458, called by the player's command handler 0x250A4 for commands 0xFEED00A5-A7) is the host's:
 each of the host's counts (`Wc3Pilot.autopilots`), a guest presses A until its game has made as many (once launched;
-its own presses are held: "the autopilot is the host's").  The bay's launch goes through it only now and then (an A
-pressed in the flight's first frames: frame 5 yes, frame 55 no), so it is counted on no machine (our ship not moved
-yet), and the counts start from none at the flight's first frame ("a flight begins"), not when the session notices the
-flight a moment later (2026-12-04: a launch counted then lost there left the host's count and the guest's apart, a nav
-point jumped too many or too few).  In flight means a space object updated in the last half second, or in the last 10 s
+its own presses are held: "the autopilot is the host's").  The bay's launch goes through it when its A comes in the
+flight's first frames (about the 5th to the 55th; the 3rd and the 60th not): the ship flies out toward the next nav
+point and jumps there a few seconds on (the gate's duo, 2026-12-04: the host at nav 1 by its frame 130, the guest left
+at the carrier).  So the host counts it like any; a guest's bay launch goes that way only while the host's count is
+ahead of its own (then counted), else it is held and the launch's A comes again 3 s on, past those frames.  The counts
+start from none at the flight's first frame ("a flight begins"), before any launch, not when the session notices the
+flight a moment later (a launch counted then lost there had left the counts apart, a nav point jumped too many or too
+few).  In flight means a space object updated in the last half second, or in the last 10 s
 while no room's gameflow frame has come since, the flight's status was 1 and our ship is the same (`flight_holds`): a
 loaded machine's flight runs at under 2 frames a second, and the flight taken for over between two frames flickered off
 and on (2026-12-04, the gate's three pages: 60 times in 90 s), each flicker counting the autopilots from none (the

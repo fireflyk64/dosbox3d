@@ -919,8 +919,8 @@ void flight_tick(double now) {
         }
     }
     // (a guest far from the host -- more than 2.5 minutes at full afterburner -- told every 30 s that its own autopilot
-    // takes it there: wc3_host_seconds_away, catch_up)
-    if (!g_net->host && !dead) {
+    // takes it there: wc3_host_seconds_away, catch_up; not while the host's autopilot is ours to make: that takes it)
+    if (!g_net->host && !dead && g_autoWanted <= g_autoDone) {
         static double farAt = -1e9;
         const double away = wc3_host_seconds_away();
         if (away >= kWc3CatchUpSeconds && now - farAt > 30000) {
@@ -1142,6 +1142,8 @@ void wc3_session_flight_begins() {
     g_hostAutopilots = 0;
     g_autoKey = 0;
 }
+
+bool wc3_session_autopilot_wanted() { return g_net && !g_net->host && g_autoWanted > g_autoDone; }
 
 void wc3_session_autopilot_made() {
     g_autoDone++;
