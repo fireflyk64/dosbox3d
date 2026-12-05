@@ -1121,9 +1121,11 @@ export const GAMES = [
   // S3 for its 640 x 480 mode, a Sound Blaster 16 at 220, IRQ 5.  55,000 cycles: with its pixels drawn natively
   // (wcnet_tv_span.cpp) and its frames capped at 60 a second, two pages on one 5-core machine keep 100% of real time
   // at 54-55 frames a second (60,000: 97-98%, the same frames a wall second).
-  // (`quickStart`: on the site's one-game page, /tv, the game's menus are passed by, WCQUICK: docs/quickplay.md)
+  // (`quickStart`: on the site's one-game page, /tv, the game's menus are passed by, WCQUICK: docs/quickplay.md;
+  // `openRooms`: drop in, drop out -- every pilot linked to every other, the room nobody's, the farthest pilot's level
+  // everybody's, a pilot coming in joining it as it stands: docs/terminalvelocity.md section 9)
   { id: "tv", tag: "TV", title: "Terminal Velocity", detect: ["TV.EXE"], run: "tv", multiplayer: true, maxSeats: 4,
-    quickStart: true,
+    quickStart: true, openRooms: true,
     build: { text: "Terminal Velocity Operating System" },
     cycles: 55000, screen: [640, 480], noFlight: true, noRoomOptions: true, joystick: true, prepare: tvPrepare,
     keep: ["CDROM.INI", "VOX.INI"],
@@ -1145,8 +1147,11 @@ export const GAMES = [
   // shop; the enemies' and the ground's damage shared, the money the killer's, each game's bonuses its own pilot's; a
   // pilot shot down the end for all; each ship's stripes its seat's colour (docs/raptor.md).  The game runs 23 frames a second by its own clock.
   // (`quickStart`: on the site's one-game page, /raptor, the menus are passed by, WCQUICK: wcnet_rap.cpp's quick start)
+  // (`openRooms`: drop in, drop out, the user, 2026-12-05: "both tv and raptor work like privateer with drop-in-drop-out
+  // multiplayer ... If someone even the host leaves the others connected can still play": every pilot linked to every
+  // other, the room nobody's, a seat claimable; a pilot coming in joins the wave flown, fast-forwarded to the farthest)
   { id: "rap", tag: "RAP", title: "Raptor: Call of the Shadows", short: "Raptor", detect: ["RAP.EXE"], run: "rap", multiplayer: true, maxSeats: 4,
-    quickStart: true,
+    quickStart: true, openRooms: true,
     build: { text: "ENEMY_Think() - Invalid ANIMTYPE1" },
     cycles: 40000, screen: [320, 200], noFlight: true, noRoomOptions: true, prepare: rapPrepare,
     // (the game's archives -- FILE0000 and FILE0001 the shareware's, FILE0002 to FILE0004 the registered game's other

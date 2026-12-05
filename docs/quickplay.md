@@ -26,8 +26,9 @@ and: "the overall dosbox/ game page must stay the same".
      fetched (the site's shareware zip; RetroVega built in);
   2. an open room of this game from the public lobby (the same WC-LOBBY as /dosbox/, so the pilots of both pages
      find each other); else a room of its own, the game's most seats, offered in the lobby as Host offers one;
-  3. the host's game starts by itself 2 s after a second pilot's page has said who it is (its build this one's); a
-     guest's when the host's does, or at once if the host is already flying.
+  3. the game starts by itself 2 s after a second pilot's page has said who it is (its build this one's): the lowest
+     seat present starts it (an open room's maker may have gone); every other pilot's starts as soon as one in the
+     room flies (a late one joins the flight: Raptor's wave caught up with, docs/raptor.md section 11).
 * **Start now**, while alone in its room: the host flies at once; the room stays offered, and whoever comes joins
   (Raptor: at the next wave; Terminal Velocity: the level as it stands).
 * Two pilots who pressed Play at the same moment and found nothing are each alone in a room: every 15 s a host alone
@@ -54,8 +55,7 @@ and: "the overall dosbox/ game page must stay the same".
 * `web/build.js`: a page's site is its base's folder, so a one-game page is /dosbox/'s (rooms compare the pages' sites:
   a /raptor pilot and a /dosbox pilot fly together).
 * The registry's `quickStart` (Raptor, Terminal Velocity): the launch gets `WCQUICK=1` and `WCCALLSIGN` (the typed call
-  sign, else the given one); the host's also `WCQUICKPILOTS` (the pilots in the room then: its first launch waits for
-  their games, which start a moment after its own).  Raptor: docs/raptor.md section 10; Terminal Velocity:
+  sign, else the given one).  Raptor: docs/raptor.md section 10; Terminal Velocity:
   docs/terminalvelocity.md section 8.
 * The registry's `quickArgs` (RetroVega: `/fly 0`): the game's own command line for it, on every pilot's game, when no
   mission was picked: straight into the first mission's flight, the rooms skipped (as scripts/rvnet-duo.sh flies two).

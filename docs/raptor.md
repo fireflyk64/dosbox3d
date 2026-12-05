@@ -318,8 +318,46 @@ making the player go through things".  `WCQUICK=1` (the page /raptor sets it: do
 * The places: new windows `main_loop`, `hangar_call`, `fintrain`, `setdiff`, `getnext` (scripts/rapsig.py, both
   builds); the functions are their calls' targets.  The wave is reached 4 s after RAP.EXE starts (the route through
   the menus: 64 s).
-* The others' games start a moment after the host's on the page (from the host's "start"), so the host's first
-  launch waits for them: `WCQUICKPILOTS=N` (the pilots in the room when the host's game started) holds it until N - 1
+* (Until the open rooms, section 11: the others' games start a moment after the host's on the page, so the host's
+  first launch waited for them: `WCQUICKPILOTS=N` (the pilots in the room when the host's game started) holds it until N - 1
   others are in the room's session and at the launch, at most 30 s (wcnet_rap_session.cpp `quick_waits`); Esc flies
-  alone as ever.  A pilot who comes later starts at the launch and waits there for the host's next wave.
+  alone as ever.  Gone since: nobody waits, a pilot a moment behind catches up.)
 * Rig: `QUICK=1 scripts/rapnet-duo.sh` (no route; `GUEST_LATE=6`: the host's launch waited for the guest, run 1).
+
+## 11. Open rooms: drop in, drop out (2026-12-05)
+
+The user: "when hosts quit which happens on mobile a ton it disrupts the game. Can we have both tv and raptor work like
+privateer with drop-in-drop-out multiplayer so the lowest guy is the host and the progress is raptor is equal to the
+farthest someone is in a level. This means we will need some way to fast forward laggards without making everyone
+wait ... If someone even the host leaves the others connected can still play and hopefully others can join that room
+code later if it has free slots".
+
+* **The room (wcnet_rap_session.cpp).** A lobby room is a mesh, as Privateer's open rooms are: each pilot's seat is
+  the room's, every pilot linked to every other (`link_mesh`, the listener's streams by `room_seat()`, RapHello.mesh),
+  nothing relayed, nobody's game the room's.  Anyone may leave; the others fly on.  The page's registry says
+  `openRooms` (web/wc.js `comeAndGo`: seats claimable after their page has been silent, the room offered in the lobby
+  by its lowest seat while it has one free, a guest never waits for a host).  A TCP room (the native rigs) is the
+  star it was.
+* **The waves: nobody waits.**  The launch is never held.  The sector chosen, a pilot joins the run of the farthest
+  pilot flying a wave this game has the files for (its sector, wave and difficulty set as the guests' were);
+  with none flying, it starts a run of its own (`(seat + 1) << 24 | serial`) at the farthest wave any pilot here has
+  come to in that sector ("the progress ... equal to the farthest someone is").  Two runs of the same wave (two pilots
+  launched at once) become the farther one's while it is at most 90 frames in.  The frame hold is gone.
+* **Fast-forward.**  A pilot more than 12 frames behind the farthest of its run (come in late, a slow machine) is
+  fast-forwarded until within 2: each frame runs every Think () and TILE_Display (whose end scrolls the map:
+  `tileyoff`, `tilepos`, by which the wave's enemies come -- skipping it left the map behind), then jumps from
+  SHADOW_DisplayGround's call (0x11684) to the frame wait's end: nothing else drawn, nothing waited for; its energy
+  held at what it had as the catching up began.  Measured: natively ~700 frames a second (a pilot 900 frames behind
+  level in 1.5 s), in the browser ~800; the pictures of two machines at the same frame afterwards alike but for the
+  ships.  A line over the picture says "Catching up with ...".
+* **Damage.**  The others' damage to an enemy not here yet (a laggard's) is kept for the wave (a map by index, at most
+  8192), not 4 s.  Every pilot keeps the run's hits (`g_runHits`, its own and the others'); a pilot come into the run
+  is sent them all by the run's lowest seat present (RapHits.catchup = 1 + its seat: the others ignore it).
+* Death is as before: a pilot shot down ends the wave for everybody in its run (the user's first rule); the quick
+  start then makes each a new pilot and the next launch starts together.
+* The quick start's first-launch wait (WCQUICKPILOTS) is gone: nobody waits; a pilot starting a moment later catches
+  up in a few frames.
+* Rigs: `QUICK=1 QUICK_PILOTS=1 GUEST_LATE=40 scripts/rapnet-duo.sh 75 "1:!rapgod=1,2:!rapshot=1300:h1300"
+  "1:!rapgod=1,2:!rapshot=1300:g1300"` (TCP: the guest joins 900 frames late, the two pictures at frame 1300 alike);
+  `DROPIN=1 scripts/web-quick.sh` (three pages: the second joins 30 s late, the first's page closed, the third joins
+  the second's room: QUICK PAGE OK).  The per-second report says "fast-forwarded N at frame F".

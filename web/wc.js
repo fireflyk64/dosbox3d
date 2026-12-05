@@ -2066,7 +2066,7 @@ function roomOptions(seats) {
 // Into a room; an open room's that is full: the seat of a pilot silent OPEN_CLAIM_MS (gone without leaving: a tab that
 // crashed, a computer asleep), tried four at a time in no order (the first answer out of range says how many seats
 // there are); a room that lets nobody claim is full.
-const OPEN_ROOM_CODE = /^(PRV|PRF)-/i;
+const OPEN_ROOM_CODE = /^(PRV|PRF|RAP|TV)-/i;
 async function connectRoom(opts) {
   try {
     return await P2PGame.connect(opts);
@@ -3054,8 +3054,6 @@ async function start(fromGesture) {
     // when none was typed: the registry's `quickStart`, src/cpu/wcnet_rap.cpp's quick start)
     if (QUICK && gameInfo() && gameInfo().quickStart) {
       env.WCQUICK = "1"; env.WCCALLSIGN = cfg.callsign || myName();
-      // (the host's first launch waits for the pilots in the room now: their games start a moment after its own)
-      if (together && isHost()) env.WCQUICKPILOTS = String(lobby.game.players.filter((p) => p.occupied).length);
     }
     if (together && roomPassword()) env.WCPASSWORD = roomPassword();
     env.WCGAME = source.game.id;     // (the game this run is for: the TIE demo's room lives from the boot on, wcnet_tiedemo.cpp)
@@ -3073,7 +3071,8 @@ async function start(fromGesture) {
     if (isPriv() && PRIV_CLASSIC) env.WCPRIVCLASSIC = "1";
     if (isPriv() && together) env.WCPRIVFF = $("privFF").value;
     if (privCrewRoom() && together) env.WCPRIVCREW = "1";
-    if (isTv() && together && isHost()) env.WCTVLOOKS = `${$("tvCraftHost").value},${$("tvCraftGuest").value}`;
+    // (an open room's craft are its lowest seat's word: every pilot's page gives its own menus')
+    if (isTv() && together && (isHost() || comeAndGo())) env.WCTVLOOKS = `${$("tvCraftHost").value},${$("tvCraftGuest").value}`;
     if (cfg.lastname && !solo) env.WCLASTNAME = cfg.lastname;
     if (cfg.firstname && !solo) env.WCFIRSTNAME = cfg.firstname;
     // A wingman's game calls the leader's ship by the leader's callsign (the
@@ -3570,6 +3569,11 @@ const controls = initControls({
 const quick = { want: false, busy: false, goAt: 0, mergeAt: 0, merging: false, said: "" };
 const QUICK_MERGE_MS = 15000, QUICK_SETTLE_MS = 2000;
 function quickName() { return ($("qCallsign").value.trim() || given.name).slice(0, 11); }
+// The others in the room; one of them flying (its seat, or -1); are we its lowest seat (who starts the game when two
+// are in: in an open room -- Raptor's -- whoever made the room may have gone)
+const quickOthers = () => (lobby.game && !soloRoom() ? lobby.game.players.filter((p) => p.occupied && p.id !== lobby.game.selfId) : []);
+const quickFlyer = () => { const f = quickOthers().find((p) => lobby.flying.has(p.id)); return f ? f.id : -1; };
+const quickLowest = () => !!lobby.game && quickOthers().every((p) => p.id > lobby.game.selfId);
 function quickPilots() {
   const g = lobby.game;
   if (!g || soloRoom()) return [];
@@ -3580,10 +3584,10 @@ function quickRender() {
   const g = gameInfo() && ((gameInfo().partOf || gameInfo().id) === QUICK) ? gameInfo() : gameById(QUICK);
   const mine = !!source && runs(source, QUICK);
   document.body.classList.toggle("flying", running);
-  const others = lobby.game ? lobby.game.players.filter((p) => p.occupied && p.id !== lobby.game.selfId).length : 0;
+  const others = quickOthers().length;
   $("qPlay").disabled = running || quick.busy || !!lobby.game || (!mine && !demoOf(QUICK) && !holderOf(QUICK)) || fetching.size > 0;
   $("qPlay").textContent = lobby.game && !running ? "Waiting…" : "Play";
-  $("qNow").hidden = running || !lobby.game || !isHost() || others > 0 || $("fly").disabled;
+  $("qNow").hidden = running || !lobby.game || others > 0 || $("fly").disabled;
   $("qFull").hidden = !running || !($("screen").requestFullscreen || $("screen").webkitRequestFullscreen);
   const wrong = lobby.game ? wrongGame() || buildWrong() : "";
   let text, state = "";
@@ -3591,9 +3595,10 @@ function quickRender() {
   else if (fetching.size) text = `Getting ${g.short || g.title}…`;
   else if (quick.busy && !lobby.game) text = seeking ? "Looking for pilots…" : "Getting a room…";
   else if (wrong) { text = wrong; state = "error"; }
-  else if (lobby.game && isHost() && !others) text = `Waiting for another pilot (room ${lobby.game.code}): the game starts as soon as somebody joins. Or start now: whoever comes joins you.`;
-  else if (lobby.game && isHost()) text = `${others + 1} pilots: starting…`;
-  else if (lobby.game) text = lobby.flying.has(0) ? "The host is flying: joining…" : `In room ${lobby.game.code}: starting with the host's game…`;
+  else if (lobby.game && !others) text = `Waiting for another pilot (room ${lobby.game.code}): the game starts as soon as somebody joins. Or start now: whoever comes joins you.`;
+  else if (lobby.game && quickFlyer() >= 0) text = `${lobby.names.get(quickFlyer()) || "A pilot"} is flying: joining…`;
+  else if (lobby.game && quickLowest()) text = `${others + 1} pilots: starting…`;
+  else if (lobby.game) text = `In room ${lobby.game.code}: starting with the others…`;
   else if (quick.said) { text = quick.said; state = "error"; }
   else if (!mine && !demoOf(QUICK) && !holderOf(QUICK)) text = `Drop ${g.short || g.title}'s files below to play.`;
   else text = "Type a call sign (or keep the one given) and press Play.";
@@ -3604,6 +3609,7 @@ function quickRender() {
   $("qPilots").innerHTML = pilots.length ? `Pilots: ${pilots.map((n) => `<b>${esc(n)}</b>`).join(", ")}` : "";
 }
 async function quickPlay() {
+  log(`quick: Play pressed${quick.busy ? " (busy)" : ""}${running ? " (running)" : ""}${lobby.game ? ` (in room ${lobby.game.code})` : ""}${$("join").disabled ? " (a join under way)" : ""}`);
   if (quick.busy || running || lobby.game) return;
   unlockAudio(true);
   quick.busy = true; quick.want = true; quick.said = "";
@@ -3627,7 +3633,11 @@ async function quickPlay() {
       $("seats").value = String(maxSeats()); seatsSet = true;
       await hostRoom();
     }
-    if (!lobby.game && !running) quick.said = $("status").textContent;
+    if (!lobby.game && !running) quick.said = $("status").textContent || "No room could be had just now: press Play again.";
+    log(`quick: Play ${lobby.game ? `in room ${lobby.game.code}` : running ? "running" : `without a room: ${quick.said}`}`);
+  } catch (e) {
+    quick.said = `Something went wrong: ${e && e.message ? e.message : e}. Press Play again.`;
+    log(`quick: Play failed: ${e && e.stack ? e.stack : e}`);
   } finally {
     quick.busy = false;
     quickRender();
@@ -3640,7 +3650,7 @@ async function quickMerge() {
   quick.merging = true;
   try {
     const found = await hall.findRooms();
-    if (!found || running || !aloneInRoom()) return;
+    if (!found || running || !lobby.game || quickOthers().length) return;
     const mine = lobby.game.code, free = lobby.game.players.filter((p) => !p.occupied).length;
     const better = found.rooms.filter((r) => ((gameById(r.game) || {}).partOf || r.game) === QUICK && normalizeCode(r.code) !== normalizeCode(mine)
       && (r.free < free || (r.free === free && r.code < mine)) && canFly(r));
@@ -3664,19 +3674,21 @@ function quickTick() {
   if (!QUICK) return;
   quickRender();
   if (running || !lobby.game || soloRoom() || !quick.want) { quick.goAt = 0; return; }
-  const others = lobby.game.players.filter((p) => p.occupied && p.id !== lobby.game.selfId);
-  if (isHost()) {
-    // (the others' hellos in, so that their pages' builds are known: Fly says no to another build)
-    if (others.length && others.every((p) => lobby.names.has(p.id)) && !$("fly").disabled) {
-      if (!quick.goAt) quick.goAt = Date.now() + QUICK_SETTLE_MS;
-      if (Date.now() >= quick.goAt) { quick.goAt = 0; log(`quick: ${others.length + 1} pilots in room ${lobby.game.code}: starting`); fly(false); }
-    } else {
-      quick.goAt = 0;
-      if (!others.length && !quick.busy) void quickMerge();
-    }
-  } else if (lobby.flying.has(0) && !$("fly").disabled) {
-    log(`quick: the host of room ${lobby.game.code} flies: joining`);
+  const others = quickOthers();
+  if (!others.length) {
+    quick.goAt = 0;
+    if (!quick.busy) void quickMerge();
+  } else if (quickFlyer() >= 0 && !$("fly").disabled) {
+    // (somebody flies: joined -- its game takes us in, wherever it is: Raptor's wave caught up with, Terminal
+    // Velocity's level as it stands)
+    log(`quick: pilot ${quickFlyer() + 1} of room ${lobby.game.code} flies: joining`);
     void start(false);
+  } else if (quickLowest() && others.every((p) => lobby.names.has(p.id)) && !$("fly").disabled) {
+    // (the others' hellos in, so that their pages' builds are known: Fly says no to another build)
+    if (!quick.goAt) quick.goAt = Date.now() + QUICK_SETTLE_MS;
+    if (Date.now() >= quick.goAt) { quick.goAt = 0; log(`quick: ${others.length + 1} pilots in room ${lobby.game.code}: starting`); fly(false); }
+  } else {
+    quick.goAt = 0;
   }
 }
 if (QUICK) {

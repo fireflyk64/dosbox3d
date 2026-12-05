@@ -27,7 +27,7 @@ const check = (ok, what) => { console.log(`${stamp()} ${ok ? "OK  " : "FAIL"} ${
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (p, name) => p.page.screenshot({ path: path.join(shotDir, name), fullPage: true }).catch((e) => console.log(`${stamp()} (no screenshot ${name}: ${String(e.message).split("\n")[0]})`));
 
-async function openPage(who, callsign, phone = false, hostNow = false) {
+async function openPage(who, callsign, phone = false, hostNow = false, script = "") {
   const ctx = await browser.newContext(phone ? { ...devices["Pixel 7"] } : { viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
   const logs = [];
@@ -43,6 +43,7 @@ async function openPage(who, callsign, phone = false, hostNow = false) {
   u.searchParams.set("server", lobbyUrl);
   u.searchParams.set("env.WCNET_LOG", "2");
   if (hostNow) u.searchParams.set("quickhost", "1");
+  if (script) { u.searchParams.set("env.WCNET_KEYSCRIPT", script); u.searchParams.set("env.WCNET_KEYSCRIPT_FROM", "boot"); }
   // (HALL=: a lobby of the test's own on the public server: no visitor's Play lands in the test's rooms)
   if (process.env.HALL) u.searchParams.set("hall", process.env.HALL);
   await page.goto(u.toString());
@@ -54,6 +55,57 @@ async function openPage(who, callsign, phone = false, hostNow = false) {
 const all = (p, re) => p.logs.filter((l) => re.test(l));
 const state = (p) => p.page.$eval("#qState", (el) => el.textContent);
 
+// DROPIN=1 (Raptor's open rooms): the first flies alone (Start now); the second comes 30 s later and is caught up with
+// it; the first's page is closed and the second flies on; a third comes into the second's room and is caught up with it
+// (the words each game's log says them in: Raptor's, or Terminal Velocity's)
+const W = GAME === "tv"
+  ? { joined: (n) => new RegExp(`Joining \\S+ with .*${n}`), caught: /Terminal Velocity: [0-9.]+s: \d+ frames, flying, level 0/,
+      script: "1:!tvgod=1", frames: /Terminal Velocity: [0-9.]+s: (\d+) frames, flying/, hits: /./,
+      drawn: /Terminal Velocity: seat \d+ \S+: flying level 0/ }
+  : { joined: (n) => new RegExp(`Joining ${n}'s wave`), caught: /level with the others/, script: "1:!rapgod=1",
+      frames: /Raptor: [0-9.]+s: (\d+) frames, in a wave/, hits: /the run's \d+ hits so far taken/, drawn: null };
+if (process.env.DROPIN) {
+  const a1 = await openPage("first", "Alpha", false, false, W.script);
+  await a1.page.click("#qPlay");
+  await a1.page.waitForFunction(() => !document.getElementById("qNow").hidden, null, { timeout: 90000 }).catch(() => {});
+  await a1.page.click("#qNow");
+  await sleep(30000);
+  const b1 = await openPage("second", "Bravo", !!process.env.PHONE, false, W.script);
+  await b1.page.click("#qPlay");
+  for (let n = 0; n < 150 && !all(b1, W.caught).length; n++) await sleep(1000);
+  check(all(b1, W.joined("Alpha")).length > 0, `second: joined the first (${(all(b1, W.joined("Alpha"))[0] || "").slice(0, 120)})`);
+  check(all(b1, W.caught).length > 0 && (GAME === "tv" || all(b1, /fast-forwarding/).length > 0), `second: in it with the first (${(all(b1, /behind .*fast-forwarding/)[0] || "").slice(0, 80)})`);
+  await sleep(10000);
+  const drawnB = () => GAME === "tv" ? all(b1, W.drawn).length : all(b1, /Raptor: [0-9.]+s: .* run [1-9]/).slice(-5).reduce((s, l) => s + Number((/ships drawn (\d+)/.exec(l) || [0, 0])[1]), 0);
+  check(drawnB() > (GAME === "tv" ? 0 : 50), `second: the first's ship seen while flying together (${drawnB()})`);
+  await shot(a1, "dropin-first.png"); await shot(b1, "dropin-second.png");
+  // the first goes (its page closed, as a phone's does)
+  const roomB = await b1.page.evaluate(() => (document.getElementById("qState").textContent.match(/room (\S+?)\./) || [])[1] || "");
+  await a1.page.context().close();
+  await sleep(15000);
+  const framesB = () => all(b1, W.frames).slice(-5).reduce((s, l) => s + Number((W.frames.exec(l) || [0, 0])[1]), 0);
+  check(all(b1, /Alpha left the room/).length > 0, "second: told the first left");
+  check(framesB() > 80, `second: flies on alone after the first left (${framesB()} frames in 5 s)`);
+  const c1 = await openPage("third", "Charlie", false, false, W.script);
+  await c1.page.click("#qPlay");
+  for (let n = 0; n < 150 && !all(c1, W.caught).length; n++) {
+    await sleep(1000);
+    if (n % 10 === 0) console.log(`${stamp()} third: ${await c1.page.evaluate(() => document.getElementById("status").textContent + " | " + document.getElementById("qState").textContent)}`);
+  }
+  const roomC = await c1.page.evaluate(() => (document.getElementById("qState").textContent.match(/room (\S+?)\./) || [])[1] || "");
+  check(roomC && roomC === roomB, `third: in the second's room after the first left (${roomB}, ${roomC})`);
+  check(all(c1, W.joined("Bravo")).length > 0 && all(c1, W.caught).length > 0, "third: joined the second, in it with it");
+  check(all(c1, W.hits).length > 0, "third: the run's hits so far taken");
+  await sleep(10000);
+  await shot(b1, "dropin-second-2.png"); await shot(c1, "dropin-third.png");
+  const drawnC = GAME === "tv" ? all(c1, W.drawn).length : all(c1, /Raptor: [0-9.]+s: .* run [1-9]/).slice(-5).reduce((s, l) => s + Number((/ships drawn (\d+)/.exec(l) || [0, 0])[1]), 0);
+  check(drawnC > (GAME === "tv" ? 0 : 50), `third: the second's ship seen (${drawnC})`);
+  for (const p of [b1, c1]) check(!all(p, /PAGE ERROR/).length, `${p.who}: no page errors`);
+  for (const p of [a1, b1, c1]) fs.writeFileSync(path.join(shotDir, `quick-${p.who}.log`), p.logs.join("\n") + "\n");
+  await browser.close();
+  console.log(failed ? `QUICK PAGE FAILED (${failed})` : "QUICK PAGE OK");
+  process.exit(failed ? 1 : 0);
+}
 const a = await openPage("first", "Alpha");
 // (/dosbox/'s own panels are not shown on a one-game page; its picture is not until the game runs)
 const shown = await a.page.evaluate(() => ["top", "deck", "pilotBar", "saves"].filter((id) => document.getElementById(id).offsetParent !== null));
@@ -90,7 +142,7 @@ for (let t = 15; t <= seconds; t += 15) {
 }
 if (GAME === "rap") {
   for (const p of [a, b]) check(all(p, new RegExp(`quick start: pilot ${p.callsign.toUpperCase()}`)).length > 0, `${p.who}: the quick start made pilot ${p.callsign.toUpperCase()}`);
-  for (const p of [a, b]) check(all(p, /the wave begins together/).length > 0, `${p.who}: the first wave flown together`);
+  for (const p of [a, b]) check(all(p, /the wave begins/).length > 0 && all(p, /Joining .*wave|one run, theirs|our own run/).length > 0, `${p.who}: the first wave flown together`);
   const sum = (p, re) => all(p, /Raptor: [0-9.]+s: .* run [1-9]/).reduce((s, l) => s + Number((re.exec(l) || [0, 0])[1]), 0);
   for (const p of [a, b]) check(sum(p, /ships drawn (\d+)/) > 100, `${p.who}: the other's ship drawn (${sum(p, /ships drawn (\d+)/)} frames)`);
 }

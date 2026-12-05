@@ -535,3 +535,30 @@ the callsign set to whatever was typed in the webpage".  `WCQUICK=1` (the page /
 * The page's touch controls (a phone): `wc_web_tv_in_flight` (an export of its own: wc_web_in_flight's games are the
   ones a controller steers by) shows them in a level; the pad holds the arrow keys, Fire Space, Boost Alt, Speed - Z,
   Speed + A, Weapon the next of 1 to 7, View B (web/wc.js `TV_TOUCH`).  /dosbox's TV on a phone gets them too.
+
+## 9. Open rooms: drop in, drop out (2026-12-05)
+
+The user: "Can we have both tv and raptor work like privateer with drop-in-drop-out multiplayer ... For tv it's similar.
+People need to be able to join late and Learn what's going on and play along. If someone even the host leaves the
+others connected can still play and hopefully others can join that room code later if it has free slots" (Raptor:
+docs/raptor.md section 11).
+
+* **The room (wcnet_tv_session.cpp).** A lobby room is a mesh (as Privateer's and Raptor's open rooms): each pilot's
+  seat the room's, every pilot linked to every other (`link_mesh`, the listener's streams by `room_seat()`,
+  TvHello.mesh), nothing relayed (`direct()`: a message's seat is its link's).  Anyone may leave, the first pilot too;
+  the others fly on.  The page's registry says `openRooms` (claimable seats, the room offered in the lobby by its
+  lowest seat while it has one free, nobody waits for a host).  A TCP room (the native rigs) is the star it was.
+* **The level.**  The room's level is the farthest pilot's (`farthest_pilot`: the highest level index of a pilot in a
+  level of its campaign; of two, the lower seat): a pilot's campaign call takes it (its file, index and difficulty, as
+  a guest took the host's), joined as it stands; with nobody in a level, a pilot flies its own, held for nobody.  A
+  pilot of a farther level for 3 s ends ours (the next call takes theirs).  Any pilot's level done ends everybody's,
+  as before.
+* **Coming in late.**  The catch-up of the level's objects (TvDead: those gone, those hurt) is sent by the lowest seat
+  of those already in it, not by everybody.  The line over the picture says who is there and how to find them:
+  "Joining artic.lvl with Alpha, Bravo: the yellow brackets are them; the nav arrow leads to the targets".
+* **Owners and craft.**  The objects' owners were already decided by the lowest seat settled outdoors.  The craft of
+  each seat (TvLooks) are the lowest seat's word: every pilot's page gives its own menus' (WCTVLOOKS), a lower seat's
+  word taken over ours.
+* Tests: `GAME=tv DROPIN=1 scripts/web-quick.sh` (the second joins the first's level 30 s late, the first's page closed,
+  the third joins the second's room: QUICK PAGE OK, each sees the other's marker); `scripts/web-tv.sh 320` (/dosbox's
+  route through the menus: TV PAGE OK, the host's craft drawn by the guest's game).
