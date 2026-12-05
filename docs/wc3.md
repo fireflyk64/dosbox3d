@@ -381,7 +381,11 @@ reads them) and writes `WC3GO.BAT` (`d:`, `wc3`), `image: "DATA.DAT"` mounted as
 Tests: `scripts/web-wc3.mjs PAGE SETUP.EXE SETUP-1.BIN` (one page: unpacked, kept, flown from boot to the launch; with
 `USER_DATA=<profile>` the profile keeps the game, `KEEP=1` reuses it: "WC3 PAGE OK"); `scripts/web-wc3duo.mjs PAGE
 LOBBY ROOM` (two pages in that profile, a room of a local lobby server: the guest led into the briefing, the wingman's
-choice and the flight deck, launched with the host, each flying the other as its wingman: "WC3 DUO OK").
+choice and the flight deck, launched with the host, each flying the other as its wingman: "WC3 DUO OK").  Its route
+waits for the game, not for a time, so a loaded machine's late game does not take a click in another room: the key
+script's `!until=room=<n>` holds the script until the gameflow is idle in that room and starts its clock from 0 there,
+and `wait` does the same at the flight's first frame (a WC3 flight counts for it); A is held 0.4 s (`+a`, `-a`), not
+tapped (a tap falls between two frames at 6 frames a second).
 
 ## 7. Next
 

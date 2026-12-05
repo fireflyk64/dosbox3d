@@ -96,6 +96,12 @@ static int g_flightCount = 0;  // missions that reached their first frame
 static bool in_flight() { return g_inMission && g_frameSeen; }
 // ... for the key script's clock and its "wait" item: a game module's flight counts too (the TIE demo's)
 static bool script_in_flight() { return in_flight() || (tdm_found() && tdm_in_flight()) || (xw_found() && xw_in_flight()) || (wc3_found() && wc3_flying()); }
+// A key script's "!until=" condition: room=<n> (Wing Commander III's and IV's gameflow idle in that room), flight.
+static bool script_condition(const std::string &cond) {
+    if (cond.compare(0, 5, "room=") == 0) return wc3_found() && wc3_room_idle() && wc3_room() == atoi(cond.c_str() + 5);
+    if (cond == "flight") return script_in_flight();
+    return true;
+}
 // The page's stick steers in a flight and moves a pointer in a menu.  A simulator's flight is flown like any other but is no
 // mission (the hooks stand aside for it: in_simulation, g_rvSimulator), and in_flight says no: so the stick drifted the
 // pointer like a mouse's, a turn that never stopped (WC1's TrainSim, RetroVega's simulator).  WC1's simulator has screens
@@ -787,6 +793,7 @@ static void key_script() {
         return;
     }
     static int waitingSince = -1;  // flight count when a "wait" item ran
+    static std::string untilCond;  // an "!until=<condition>" item's, until it holds (script_condition): the clock from 0 then
     static bool skipping = false;  // ... a "skip" item: Esc is tapped meanwhile (a "waitkey=<key>" item: that key)
     static KBD_KEYS skipKey = KBD_esc;
     static bool clicking = false;  // ... a "clickskip" item: the pointer is put on a spot and clicked meanwhile
@@ -820,6 +827,12 @@ static void key_script() {
         waitingSince = -1;
         startMs = now;
         wclog(1, "key script: next mission in space, clock restarted (t=%.1f)", now / 1000.0);
+    }
+    if (!untilCond.empty()) {
+        if (!script_condition(untilCond)) return;
+        wclog(1, "key script: %s, clock restarted (t=%.1f)", untilCond.c_str(), now / 1000.0);
+        untilCond.clear();
+        startMs = now;
     }
     if (startMs < 0) {
         // WCNET_KEYSCRIPT_FROM=boot starts the clock with the program instead
@@ -868,6 +881,11 @@ static void key_script() {
               skipping ? ", tapping " : clicking ? ", clicking through the scenes and the barracks" : "",
               skipping ? (skipKey == KBD_esc ? "Esc through the scenes" : item.c_str() + 8) : "");
         waitingSince = g_flightCount;
+    } else if (item.compare(0, 7, "!until=") == 0) {
+        // !until=<condition>: the script held until it holds, its clock from 0 then (a route that waits for the game,
+        // not for a time: a loaded machine's game is late). room=<n>: WC3/WC4's gameflow idle in that room
+        untilCond = item.substr(7);
+        wclog(1, "key script %.1fs (t=%.1f): until %s", t, now / 1000.0, untilCond.c_str());
     } else if (item.compare(0, 7, "!mouse=") == 0) {
         // !mouse=<x>:<y>, fractions of the mouse range (0.5:0.5 is the centre)
         double fx = atof(item.c_str() + 7);

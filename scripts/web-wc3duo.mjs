@@ -20,16 +20,18 @@ import fs from "node:fs";
 
 const [pageUrl, lobbyUrl, room, secondsArg = "290"] = process.argv.slice(2);
 const LATE = process.env.LATE === "1";
-// (LATE: Rachel at 0.1:0.6 after the wingman, her talk to about 95 s; the flight deck at 110.) After the Fly click each
-// script waits for its game's flight ("wait": its clock from 0 again at the flight's first frame), so a loaded machine's
-// late flight does not take a step meant for space in the bay (the gate's trio, 2026-12-04: the autopilot's A became
-// the launch); A held 0.4 s, under the keyboard's repeat (a tap is missed between two frames at 6 frames a second). The launch 3 s in may
-// go through the game's autopilot (frames 5 to 55: a jump to nav 1), the autopilot at 30 s then too: the guest's must
-// match the host's count, whichever.
-const route = "6:esc,10:esc,15:!mouse=0.5:0.9,16:!button=0:1,16.2:!button=0:0,27:!mouse=0.12:0.45,27.5:!button=0:1,"
-  + "27.7:!button=0:0,32:esc,34:esc,37:!mouse=0.12:0.46,37.5:!button=0:1,37.7:!button=0:0,"
-  + (LATE ? "50:!mouse=0.1:0.6,50.5:!button=0:1,50.7:!button=0:0,110:!mouse=0.96:0.5,110.5:!button=0:1,110.7:!button=0:0,112:wait"
-          : "52:!mouse=0.96:0.5,52.5:!button=0:1,52.7:!button=0:0,56:wait") + ",3:+a,3.4:-a";
+// (LATE: Rachel at 0.1:0.6 after the wingman, her talk about 45 s: Fly once the room is idle after it.) The route waits for each room ("!until=room=<n>":
+// the gameflow idle there, the script's clock from 0 then), not for a time: on a loaded machine the briefing ran late
+// and the clicks fell in other rooms (the gate's late-guest test, 2026-12-04: the host never chose its wingman). After
+// the Fly click each script waits for its game's flight ("wait": its clock from 0 again at the flight's first frame), so
+// a late flight does not take a step meant for space in the bay (the gate's trio: the autopilot's A became the launch);
+// A held 0.4 s, under the keyboard's repeat (a tap is missed between two frames at 6 frames a second). The launch 3 s
+// in may go through the game's autopilot (frames 5 to 55: a jump to nav 1), the autopilot at 30 s then too: the
+// guest's must match the host's count, whichever.
+const click = (x, y, t) => `${t}:!mouse=${x}:${y},${t + 0.5}:!button=0:1,${t + 0.7}:!button=0:0`;
+const route = ["6:esc,10:esc,11:!until=room=7", click(0.5, 0.9, 2), "2:!until=room=16", click(0.12, 0.45, 2),
+  "7:esc,9:esc,10:!until=room=9", click(0.12, 0.46, 2), "3:!until=room=16",
+  ...(LATE ? [click(0.1, 0.6, 2), "45:!until=room=16"] : []), click(0.96, 0.5, 2), "6:wait,3:+a,3.4:-a"].join(",");
 const hostScript = [route, process.env.HOST_EXTRA || (LATE ? "28:+a,28.4:-a" : "30:+a,30.4:-a,45:!say=Form_on_me,115:!w3status=2")].filter(Boolean).join(",");
 // (the guest also rams the host's ship three times 61 s into its flight: our game must leave that ship's hits to the
 // host's; its steps from its own flight's start, as the host's)
