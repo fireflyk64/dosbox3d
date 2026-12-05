@@ -99,6 +99,14 @@ a guest's own clicks on the briefing, the wingman and "Fly MISSION" are its own:
 join the host in space (a follow of the same hotspot still waiting is dropped as done; WC3_NOTRIP=1 on the host
 sends no trip, to test that way).
 
+What the session tells the player (the user, 2026-12-04: "Do not use the comm text to message these system messages
+except maybe if something is blocked (eg wait for host to fly...) on the flight door"): over the game, the line the
+emulator draws (`overlay`, 6 s), only the pilots' chat and what holds the player up -- a click held at the briefing
+("Waiting for HOST to start the briefing"), at the flight door ("Waiting for HOST to fly: you launch with HOST"), at the
+wingman ("... to choose"), at a choice of the story, the player's own autopilot ("The autopilot is HOST's"); the rest
+(a pilot in or out of the room, following, launching, landing, the host's autopilot, the far host, the catch-up) is a
+note (`notice`: the log line "WC3 note: ...") that the page shows in the room's chat as a system line (web/wc.js).
+
 ## 5. Flying together (first stage)
 
 Each space object is updated once a frame by 0x3315C (`[esp+4]` the object's name record; ESI after the prologue):

@@ -131,7 +131,15 @@ bool g_remoteLaunched = false;      // (the other pilot's ship has left the bay 
 int g_launchKey = 0;                // (a guest's launch: 1 the A key down, 2 up; 0 not yet)
 double g_launchKeyAt = 0;
 
+// What the other pilots and the room do, for the player: a line of the page's room chat (its log line "WC3 note: ",
+// web/wc.js), not over the game. The picture's line (incoming_text) is the pilots' chat and what holds the player up
+// (the user, 2026-12-04: "Do not use the comm text to message these system messages except maybe if something is
+// blocked (eg wait for host to fly...) on the flight door"): overlay().
 void notice(const std::string &text) {
+    wclog(1, "WC3 note: %s", text.c_str());
+}
+// Over the game, for 6 s: a pilot's chat; a click or a key of the player's held (the flight door, the autopilot).
+void overlay(const std::string &text) {
     incoming_text = text;
     g_noticeAt = PIC_FullIndex();
     wclog(1, "WC3: %s", text.c_str());
@@ -515,7 +523,7 @@ void handle(Peer *p, NetworkMessage &msg) {
         // (the line as the others get it too: printable, a callsign's and a chat line's length)
         msg.mutable_chat()->set_callsign(wc_shown_text(msg.chat().callsign(), kWcCallsignMost));
         msg.mutable_chat()->set_message(wc_shown_text(msg.chat().message(), kWcChatMost));
-        notice(msg.chat().callsign() + ": " + msg.chat().message());
+        overlay(msg.chat().callsign() + ": " + msg.chat().message());
         relay(p, [&](Peer *to) { to->conn.send(msg); });
     } else if (msg.has_wc3_save()) {
         if (!p->hello || g_net->host) return;
@@ -1110,7 +1118,7 @@ void wc3_session_chat(const std::string &text) {
     chat->set_message(text);
     chat->set_callsign(g_net->callsign);
     send_all(msg, false);
-    notice(g_net->callsign + ": " + text);
+    overlay(g_net->callsign + ": " + text);
 }
 
 void wc3_session_dead(const std::string &name, int ordinal) {
@@ -1161,7 +1169,7 @@ void wc3_session_notice_autopilot() {
     static double at = -1e9;
     if (!g_net || PIC_FullIndex() - at < 4000) return;
     at = PIC_FullIndex();
-    notice("The autopilot is " + g_net->remotes[0].callsign + "'s: you follow");
+    overlay("The autopilot is " + g_net->remotes[0].callsign + "'s: you follow");
 }
 
 bool wc3_session_gump(int room, int gump, Bit32u index) {
@@ -1187,10 +1195,12 @@ bool wc3_session_gump(int room, int gump, Bit32u index) {
             wclog(1, "WC3: gump %d's code (index %u) in room %d: ours (the host flying)", gump, (unsigned)index, room);
             return false;               // (the game's own)
         }
-        if (wc3_follow_all()) notice(lead + " leads the way: you follow");
-        else if (g_storyElsewhere) notice(lead + "'s game is at another point of the story: theirs comes to you " +
-                                          (g_net->remotes[0].inFlight ? "when they are back from flying" : "in a moment"));
-        else notice("The briefing and the launch are " + lead + "'s: you follow");
+        if (wc3_follow_all()) overlay(lead + " leads the way: you follow");
+        else if (g_storyElsewhere) overlay(lead + "'s game is at another point of the story: theirs comes to you " +
+                                           (g_net->remotes[0].inFlight ? "when they are back from flying" : "in a moment"));
+        else if (room == kWc3RoomFlightControl && gump == kWc3GumpFlightDeck) overlay("Waiting for " + lead + " to fly: you launch with " + lead);
+        else if (room == kWc3RoomFlightControl && gump == kWc3GumpBriefing) overlay("Waiting for " + lead + " to start the briefing: you follow");
+        else overlay("Waiting for " + lead + " to choose: you follow");
         return true;                    // (swallowed)
     }
     NetworkMessage msg;
@@ -1228,7 +1238,7 @@ bool wc3_session_choice(int *value) {
     std::map<Bit32u, int>::iterator it = g_choices.find(want);
     if (it != g_choices.end()) {
         wclog(1, "WC3: choice %u: the host's %d (ours %d)", (unsigned)want, it->second, *value);
-        if (it->second != *value) notice(g_net->remotes[0].callsign + " chose otherwise: the story goes their way");
+        if (it->second != *value) overlay(g_net->remotes[0].callsign + " chose otherwise: the story goes their way");
         *value = it->second;
         g_choices.erase(it);
         g_choiceTaken = want;
@@ -1237,7 +1247,7 @@ bool wc3_session_choice(int *value) {
     }
     if (g_choiceWaitSince == 0) {
         g_choiceWaitSince = now;
-        notice("Waiting for " + g_net->remotes[0].callsign + "'s choice");
+        overlay("Waiting for " + g_net->remotes[0].callsign + "'s choice");
         wclog(1, "WC3: choice %u: waiting for the host's", (unsigned)want);
     } else if (now - g_choiceWaitSince > 180000) {
         // (none came in three minutes: ours, and the campaign is the host's again at the next room)

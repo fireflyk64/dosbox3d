@@ -155,6 +155,13 @@ function noticeWaiting(line) {
     }, 0);
     return;
   }
+  if ((m = /^wcnet: WC3 note: (.*)$/.exec(line))) {
+    // (Wing Commander III's and IV's notes -- the other pilots' doings, the room's -- in the room's chat; over the game
+    // only the pilots' chat and what holds the player up, the user's rule: src/cpu/wcnet_wc3_session.cpp notice)
+    const text = m[1];
+    setTimeout(() => chatLine(esc(text), "sys"), 0);
+    return;
+  }
   if ((m = /^wcnet: waiting on the other player, (.*), at the briefing$/.exec(line))) {
     setTimeout(() => { chatLine(`Waiting on the other player (${esc(m[1])})…`, "sys"); status(`Waiting on the other player (${m[1]}) at the briefing…`); }, 0);
   } else if ((m = /^wcnet: the wait: (.*)$/.exec(line))) {
