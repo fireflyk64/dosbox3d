@@ -83,7 +83,7 @@ bool g_god = false;             // (the aid !rapgod=1: our energy kept full)
 // The quick start (WCQUICK=1: the site's one-game pages, web/quick.html; the user, 2026-12-05: "sidestep the menu screens
 // and go right into flight for the first level with the callsign set to whatever was typed in the webpage"): the
 // intro and the credits passed by, and at main's call of WIN_MainMenu a pilot made as WIN_Register makes one (its name
-// and call sign WCCALLSIGN, the difficulty WCQUICKDIFF, Rookie when not given), the game's own functions called for it
+// and call sign WCCALLSIGN, the difficulty WCQUICKDIFF, Veteran when not given), the game's own functions called for it
 // (OBJS_Init, RAP_SetPlayerDiff, OBJS_Add, OBJS_GetNext: each called from that call's place, returning to it); then the
 // hangar's choice is Fly Mission and the ship computer's Bravo's first wave, the launch (the others awaited there as
 // ever) next.  Again after a death (a new pilot, as the game would make the player do).  An Esc to the main menu out
@@ -868,7 +868,7 @@ void quick_menu() {
     case 0: {
         const std::string name = quick_callsign();
         const char *d = getenv("WCQUICKDIFF");
-        const int diff = d && d[0] >= '0' && d[0] <= '3' ? d[0] - '0' : 1;     // (DIFF_1, Rookie, unless asked)
+        const int diff = d && d[0] >= '0' && d[0] <= '3' ? d[0] - '0' : 2;     // (DIFF_2, Veteran, one above Rookie: the user, 2026-12-05)
         if (!ram(plr, 88)) { g_quickStep = 99; return; }
         memset(MemBase + plr, 0, 88);
         memcpy(MemBase + plr, name.c_str(), name.size());          // name [20] (the game's own sets it to the call sign)

@@ -307,7 +307,7 @@ making the player go through things".  `WCQUICK=1` (the page /raptor sets it: do
   stepped over.
 * At main's call of WIN_MainMenu (0x12645) a pilot is made as WIN_Register makes one, and the menu is not called: the
   pilot record (`plr`, 88 bytes, 40 before `plr.sweapon`) cleared, its name and call sign `WCCALLSIGN` (capitals,
-  digits, a space, - and ., 11 at most; PILOT if nothing is left), the difficulty `WCQUICKDIFF` (Rookie, 1, unless
+  digits, a space, - and ., 11 at most; PILOT if nothing is left), the difficulty `WCQUICKDIFF` (Veteran, 2, one above Rookie: the user, 2026-12-05, "I think the difficulty should be one higher than rookie"; unless
   given), cur_game and game_wave 0; then the game's own functions, each called from that call's place and returning
   to it (Watcom register calls, the program flat): OBJS_Init, RAP_SetPlayerDiff, OBJS_Add (the forward guns),
   OBJS_Add (energy) three times, the money 10,000, OBJS_GetNext.
