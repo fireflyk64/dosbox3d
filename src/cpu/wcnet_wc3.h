@@ -66,7 +66,7 @@ struct Wc3Ship {
     Bit32s speed;
     bool launched;              // (ours: moved since the flight began)
 };
-bool wc3_flying();                  // space objects updated within the last half second (2 s until a room comes back)
+bool wc3_flying();                  // space objects updated lately (flight_holds: half a second, 10 s while still flying)
 Bit32u wc3_flight_frames();         // our ship's updates since the flight began
 bool wc3_local_ship(Wc3Ship *out);  // our own (false: not flying)
 // The other pilots, by seat (the host 0): each one's ship here is the mission's wingman's for the first of them and a

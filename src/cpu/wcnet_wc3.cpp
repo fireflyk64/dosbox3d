@@ -14,6 +14,7 @@
 #include <math.h>
 #include <ctype.h>
 #include "wcnet_wc3.h"
+#include "wcnet_game.h"     // (hooks_flight_began: a key script's "wait")
 #include "wcnet_log.h"
 #include "wc_net.h"
 #include "mem.h"
@@ -995,6 +996,7 @@ void object_update(Bit32u rec) {
         }
         wclog(1, "wc3: a flight begins");
         wc3_session_flight_begins();
+        hooks_flight_began();       // (a key script's "wait": its clock from this flight's start)
     }
     g_flightAt = now;
     g_statusSeen = kFlightStatus ? (int)wc3_r32(kFlightStatus) : 0;

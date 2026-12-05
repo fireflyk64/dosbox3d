@@ -20,14 +20,20 @@ import fs from "node:fs";
 
 const [pageUrl, lobbyUrl, room, secondsArg = "290"] = process.argv.slice(2);
 const LATE = process.env.LATE === "1";
-// (LATE: Rachel at 0.1:0.6 after the wingman, her talk to about 95 s; the flight deck at 110, the launch at 150)
+// (LATE: Rachel at 0.1:0.6 after the wingman, her talk to about 95 s; the flight deck at 110.) After the Fly click each
+// script waits for its game's flight ("wait": its clock from 0 again at the flight's first frame), so a loaded machine's
+// late flight does not take a step meant for space in the bay (the gate's trio, 2026-12-04: the autopilot's A became
+// the launch); A held 0.4 s, under the keyboard's repeat (a tap is missed between two frames at 6 frames a second). The launch 3 s in may
+// go through the game's autopilot (frames 5 to 55: a jump to nav 1), the autopilot at 30 s then too: the guest's must
+// match the host's count, whichever.
 const route = "6:esc,10:esc,15:!mouse=0.5:0.9,16:!button=0:1,16.2:!button=0:0,27:!mouse=0.12:0.45,27.5:!button=0:1,"
   + "27.7:!button=0:0,32:esc,34:esc,37:!mouse=0.12:0.46,37.5:!button=0:1,37.7:!button=0:0,"
-  + (LATE ? "50:!mouse=0.1:0.6,50.5:!button=0:1,50.7:!button=0:0,110:!mouse=0.96:0.5,110.5:!button=0:1,110.7:!button=0:0,150:a"
-          : "52:!mouse=0.96:0.5,52.5:!button=0:1,52.7:!button=0:0,92:a");
-const hostScript = [route, process.env.HOST_EXTRA || (LATE ? "175:a" : "115:a,130:!say=Form_on_me,200:!w3status=2")].filter(Boolean).join(",");
-// (the guest also rams the host's ship three times at 150 s: our game must leave that ship's hits to the host's)
-const guestScript = ["6:esc,10:esc,44:esc,46:esc", process.env.GUEST_EXTRA || (LATE ? "" : "150:!w3near=@0:0,152:!w3near=@0:0,154:!w3near=@0:0,170:!w3near=Darket#1:20000,172:!w3launch=Darket#1,180:!w3launch=Darket#1")].filter(Boolean).join(",");
+  + (LATE ? "50:!mouse=0.1:0.6,50.5:!button=0:1,50.7:!button=0:0,110:!mouse=0.96:0.5,110.5:!button=0:1,110.7:!button=0:0,112:wait"
+          : "52:!mouse=0.96:0.5,52.5:!button=0:1,52.7:!button=0:0,56:wait") + ",3:+a,3.4:-a";
+const hostScript = [route, process.env.HOST_EXTRA || (LATE ? "28:+a,28.4:-a" : "30:+a,30.4:-a,45:!say=Form_on_me,115:!w3status=2")].filter(Boolean).join(",");
+// (the guest also rams the host's ship three times 61 s into its flight: our game must leave that ship's hits to the
+// host's; its steps from its own flight's start, as the host's)
+const guestScript = ["6:esc,10:esc,44:esc,46:esc", process.env.GUEST_EXTRA || (LATE ? "" : "50:wait,61:!w3near=@0:0,63:!w3near=@0:0,65:!w3near=@0:0,81:!w3near=Darket#1:20000,83:!w3launch=Darket#1,91:!w3launch=Darket#1")].filter(Boolean).join(",");
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
 const shotDir = process.env.SHOT_DIR || ".";
@@ -145,10 +151,10 @@ check(has(guest, /WC3: following the host: gump 5's code/), "guest: took the win
 check(has(guest, /WC3: following the host: gump 19's code/), "guest: followed the host to the flight deck");
 check(has(host, /wc3: launched/) && has(guest, /wc3: launched/), "both launched");
 check(has(guest, /HOSTCHEAT launched: launching/), "guest: launched when the host did");
-// (the autopilots flown in space are counted, the bay's launch on no machine: it goes through the autopilot only now and
-// then, so the counts had depended on when A was pressed)
-check(has(guest, /WC3: our autopilot \(1 of the host's 1\)/) && !has(guest, /WC3: our autopilot \(2 of/),
-  "guest: made the host's autopilot to nav 1 (and no more)");
+// (every autopilot of the host's counted, the bay's launch through it too: the guest's made as many, no more)
+const most = (p, re) => p.logs.reduce((m, l) => { const x = re.exec(l); return x ? Math.max(m, Number(x[1])) : m; }, 0);
+const hostAutos = most(host, /WC3: autopilot (\d+): told/), guestAutos = most(guest, /WC3: our autopilot \((\d+) of/);
+check(hostAutos >= 1 && guestAutos === hostAutos, `guest: made the host's autopilots, no more (the host's ${hostAutos}, ours ${guestAutos})`);
 if (!LATE) {
   check(has(guest, /wc3: object [0-9a-f]+ Darket#1/) && has(host, /wc3: object [0-9a-f]+ Darket#1/), "both: the same two Darkets at nav 1");
   check(has(guest, /WC3: HOSTCHEAT: Form on me/), "guest: the host's line on its screen (the comms prompt's channel)");
