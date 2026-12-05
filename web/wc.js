@@ -2066,7 +2066,7 @@ function roomOptions(seats) {
 // Into a room; an open room's that is full: the seat of a pilot silent OPEN_CLAIM_MS (gone without leaving: a tab that
 // crashed, a computer asleep), tried four at a time in no order (the first answer out of range says how many seats
 // there are); a room that lets nobody claim is full.
-const OPEN_ROOM_CODE = /^(PRV|PRF|RAP)-/i;
+const OPEN_ROOM_CODE = /^(PRV|PRF|RAP|TV)-/i;
 async function connectRoom(opts) {
   try {
     return await P2PGame.connect(opts);
@@ -3071,7 +3071,8 @@ async function start(fromGesture) {
     if (isPriv() && PRIV_CLASSIC) env.WCPRIVCLASSIC = "1";
     if (isPriv() && together) env.WCPRIVFF = $("privFF").value;
     if (privCrewRoom() && together) env.WCPRIVCREW = "1";
-    if (isTv() && together && isHost()) env.WCTVLOOKS = `${$("tvCraftHost").value},${$("tvCraftGuest").value}`;
+    // (an open room's craft are its lowest seat's word: every pilot's page gives its own menus')
+    if (isTv() && together && (isHost() || comeAndGo())) env.WCTVLOOKS = `${$("tvCraftHost").value},${$("tvCraftGuest").value}`;
     if (cfg.lastname && !solo) env.WCLASTNAME = cfg.lastname;
     if (cfg.firstname && !solo) env.WCFIRSTNAME = cfg.firstname;
     // A wingman's game calls the leader's ship by the leader's callsign (the
@@ -3608,6 +3609,7 @@ function quickRender() {
   $("qPilots").innerHTML = pilots.length ? `Pilots: ${pilots.map((n) => `<b>${esc(n)}</b>`).join(", ")}` : "";
 }
 async function quickPlay() {
+  log(`quick: Play pressed${quick.busy ? " (busy)" : ""}${running ? " (running)" : ""}${lobby.game ? ` (in room ${lobby.game.code})` : ""}${$("join").disabled ? " (a join under way)" : ""}`);
   if (quick.busy || running || lobby.game) return;
   unlockAudio(true);
   quick.busy = true; quick.want = true; quick.said = "";
@@ -3631,7 +3633,11 @@ async function quickPlay() {
       $("seats").value = String(maxSeats()); seatsSet = true;
       await hostRoom();
     }
-    if (!lobby.game && !running) quick.said = $("status").textContent;
+    if (!lobby.game && !running) quick.said = $("status").textContent || "No room could be had just now: press Play again.";
+    log(`quick: Play ${lobby.game ? `in room ${lobby.game.code}` : running ? "running" : `without a room: ${quick.said}`}`);
+  } catch (e) {
+    quick.said = `Something went wrong: ${e && e.message ? e.message : e}. Press Play again.`;
+    log(`quick: Play failed: ${e && e.stack ? e.stack : e}`);
   } finally {
     quick.busy = false;
     quickRender();

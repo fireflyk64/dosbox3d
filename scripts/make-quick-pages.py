@@ -29,7 +29,7 @@ PAGES = [
         "credit": 'Free shareware by Cygnus Studios, published by Apogee (1994): <a href="demos/1rap12.zip">1rap12.zip</a>, exactly as released.',
         "full": 'Have the full game? <a href="https://store.steampowered.com/app/358360/" target="_blank" rel="noopener">Raptor, 1994 Classic Edition</a> on Steam: <b>Manage &rsaquo; Browse local files</b>, zip that folder and drop the zip here.',
         "keys": "<b>Keys:</b> arrows fly, <kbd>Ctrl</kbd> fires, <kbd>Alt</kbd> special weapon, <kbd>Space</kbd> next special, right <kbd>Shift</kbd> mega bomb, <kbd>P</kbd> pause. A gamepad works too. On a phone: the pad steers, Fire shoots.",
-        "how": "Press Play: you join a pilot who is waiting, or wait for one yourself. The wave starts as soon as two of you are in, under your call sign; or start now and the others join at the next wave. Shot down, you both are: you start again in the next wave together.",
+        "how": "Press Play: you join the pilots who are flying (your game catches up with them in a moment), or wait for one yourself; the wave starts as soon as two of you are in, under your call sign, or start now and the others join you. Anyone can leave: the others fly on. Shot down, all of you are: you start again together.",
     },
     {
         "dir": "tv", "game": "tv", "title": "Terminal Velocity", "short": "Terminal Velocity",
@@ -37,7 +37,7 @@ PAGES = [
         "credit": 'Free shareware by Terminal Reality, published by 3D Realms (Apogee) (1995): <a href="demos/3dtv12.zip">3dtv12.zip</a>, exactly as released.',
         "full": 'Have the full game? <a href="https://www.gog.com/en/game/terminal_velocity_boosted_edition" target="_blank" rel="noopener">Terminal Velocity</a> on GOG: drop its &ldquo;Legacy&rdquo; installer (<b>setup_terminal_velocity_1.2_&hellip;.exe</b>) here.',
         "keys": "<b>Keys:</b> arrows steer, <kbd>A</kbd>/<kbd>Z</kbd> speed, <kbd>Space</kbd> fires, <kbd>1</kbd>&ndash;<kbd>7</kbd> weapons, <kbd>Alt</kbd> afterburner, keypad <kbd>7</kbd>/<kbd>9</kbd> roll, <kbd>0</kbd> talk. On a phone: the pad steers, Fire shoots.",
-        "how": "Press Play: you join a pilot who is flying or waiting, or wait for one yourself. The first level starts as soon as two of you are in, under your call sign; or start now and the others join your level as it stands.",
+        "how": "Press Play: you join the pilots who are flying, in their level as it stands (their yellow brackets show where they are), or wait for one yourself; the first level starts as soon as two of you are in, under your call sign, or start now and the others join you. Anyone can leave: the others fly on.",
     },
     {
         "dir": "vega", "game": "rv", "title": "RetroVega", "short": "RetroVega",

@@ -1121,9 +1121,11 @@ export const GAMES = [
   // S3 for its 640 x 480 mode, a Sound Blaster 16 at 220, IRQ 5.  55,000 cycles: with its pixels drawn natively
   // (wcnet_tv_span.cpp) and its frames capped at 60 a second, two pages on one 5-core machine keep 100% of real time
   // at 54-55 frames a second (60,000: 97-98%, the same frames a wall second).
-  // (`quickStart`: on the site's one-game page, /tv, the game's menus are passed by, WCQUICK: docs/quickplay.md)
+  // (`quickStart`: on the site's one-game page, /tv, the game's menus are passed by, WCQUICK: docs/quickplay.md;
+  // `openRooms`: drop in, drop out -- every pilot linked to every other, the room nobody's, the farthest pilot's level
+  // everybody's, a pilot coming in joining it as it stands: docs/terminalvelocity.md section 9)
   { id: "tv", tag: "TV", title: "Terminal Velocity", detect: ["TV.EXE"], run: "tv", multiplayer: true, maxSeats: 4,
-    quickStart: true,
+    quickStart: true, openRooms: true,
     build: { text: "Terminal Velocity Operating System" },
     cycles: 55000, screen: [640, 480], noFlight: true, noRoomOptions: true, joystick: true, prepare: tvPrepare,
     keep: ["CDROM.INI", "VOX.INI"],

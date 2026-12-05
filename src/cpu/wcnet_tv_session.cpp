@@ -96,8 +96,8 @@ struct Peer {
     Connection conn;
     int player;                 // the seat it flies (the host's guests: 1..; a guest's one peer: the host, 0)
     std::string callsign;
-    bool hello;
-    Peer() : player(-1), hello(false) {}
+    bool hello, helloSent;
+    Peer() : player(-1), hello(false), helloSent(false) {}
 };
 
 // A pilot's ship as its reports say.
@@ -130,7 +130,9 @@ struct Remote {
 };
 
 struct TvNet {
-    bool host;
+    bool host;                  // a TCP star's hub
+    bool mesh;                  // an open room of the lobby: everybody linked to everybody, nobody's game the room's
+    double linkedAt;
     int self;
     int seats;
     std::string callsign, look;
@@ -142,7 +144,7 @@ struct TvNet {
     Bit32u models[kLookCount + 1];  // (the last: the flame)
     int modelState[kLookCount + 1]; // MODEL_*
     Bit32u modelsFrame;         // the frame count at the level's start (a new level: loaded again)
-    TvNet() : host(false), self(-1), seats(2), listener(NULL), stateAt(-1e9), modelsFrame(0) {
+    TvNet() : host(false), mesh(false), linkedAt(-1e9), self(-1), seats(2), listener(NULL), stateAt(-1e9), modelsFrame(0) {
         memset(models, 0, sizeof(models));
         memset(modelState, 0, sizeof(modelState));
     }
@@ -157,6 +159,7 @@ void show_line(const std::string &line0);
 enum { MODEL_UNKNOWN = 0, MODEL_LOOKING, MODEL_LOADING, MODEL_READY, MODEL_MISSING };
 // The craft of each seat (the host's word; the host's own from WCTVLOOKS: "<its own>,<the others'>" or one per seat).
 std::string g_looks[4] = { "ship.bin", "ship.bin", "ship.bin", "ship.bin" };
+int g_looksSeat = 0;            // (an open room) whose word g_looks is: the lowest seat heard, ourselves at first
 
 // The level's objects as the room flies them, by index.
 struct ObjSync {
@@ -276,9 +279,16 @@ bool start() {
             delete n;
             return false;
         }
-        client = !g_lobby->is_host();
         if (g_lobby->max_players() > 0) n->seats = std::min((int)kMaxSeats, g_lobby->max_players());
         where = "room " + g_lobby->code();
+        // (an open room: our seat the room's, everybody linked to everybody, as Privateer's and Raptor's)
+        n->mesh = g_lobby->self_id() >= 0 && g_lobby->self_id() < kMaxSeats;
+        if (!n->mesh) {
+            wclog(0, "Terminal Velocity: our seat %d in %s is past the %d this game keeps", g_lobby->self_id(), where.c_str(), (int)kMaxSeats);
+            delete n;
+            return false;
+        }
+        client = false;
 #else
         wclog(0, "WCROOM is set but this build has no lobbylink support");
         delete n;
@@ -294,15 +304,7 @@ bool start() {
         where = client ? std::string(net_config.host) + ":" + net_config.portstr : std::string("port ") + net_config.portstr;
     }
     if (client) {
-        Stream *s = NULL;
-#ifdef C_LOBBYLINK
-        if (g_lobby) {
-            s = g_lobby->open_peer(0, kHelloWaitMs);
-        } else
-#endif
-        {
-            s = tcp_connect(net_config.host, net_config.portstr);
-        }
+        Stream *s = tcp_connect(net_config.host, net_config.portstr);
         if (!s) {
             wclog(0, "Terminal Velocity: could not reach the host at %s", where.c_str());
             delete n;
@@ -332,15 +334,28 @@ bool start() {
             return false;
         }
         n->listener = l;
-        n->host = true;
-        n->self = 0;
+#ifdef C_LOBBYLINK
+        if (n->mesh) n->self = g_lobby->self_id();
+        else
+#endif
+        {
+            n->host = true;
+            n->self = 0;
+        }
     }
     g_net = n;
-    if (n->host) host_looks();
-    wclog(1, "Terminal Velocity: %s at %s, %d seats, callsign %s%s", n->host ? "HOST" : "GUEST", where.c_str(), n->seats,
-          n->callsign.c_str(), n->host ? (std::string(", the host's craft ") + kLookNames[look_index(g_looks[0])] + ", the guests' " +
-          kLookNames[look_index(g_looks[1])]).c_str() : "");
-    if (n->host) notice("Room open: fly a level and the others fly it with you");
+    if (n->host || n->mesh) host_looks();
+    g_looksSeat = n->self < 0 ? 0 : n->self;
+    wclog(1, "Terminal Velocity: %s at %s, %d seats, callsign %s%s", n->mesh ? "OPEN ROOM" : n->host ? "HOST" : "GUEST", where.c_str(), n->seats,
+          n->callsign.c_str(), n->host || n->mesh ? (std::string(", the craft ") + kLookNames[look_index(g_looks[0])] + " for the first, " +
+          kLookNames[look_index(g_looks[1])] + " for the others").c_str() : "");
+    if (n->mesh) {
+        char line[96];
+        snprintf(line, sizeof(line), "In %s as pilot %d of %d: fly with whoever is here", where.c_str(), n->self + 1, n->seats);
+        notice(line);
+    } else if (n->host) {
+        notice("Room open: fly a level and the others fly it with you");
+    }
     return true;
 }
 
@@ -351,6 +366,22 @@ int free_player() {
         if (!taken) return p;
     }
     return -1;
+}
+
+// whose a message is: the link's (an open room, a star's hub), else the one the hub's relay says
+bool direct() { return g_net->host || g_net->mesh; }
+
+void send_hello(Peer *p) {
+    if (p->helloSent) return;
+    p->helloSent = true;
+    NetworkMessage msg;
+    TvHello *h = msg.mutable_tv_hello();
+    h->set_callsign(g_net->callsign);
+    h->set_player((Bit32u)g_net->self);
+    h->set_seats((Bit32u)g_net->seats);
+    h->set_look(g_net->look);
+    h->set_mesh(true);
+    p->conn.send(msg);
 }
 
 // (the host: a message of a guest's to the other guests)
@@ -649,7 +680,17 @@ void handle(Peer *p, NetworkMessage &msg) {
         const TvHello &h = msg.tv_hello();
         // (another player's bytes, of any length: kept, shown and logged as a callsign's printable characters)
         const std::string callsign = wc_shown_text(h.callsign(), kWcCallsignMost);
-        if (g_net->host) {
+        if (g_net->mesh) {
+            if (p->hello) return;
+            p->hello = true;
+            p->callsign = callsign;
+            g_net->remotes[p->player] = Remote();
+            g_net->remotes[p->player].callsign = callsign;
+            g_net->remotes[p->player].look = kLooks[look_index(h.look())];
+            send_hello(p);
+            send_looks(p);
+            notice(callsign + " is in the room as pilot " + std::to_string(p->player + 1));
+        } else if (g_net->host) {
             if (p->hello) return;
             const int player = free_player();
             if (player < 0) {
@@ -692,8 +733,8 @@ void handle(Peer *p, NetworkMessage &msg) {
         }
     } else if (msg.has_tv_state()) {
         if (!p->hello) return;
-        const int seat = g_net->host ? p->player : (msg.tv_state().has_player() ? (int)msg.tv_state().player() : 0);
-        if (g_net->host && seat >= 0 && seat < kMaxSeats) g_net->remotes[seat].callsign = p->callsign;
+        const int seat = direct() ? p->player : (msg.tv_state().has_player() ? (int)msg.tv_state().player() : 0);
+        if (direct() && seat >= 0 && seat < kMaxSeats) g_net->remotes[seat].callsign = p->callsign;
         take_state(msg.tv_state(), seat);
         NetworkMessage out;
         *out.mutable_tv_state() = msg.tv_state();
@@ -708,8 +749,11 @@ void handle(Peer *p, NetworkMessage &msg) {
         relay(p, [&](Peer *to) { to->conn.send(msg); });
     } else if (msg.has_tv_looks()) {
         if (!p->hello || g_net->host) return;
+        // (an open room's: the lowest seat's word, ours until a lower one's is heard)
+        if (g_net->mesh && (p->player < 0 || p->player >= g_looksSeat)) return;
+        if (g_net->mesh) g_looksSeat = p->player;
         for (int i = 0; i < 4 && i < msg.tv_looks().look_size(); i++) g_looks[i] = kLooks[look_index(msg.tv_looks().look(i))];
-        wclog(1, "Terminal Velocity: the host's craft: %s for the host, %s for the guests", kLookNames[look_index(g_looks[0])],
+        wclog(1, "Terminal Velocity: the room's craft: %s for the first, %s for the others", kLookNames[look_index(g_looks[0])],
               kLookNames[look_index(g_looks[1])]);
     } else if (msg.has_tv_dead()) {
         if (!p->hello) return;
@@ -730,7 +774,7 @@ void handle(Peer *p, NetworkMessage &msg) {
         relay(p, [&](Peer *to) { to->conn.send(out); });
     } else if (msg.has_tv_spawn()) {
         if (!p->hello) return;
-        const int seat = g_net->host ? p->player : (int)msg.tv_spawn().player();
+        const int seat = direct() ? p->player : (int)msg.tv_spawn().player();
         if (seat < 0 || seat >= kMaxSeats) return;   // (the host's word for whose it is: take_spawns reads remotes[seat])
         // (a slot each and 45 words a slot, of a table of kSpawnMax slots: the sender's own lists are 1 and at most 40)
         if (msg.tv_spawn().index_size() > kSpawnMax || msg.tv_spawn().record_size() > kSpawnMax * (kTvObjSize / 4)) return;
@@ -743,7 +787,7 @@ void handle(Peer *p, NetworkMessage &msg) {
         if (!p->hello) return;
         const TvHit &h = msg.tv_hit();
         if (h.level() == tv_level() && h.space() == tv_space() && g_hits.size() < 256) g_hits.push_back(std::make_pair((int)h.index(), (Bit32s)h.damage()));
-        const int seat = g_net->host ? p->player : (int)h.player();
+        const int seat = direct() ? p->player : (int)h.player();
         NetworkMessage out;
         *out.mutable_tv_hit() = h;
         out.mutable_tv_hit()->set_player((Bit32u)seat);
@@ -751,7 +795,7 @@ void handle(Peer *p, NetworkMessage &msg) {
     } else if (msg.has_tv_objects()) {
         if (!p->hello) return;
         const TvObjects &o = msg.tv_objects();
-        const int seat = g_net->host ? p->player : (int)o.player();
+        const int seat = direct() ? p->player : (int)o.player();
         take_objects(o, seat);
         NetworkMessage out;
         *out.mutable_tv_objects() = o;
@@ -764,7 +808,7 @@ void handle(Peer *p, NetworkMessage &msg) {
         relay(p, [&](Peer *to) { to->conn.send(msg); });
     } else if (msg.has_tv_shot()) {
         if (!p->hello) return;
-        const int seat = g_net->host ? p->player : (msg.tv_shot().has_player() ? (int)msg.tv_shot().player() : 0);
+        const int seat = direct() ? p->player : (msg.tv_shot().has_player() ? (int)msg.tv_shot().player() : 0);
         if (msg.tv_shot().posmat_size() != 16) return;   // (the fire call's 16 words, as every game sends them: no other is made)
         if (g_shots.size() < 64) g_shots.push_back(std::make_pair(seat, msg.tv_shot()));   // (a list has a cap)
         NetworkMessage out;
@@ -772,6 +816,28 @@ void handle(Peer *p, NetworkMessage &msg) {
         out.mutable_tv_shot()->set_player((Bit32u)seat);
         relay(p, [&](Peer *to) { to->conn.send(out); });
     }
+}
+
+// (an open room) a link to every pilot in the room whose channel is up and who has none from us yet (a pilot that says
+// something first is taken by the listener instead), as Privateer's and Raptor's open rooms do
+void link_mesh() {
+#ifdef C_LOBBYLINK
+    if (!g_lobby) return;
+    for (int s = 0; s < g_net->seats && s < kMaxSeats; s++) {
+        if (s == g_net->self) continue;
+        bool have = false;
+        for (size_t i = 0; i < g_net->peers.size() && !have; i++) have = g_net->peers[i]->player == s && g_net->peers[i]->conn.is_open();
+        if (have || !g_lobby->peer_up(s)) continue;
+        Stream *st = g_lobby->open_peer(s, 0);
+        if (!st) continue;
+        Peer *p = new Peer();
+        p->player = s;
+        p->conn.adopt(st);
+        g_net->peers.push_back(p);
+        wclog(1, "Terminal Velocity: linked with pilot %d", s + 1);
+        send_hello(p);
+    }
+#endif
 }
 
 void poll_peers() {
@@ -804,7 +870,8 @@ void poll_peers() {
             continue;
         }
         if (p->hello) {
-            notice(p->callsign + (g_net->host ? " left the room" : " (the host) is gone: the room is closed"));
+            notice(p->callsign + (direct() ? " left the room" : " (the host) is gone: the room is closed"));
+            if (g_net->mesh && p->player == g_looksSeat) g_looksSeat = g_net->self;     // (the next lowest's word, when it comes)
             if (p->player >= 0 && p->player < kMaxSeats) g_net->remotes[p->player] = Remote();
         }
         delete p;
@@ -1259,6 +1326,19 @@ void place_puppets(double now) {
     }
 }
 
+// (an open room) the pilot whose level is the room's: the farthest one in a level of its campaign (the highest index;
+// of two, the lower seat), or -1
+int farthest_pilot(double now) {
+    int best = -1;
+    for (int t = 0; t < kMaxSeats; t++) {
+        if (t == g_net->self) continue;
+        const Remote &r = g_net->remotes[t];
+        if (!r.known || now - r.at >= kStateStaleMs || !(r.flying || r.inLevel) || r.level < 0) continue;
+        if (best < 0 || r.level > g_net->remotes[best].level) best = t;
+    }
+    return best;
+}
+
 // The level flown together: any pilot's level done (its exit flown) ends everybody's, as done; a guest whose host flies
 // another level for 3 s ends its own (the campaign's next call takes the host's); a pilot who starts our level after us
 // (a retry after a death, a late start) is told the objects already gone.
@@ -1275,11 +1355,21 @@ void level_together(double now, int level) {
         if (r.level == level && r.space == tv_space() && r.flyingSince > std::max(g_levelStartAt, g_joinAt) + 3000 &&
             r.flyingSince > g_deadSentFor[s]) {
             g_deadSentFor[s] = r.flyingSince;
-            send_dead(s);
+            // (an open room: the catch-up is the lowest seat's of those in the level before it, not everybody's)
+            bool lowest = true;
+            for (int t = 0; t < g_net->self && g_net->mesh && lowest; t++) {
+                const Remote &o = g_net->remotes[t];
+                lowest = !(t != s && o.known && now - o.at < kStateStaleMs && o.flying && o.level == level && o.flyingSince < r.flyingSince);
+            }
+            if (lowest) send_dead(s);
         }
     }
-    const Remote &h = g_net->remotes[0];
-    if (!g_net->host && h.known && now - h.at < kStateStaleMs && h.inLevel && h.level != level && !done) {
+    // (a TCP star: the host's level is everybody's; an open room: the farthest pilot's -- "progress equal to the
+    // farthest someone is" -- so a pilot of a farther level ends ours)
+    const int ref = g_net->mesh ? farthest_pilot(now) : 0;
+    const bool other = ref >= 0 && ref != g_net->self && (g_net->mesh || !g_net->host);
+    const Remote &h = g_net->remotes[ref >= 0 ? ref : 0];
+    if (other && h.known && now - h.at < kStateStaleMs && h.inLevel && h.level != level && (!g_net->mesh || h.level > level) && !done) {
         if (g_offLevelSince < 0) g_offLevelSince = now;
         if (now - g_offLevelSince > 3000) {
             tv_w32(doneAt, 1);
@@ -1298,12 +1388,18 @@ void level_together(double now, int level) {
 bool tv_session_level_call(int *index) {
     if (!g_net || g_net->host) return false;
     const double now = PIC_FullIndex();
+    // (an open room: the farthest pilot's level, joined as it stands -- nobody flying, our own, held for nobody)
+    const int ref = g_net->mesh ? farthest_pilot(now) : 0;
+    if (g_net->mesh && ref < 0) {
+        g_holdSince = -1;
+        return false;
+    }
     bool hostHere = false;
     for (size_t i = 0; i < g_net->peers.size(); i++) {
-        hostHere = hostHere || (g_net->peers[i]->hello && g_net->peers[i]->player == 0 && g_net->peers[i]->conn.is_open());
+        hostHere = hostHere || (g_net->peers[i]->hello && g_net->peers[i]->player == ref && g_net->peers[i]->conn.is_open());
     }
     if (!hostHere) return false;
-    const Remote &h = g_net->remotes[0];
+    const Remote &h = g_net->remotes[ref];
     if (h.known && now - h.at < kStateStaleMs && (h.flying || h.inLevel) && h.level >= 0 && !h.levelName.empty() &&
         !tv_registered() && !tv_level_listed(h.levelName)) {
         // The shareware has one episode: a host with the registered game flying a level of the other two (a file the
@@ -1332,7 +1428,19 @@ bool tv_session_level_call(int *index) {
         }
         // (the game's difficulties are 0..3, Easy..Terminal: another word is not the host's game's)
         if (h.difficulty >= 0 && h.difficulty <= 3) tv_w32(tv_data(tvsig::D_DIFFICULTY), (Bit32u)h.difficulty);
-        notice("Flying " + (h.levelName.empty() ? std::string("the host's level") : h.levelName) + " with " + h.callsign);
+        // (who is there, and how to find them: a pilot coming in late learns what is going on -- the user, 2026-12-05,
+        // "People need to be able to join late and Learn what's going on and play along")
+        std::string with;
+        int flying = 0;
+        for (int t = 0; t < kMaxSeats; t++) {
+            const Remote &r = g_net->remotes[t];
+            if (t == g_net->self || !r.known || now - r.at >= kStateStaleMs || r.level != h.level || !(r.flying || r.inLevel)) continue;
+            with += (with.empty() ? "" : ", ") + (r.callsign.empty() ? "pilot " + std::to_string(t + 1) : r.callsign);
+            flying += r.flying;
+        }
+        if (with.empty()) with = h.callsign;
+        notice((flying ? "Joining " : "Flying ") + (h.levelName.empty() ? std::string("their level") : h.levelName) + " with " + with +
+               (flying ? ": the yellow brackets are them; the nav arrow leads to the targets" : ""));
         g_holdSince = -1;
         return false;
     }
@@ -1367,19 +1475,30 @@ void tv_session_tick() {
     static double polledAt = -1e9;
     if (now - polledAt < kPollMs && now >= polledAt) return;
     polledAt = now;
-    if (g_net->host && g_net->listener) {
+    if (direct() && g_net->listener) {
         for (int n = 0; n < 4; n++) {
             Stream *s = g_net->listener->accept(false);
             if (!s) break;
             Peer *p = new Peer();
+            if (g_net->mesh) p->player = s->room_seat();
             p->conn.adopt(s);
             g_net->peers.push_back(p);
-            wclog(1, "Terminal Velocity: a guest at %s", s->describe().c_str());
+            wclog(1, "Terminal Velocity: a %s at %s", g_net->mesh ? "pilot" : "guest", s->describe().c_str());
+            if (g_net->mesh) {
+                bool twice = false;     // (a link of this seat's already: ours to it)
+                for (size_t i = 0; i + 1 < g_net->peers.size() && !twice; i++) twice = g_net->peers[i]->player == p->player && g_net->peers[i]->conn.is_open();
+                if (p->player < 0 || p->player >= kMaxSeats || p->player == g_net->self || twice) p->conn.close();
+                else send_hello(p);
+            }
         }
     }
+    if (g_net->mesh && now - g_net->linkedAt >= 500) {
+        g_net->linkedAt = now;
+        link_mesh();
+    }
     poll_peers();
-    if (!g_net->host && g_net->peers.empty()) {
-        shutdown();     // (the host gone: tried again later, as at the start)
+    if (!direct() && g_net->peers.empty()) {
+        shutdown();     // (a TCP star's hub gone: tried again later, as at the start)
         return;
     }
     if (now - g_net->stateAt >= kStateEveryMs) {
