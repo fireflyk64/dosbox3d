@@ -6,7 +6,8 @@
 // must end in one room (the lone hosts' merge) and fly together.  Screenshots in SHOT_DIR.  Ends "QUICK PAGE OK".
 //
 //   node web-quick.mjs PAGE_URL LOBBY_URL [seconds]
-//   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, GAME (rap: the default; tv; rv), RACE, PHONE (the guest a phone's viewport)
+//   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, GAME (rap: the default; tv; rv), RACE, PHONE (the guest a phone's viewport),
+//   HALL (a lobby of the test's own: the live site against the public server)
 import { createRequire } from "node:module";
 import path from "node:path";
 import fs from "node:fs";
@@ -42,6 +43,8 @@ async function openPage(who, callsign, phone = false, hostNow = false) {
   u.searchParams.set("server", lobbyUrl);
   u.searchParams.set("env.WCNET_LOG", "2");
   if (hostNow) u.searchParams.set("quickhost", "1");
+  // (HALL=: a lobby of the test's own on the public server: no visitor's Play lands in the test's rooms)
+  if (process.env.HALL) u.searchParams.set("hall", process.env.HALL);
   await page.goto(u.toString());
   await page.waitForFunction(() => !document.getElementById("qPlay").disabled, null, { timeout: 60000 }).catch(() => {});
   check(!(await page.$eval("#qPlay", (b) => b.disabled)), `${who}: Play is offered`);
