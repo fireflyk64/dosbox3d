@@ -123,6 +123,9 @@ enum {
     kSeg214 = 0x5F03,               // seg214's paragraph: the IFF reader
     kTableSeek = 0x03DF,            // seg214:03DF(reader, index): a table's row sought (wcnet_priv_ships.cpp: the hull's row of APPRCOCK.IFF)
     kShipLoad = 0x0020,             // stub273:0020 -> ovr273:0000 (wcnet_priv_crew.cpp, priv_crew_ship_load)
+    kStub360 = 0x6C4C,              // stub360's paragraph: the comm menu (ovr360; see comm_menu_check)
+    kCommMenuUpdate = 0x002A,       // stub360:002A -> ovr360:003E(menu): its contacts and its message list kept up
+    kCommMenuDraw = 0x002F,         // stub360:002F -> ovr360:0249(menu, ...): drawn (its lines laid out by ovr362:017F)
     kWeaponsUpdate = 0x0158,        // seg125:0158(weapons far, scene, control record far): a ship's guns (and launcher) as its record says
     kScene = 0x66C6,                // the scene (its object list at +8, ds:66CE)
     kPodVtable = 0x1584,            // a cargo pod (CDBRTYPE, made by seg036:0C90 as cargo is expelled or a ship dies)
@@ -1491,6 +1494,58 @@ static bool hostile_cast_name(const std::string &c);
 static bool g_scriptStickOn;                 // !privstick: the page's stick, said every tick as the page does
 static double g_scriptStickX, g_scriptStickY;
 static void tap_step();
+// The comm menu (ovr360; the user, 2026-12-04, the crash to DOS: "maybe fixing the code bug is the way to go").  Its object:
+// +0xC four contacts (near objects), +0x18 how many, +0x1A the one chosen, +0x14 a far pointer to the chosen contact's
+// message list -- borrowed from that contact's comm data (seg096:0068: the messages for its mood), never the menu's own.
+// The list's record: +0 the strings' count, +2 a handle, +6 its memory handler (0..6, the table ds:687C).  A jump takes
+// every contact away and frees their comm data, but the menu keeps the list: drawn on the arrival (ovr362:017F ->
+// ovr348:0167 -> 012C -> seg134:01F0), a record whose memory had been used again gave the game's error 0403 (a handler
+// past 6) or 0404 (one not attached) and the program's end -- 1 in 20-50 jumps of the soak, alone or in a crew (the
+// soak's talks left the menu open: C, a contact, a message it has not).  So before the menu is kept up or drawn, a list
+// whose record is no longer one is dropped (the game handles a menu without one); a draw that would read a list it has
+// not (no contacts, no list: the record at 0000:0000) is not made.
+enum { kMemHandlers = 0x687C };
+static unsigned g_commMenuDropped;
+static bool comm_record_ok(Bit16u off, Bit16u seg, int *count, Bit32u *handle, int *handler) {
+    const PhysPt r = ((PhysPt)seg << 4) + off;
+    Bit16u c = 0, h0 = 0, h1 = 0;
+    Bit8u h = 0xFF;
+    if (mem_readw_checked(r, &c) || mem_readw_checked(r + 2, &h0) || mem_readw_checked(r + 4, &h1) || mem_readb_checked(r + 6, &h)) return false;
+    *count = (Bit16s)c; *handle = ((Bit32u)h1 << 16) | h0; *handler = h;
+    return (Bit16s)c >= 0 && c < 256 && h <= 6 && priv_r16((Bit16u)(kMemHandlers + 2 * h)) != 0;
+}
+static bool comm_menu_check(bool draw) {
+    const PhysPt sp = SegPhys(ss) + reg_sp;
+    const Bit16u menu = mem_readw(sp + 4);
+    const Bit16u off = priv_r16((Bit16u)(menu + 0x14)), seg = priv_r16((Bit16u)(menu + 0x16));
+    const int contacts = (Bit16s)priv_r16((Bit16u)(menu + 0x18));
+    int count = -1, handler = -1;
+    Bit32u handle = 0;
+    const bool none = !off && !seg;
+    const bool bad = !none && !comm_record_ok(off, seg, &count, &handle, &handler);
+    if (bad) {
+        priv_w16((Bit16u)(menu + 0x14), 0);
+        priv_w16((Bit16u)(menu + 0x16), 0);
+    }
+    const bool skip = draw && (bad || (none && contacts == 0));
+    if (bad || (skip && ++g_commMenuDropped % 200 == 1)) {
+        if (bad) g_commMenuDropped++;
+        if (g_commMenuDropped <= 50 || g_commMenuDropped % 100 == 0) {
+            wclog(1, "Privateer: the comm menu ds:%04X (%s): %s (its list %04X:%04X: %d strings, handle %08X, handler %d; %d contacts: %04X %04X %04X %04X, "
+                  "chosen %d)%s; %u so far", menu, draw ? "drawn" : "kept up", bad ? "its message list is no longer one: dropped" : "no message list to draw",
+                  seg, off, count, handle, handler, contacts, priv_r16((Bit16u)(menu + 0xC)), priv_r16((Bit16u)(menu + 0xE)), priv_r16((Bit16u)(menu + 0x10)),
+                  priv_r16((Bit16u)(menu + 0x12)), (Bit16s)priv_r16((Bit16u)(menu + 0x1A)), skip ? ", not drawn this frame" : "", g_commMenuDropped);
+        }
+    }
+    if (skip) {
+        // (the draw not made: the far call returned from at once; its caller takes its own arguments off)
+        reg_eip = mem_readw(sp);
+        SegSet16(cs, mem_readw(sp + 2));
+        reg_sp += 4;
+        return true;
+    }
+    return false;
+}
 // The flight's frames stopped while in flight -- a crew's gunner stuck in a jump on a dark, unchanging picture, its game
 // still taking the room's messages (the soak, 2026-12-04: four of its first five cycles; the user's "black screen"
 // after a jump): where the CPU spends its time then, sampled 2 s every tick, with the call chain by BP, every 30 s
@@ -2285,6 +2340,10 @@ bool priv_check_hooks(Bit32u ip) {
         run_calls();
         return true;
     }
+    if ((ip == kCommMenuUpdate || ip == kCommMenuDraw) && codeSeg == (Bit16u)(g_privLoadSeg + kStub360)) {
+        comm_menu_check(ip == kCommMenuDraw);
+        return true;
+    }
     if (ip == kShipLoad && codeSeg == (Bit16u)(g_privLoadSeg + kStub273)) {
         priv_crew_ship_load();
         return true;
@@ -2493,6 +2552,8 @@ void priv_watch_list(void (*watch)(Bit16u ip)) {
     watch(kHitPlace);
     watch(kFireGuns);
     watch(kShipLoad);
+    watch(kCommMenuUpdate);
+    watch(kCommMenuDraw);
     watch(kTableSeek);
     watch(kShipsRecordLoad); watch(kShipsRecordStored); watch(kShipsHoldSet);
     watch(kShipsHoldPlain); watch(kShipsHoldMore); watch(kShipsHoldRead); watch(kShipsHoldSize); watch(kShipsHoldPlainEnd); watch(kShipsHoldMoreEnd);
