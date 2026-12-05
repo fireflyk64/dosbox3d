@@ -1516,6 +1516,13 @@ static unsigned g_commMenuDropped;
 // object (seg083:01AF).
 static Bit16u g_commMenus[4];
 static unsigned g_commMenusDropped;
+static Bit16u g_commSlotResetting;      // (a menu's slot being set again: the setter forgets it first, 01AF -> 0194 -> 0121)
+static bool comm_menu_slot(Bit16u field) {
+    for (int i = 0; i < 4; i++) {
+        if (g_commMenus[i] && field >= g_commMenus[i] + 0xC && field < g_commMenus[i] + 0x14 && !((field - g_commMenus[i]) & 1)) return true;
+    }
+    return false;
+}
 static void comm_menu_seen(Bit16u menu) {
     for (int i = 0; i < 4; i++) if (g_commMenus[i] == menu) return;
     for (int i = 0; i < 4; i++) if (!g_commMenus[i]) { g_commMenus[i] = menu; return; }
@@ -2383,9 +2390,17 @@ bool priv_check_hooks(Bit32u ip) {
         if (ip == kKeptRelease) {
             comm_menu_contact_goes(0, mem_readw(sp + 6), "goes (its death: the game zeroes its kept pointers)");
         } else if (ip == kKeptForget) {
-            if (mem_readw(sp + 8) == g_ds) comm_menu_contact_goes(mem_readw(sp + 6), 0, "is forgotten (its slot zeroed)");
+            // (the setter's own forgetting of a slot it sets again is not a contact's going: measured, the slot of the
+            // menu's one contact set again and again to the same ship dropped its list 30-50 times in 15 jumps)
+            const Bit16u field = mem_readw(sp + 6);
+            if (mem_readw(sp + 8) == g_ds) {
+                if (field == g_commSlotResetting) g_commSlotResetting = 0;
+                else comm_menu_contact_goes(field, 0, "is forgotten (its slot zeroed)");
+            }
         } else {
-            comm_menu_contact_goes(mem_readw(sp + 4), mem_readw(sp + 6), "is replaced (its slot set to another object)");
+            const Bit16u field = mem_readw(sp + 4), obj = mem_readw(sp + 6);
+            comm_menu_contact_goes(field, obj, "is replaced (its slot set to another object)");
+            if (comm_menu_slot(field) && priv_r16(field)) g_commSlotResetting = field;     // (0194 forgets it next)
         }
         return true;
     }
