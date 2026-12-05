@@ -116,8 +116,10 @@ if (process.env.PHONE && GAME === "rap") {
   console.log(`${stamp()} phone: the ship ${before} -> pad left ${after}`);
   check(after[0] < before[0] - 30, "phone: the touch pad to the left flew the ship left");
   const told = () => all(b, /Raptor: [0-9.]+s: .* run [1-9]/).reduce((n, l) => n + Number((/damage told (\d+)/.exec(l) || [0, 0])[1]), 0);
+  // (back to the middle, where the wave's enemies come, then Fire held a while)
+  await touchAt("touchStick", "pointerdown", 0.9, 0); await sleep(1200); await touchAt("touchStick", "pointerup", 0.9, 0); await sleep(500);
   const was = told();
-  await touchAt("touchFire", "pointerdown", 0, 0); await sleep(6000); await touchAt("touchFire", "pointerup", 0, 0); await sleep(1500);
+  await touchAt("touchFire", "pointerdown", 0, 0); await sleep(10000); await touchAt("touchFire", "pointerup", 0, 0); await sleep(1500);
   check(told() > was, `phone: Fire held fired (damage told ${was} -> ${told()})`);
 }
 if (GAME === "tv") {
