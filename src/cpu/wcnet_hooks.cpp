@@ -880,6 +880,11 @@ static void key_script() {
         wclog(1, "key script %.1fs (t=%.1f): quit", t, now / 1000.0);
         fflush(stderr);
         _exit(0);
+    } else if (item.compare(0, 8, "!cycles=") == 0) {
+        // !cycles=<n>: the emulated CPU fixed at n cycles a millisecond from now (a test aid: a slow machine's game)
+        ::CPU_CycleAutoAdjust = false;
+        ::CPU_CycleMax = std::max(200, atoi(item.c_str() + 8));
+        wclog(1, "key script %.1fs (t=%.1f): cycles set to %d", t, now / 1000.0, (int)::CPU_CycleMax);
     } else if (item == "!cycles") {
         // the emulated CPU's speed now (DOSBox's automatic cycles move it: where they settle) and the real time
         wclog(1, "key script %.1fs (t=%.1f): cycles %d (%s, limit %d, %d%%), real time %.0f ms", t, now / 1000.0, (int)::CPU_CycleMax,

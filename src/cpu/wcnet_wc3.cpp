@@ -520,6 +520,8 @@ struct Pilot {
 };
 Pilot g_pilots[kWc3Seats];
 double g_frameAt = -1e9;            // (the gameflow's frame function last entered)
+int g_statusSeen = 0;               // (the flight's status, 1 flying, at its objects' last update: flight_holds)
+Bit32u g_playerSeen = 0;            // (our ship's record then)
 Bit32u g_base = 0;
 Bit16u g_cs = 0;
 double g_nextLook = 0;
@@ -955,10 +957,22 @@ void trace_missile(Bit32u rec) {
     g_traced.push_back(t);
 }
 
+// The same flight still, its objects last updated that long ago: within half a second; or within 10 s while no room's
+// gameflow frame has come since, our ship was flying (the status 1) and is the same ship. (A loaded machine's flight
+// runs at under 2 frames a second, an autopilot's jump loads for seconds at that pace: on half a second alone the flight
+// was taken for over between two frames -- 60 times in 90 s in the gate's room of three, 2026-12-04 -- each time the
+// autopilots counted from none (the guests never made the host's) and a kill or a shot that came in meanwhile dropped;
+// on 2 s alone a slow jump began the flight again, its catalogue and pilots forgotten. A landing, an ejection, a death
+// leave the status 1 and a room's frame ends a flight at once: a replay after a death, a new flight are seen as ever.)
+bool flight_holds(double since) {
+    if (since < 500) return true;
+    return since < 10000 && g_frameAt < g_flightAt && g_statusSeen == 1 && g_playerSeen && wc3_r32(kPlayerShip) == g_playerSeen;
+}
+
 // A flight's object about to be updated: catalogued; the flight's first frame starts the flight's state over.
 void object_update(Bit32u rec) {
     const double now = PIC_FullIndex();
-    if (now - g_flightAt > 2000) {
+    if (now - g_flightAt > 2000 && !flight_holds(now - g_flightAt)) {
         g_objects.clear();
         g_nameCount.clear();
         g_copies.clear();
@@ -983,6 +997,8 @@ void object_update(Bit32u rec) {
         wc3_session_flight_begins();
     }
     g_flightAt = now;
+    g_statusSeen = kFlightStatus ? (int)wc3_r32(kFlightStatus) : 0;
+    g_playerSeen = wc3_r32(kPlayerShip);
     if (rec == wc3_r32(kPlayerShip)) {
         g_flightFrames++;
         // (the flight's pace, every 5 emulated seconds: frames a second, the emulator against real time, its cycles)
@@ -1720,7 +1736,7 @@ void wc3_tick() {
           PAGING_Enabled() ? "on" : "off");
 }
 
-bool wc3_flying() { return g_found && PIC_FullIndex() - g_flightAt < 500; }
+bool wc3_flying() { return g_found && flight_holds(PIC_FullIndex() - g_flightAt); }
 Bit32u wc3_flight_frames() { return g_flightFrames; }
 bool wc3_local_ship(Wc3Ship *out) {
     const Bit32u rec = wc3_r32(kPlayerShip);

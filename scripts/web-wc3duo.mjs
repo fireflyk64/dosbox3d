@@ -160,6 +160,10 @@ if (!LATE && !process.env.GUEST_EXTRA) {
   check(has(guest, /wc3 collide\(\w+ HOBBES, \w+ PLAYER\): skipped/), "guest: rammed the host's ship, the hit on it left to the host's game");
 }
 check(!pages.some((p) => has(p, /WC3 SYNC/)), "no ship blown up by a game not its owner's (WC3 SYNC)");
+// (a loaded machine's slow frames took the flight for over between them: 60 flickers in 90 s, the autopilots counted
+// from none at each; the flight's real ends here are its landing and a reload's)
+const flickers = pages.map((p) => p.logs.filter((l) => /WC3: out of the flight/.test(l)).length);
+check(flickers.every((n) => n <= 3), `the flight never taken for over between slow frames (its ends ${JSON.stringify(flickers)})`);
 const flights = (p) => p.logs.filter((l) => /WC3 flight:/.test(l));
 check(flights(host).length > 3 && flights(guest).length > 3, `both: each other's ship flown from reports (${flights(host).length} / ${flights(guest).length} lines)`);
 if (VOICE) {

@@ -158,7 +158,15 @@ its own presses are held: "the autopilot is the host's").  The bay's launch goes
 pressed in the flight's first frames: frame 5 yes, frame 55 no), so it is counted on no machine (our ship not moved
 yet), and the counts start from none at the flight's first frame ("a flight begins"), not when the session notices the
 flight a moment later (2026-12-04: a launch counted then lost there left the host's count and the guest's apart, a nav
-point jumped too many or too few).  The flight's status 0xE4638 (1
+point jumped too many or too few).  In flight means a space object updated in the last half second, or in the last 10 s
+while no room's gameflow frame has come since, the flight's status was 1 and our ship is the same (`flight_holds`): a
+loaded machine's flight runs at under 2 frames a second, and the flight taken for over between two frames flickered off
+and on (2026-12-04, the gate's three pages: 60 times in 90 s), each flicker counting the autopilots from none (the
+guests never made the host's) and dropping a kill or a shot that came in meanwhile; at 1 frame a second an autopilot's
+jump loads for more than 2 s, and the flight began again (its catalogue and pilots forgotten).  A landing, an ejection,
+a death (the status leaves 1) and a room's frame end a flight at once.  `!cycles=<n>` slows a native rig's game the
+same way (2500: 1.2 frames a second; checked: no flicker, one flight each, the host's autopilot made once).
+The flight's status 0xE4638 (1
 flying, 2 landed: the landing's scene 0x24D44 sets it; 4 the player blown up): the host's leaving 1 ends the guests'
 flights as landed (Wc3Event 2).  A guest's flight over: its reports stop and the host's wingman flies on as the AI.
 
