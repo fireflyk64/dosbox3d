@@ -50,7 +50,8 @@ Bit32u g_hitSkip = 0;
 
 // The places watched (linear), by what they are.
 enum Place { P_FRAME, P_DRAW, P_UPDATE, P_HIT, P_FIRE, P_LEVEL, P_LEVEL_END, P_LAUNCH, P_LAUNCH_END, P_GENERATE, P_GENERATE_END,
-             P_REINFORCE, P_REINFORCE_END, P_REINFORCE_CAP, P_REINFORCE_CLOCK, P_SPAN, P_COCKPIT, P_HEIGHT, P_POLY, P_PACE, P_COUNT };
+             P_REINFORCE, P_REINFORCE_END, P_REINFORCE_CAP, P_REINFORCE_CLOCK, P_SPAN, P_COCKPIT, P_HEIGHT, P_POLY, P_PACE,
+             P_Q_MENU, P_Q_EPISODE, P_Q_DIFF, P_Q_NAMES, P_COUNT };
 Bit32u g_campaignCall = 0;     // the campaign loop's call of the level function (its return address: + 5)
 Bit32u g_places[P_COUNT];
 
@@ -60,6 +61,15 @@ Bit32u g_places[P_COUNT];
 // 0x49710 ("jmp $; jmp <frame top>"), where each slice's cycles are skipped (as DOSBox's own HLT does: no
 // instructions emulated, the interrupts still taken) until the time is up; then on through the second jmp to the
 // frame top, which goes on with the frame (its hooks ran before the idle).
+// The quick start (WCQUICK=1: the site's one-game page /tv, docs/quickplay.md; the user, 2026-12-05: "sidestep the menu
+// screens and go right into flight for the first level with the callsign set to whatever was typed in the webpage"):
+// the briefings, cinematics and demos off (VOX.INI's flags, in memory: what the game reads; the file as it was), the
+// menus' loop's first screen answered with New Game's handler, and New Game's own screens answered as a player would:
+// the first episode (share.vox in both builds), the difficulty (WCQUICKDIFF, else the game's own default, 1), the
+// pilot's name and call sign (WCCALLSIGN, 9 characters).  The campaign next, the first level: the room's launch as ever.
+bool g_quick = false;           // the menus' next screen is answered with New Game
+bool g_quickNew = false;        // New Game's screens answered
+void quick_flags_off();
 double g_paceFps = -1;
 Bit32u g_paceStub = 0;          // the idle (linear; 0: no cap)
 double g_paceLast = 0, g_paceUntil = 0;
@@ -198,6 +208,30 @@ bool scan() {
     // the test's end, where a hit we answer "skip" goes on (counted, nothing applied): the same function's, as the
     // shareware has it, or none (every hit applied)
     g_hitSkip = place_of(A_HIT_END) - place_of(A_HIT_APPLY) == 0x2937F - 0x29327 ? place_of(A_HIT_END) : 0;
+    // the quick start's places: the menus' call of the screen, New Game's calls of its three (another build, another
+    // layout: the registered New Game's jumps are long ones)
+    const char *quick = getenv("WCQUICK");
+    g_quick = g_quickNew = false;
+    g_places[P_Q_MENU] = g_places[P_Q_EPISODE] = g_places[P_Q_DIFF] = g_places[P_Q_NAMES] = 0;
+    if (quick && quick[0] == '1') {
+        const Bit32u ng = place_of(A_NEW_GAME);
+        const bool reg = g_variant[A_NEW_GAME] >= 0;
+        const Bit32u at[4] = { place_of(A_MENU_SCREEN), ng + 0x1C, ng + (reg ? 0x44u : 0x3Cu), ng + (reg ? 0x51u : 0x45u) };
+        bool calls = true;
+        for (int i = 0; i < 4; i++) {
+            Bit8u op = 0;
+            calls = calls && rd8(at[i], &op) && op == 0xE8;
+        }
+        if (calls) {
+            g_places[P_Q_MENU] = at[0];
+            g_places[P_Q_EPISODE] = at[1];
+            g_places[P_Q_DIFF] = at[2];
+            g_places[P_Q_NAMES] = at[3];
+            g_quick = true;
+        } else {
+            wclog(1, "Terminal Velocity: the quick start's calls are not where they were looked for: the menus as the game has them");
+        }
+    }
     // the polygon filler's call of a span routine and the cockpit copy's entry, made natively where a twin is
     // (wcnet_tv_span.cpp)
     g_places[P_SPAN] = g_places[P_COCKPIT] = g_places[P_HEIGHT] = g_places[P_POLY] = g_places[P_PACE] = 0;
@@ -458,6 +492,7 @@ void tv_tick() {
         return;
     }
     g_found = true;
+    if (g_quick) quick_flags_off();     // (the title's cinematic and demos too, if not yet begun)
     g_frames = g_framesReported = 0;
     g_nextReportMs = now + 1000;
     set_watch(true);
@@ -513,11 +548,70 @@ bool tv_fast_hook(Bit32u eip) {
     return false;
 }
 
+namespace {
+
+// The quick start's name and call sign: WCCALLSIGN, the characters the game's font has, 9 at most ("Pilot" if none)
+std::string quick_callsign() {
+    std::string out;
+    const char *env = getenv("WCCALLSIGN");
+    for (const char *c = env ? env : ""; *c && out.size() < 9; c++) {
+        const char u = *c;
+        if ((u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || (u >= '0' && u <= '9') || u == '-' || u == '.' || (u == ' ' && !out.empty())) out += u;
+    }
+    while (!out.empty() && out[out.size() - 1] == ' ') out.erase(out.size() - 1);
+    return out.empty() ? "Pilot" : out;
+}
+void quick_string(Bit32u at, const std::string &text) {
+    for (size_t i = 0; i <= text.size(); i++) mem_writeb_checked(at + (Bit32u)i, i < text.size() ? (Bit8u)text[i] : 0);
+}
+void quick_flags_off() {
+    mem_writed_checked(g_data[D_BRIEFING_FLAG], 0);
+    mem_writed_checked(g_data[D_CINEMA_FLAG], 0);
+    mem_writed_checked(g_data[D_DEMO_FLAG], 0);
+}
+// a call answered as the screen would be: its result eax, the call stepped over
+void quick_answer(Bit32u eip, Bit32u eax) {
+    reg_eax = eax;
+    reg_eip = eip + 5;
+}
+bool quick_hook(Bit32u eip) {
+    if (!eip || (eip != g_places[P_Q_MENU] && eip != g_places[P_Q_EPISODE] && eip != g_places[P_Q_DIFF] && eip != g_places[P_Q_NAMES])) return false;
+    if (eip == g_places[P_Q_MENU] && g_quick) {
+        g_quick = false;
+        g_quickNew = true;
+        quick_flags_off();
+        const Bit32u fn = g_data[D_NEW_GAME_FN];       // (the operand is the handler's address itself)
+        wclog(1, "Terminal Velocity: quick start: New Game (%08x)", fn);
+        quick_answer(eip, fn);
+    } else if (eip == g_places[P_Q_EPISODE] && g_quickNew) {
+        quick_string(g_data[D_EPISODE_FILE], "share.vox");
+        quick_answer(eip, 1);
+    } else if (eip == g_places[P_Q_DIFF] && g_quickNew) {
+        const char *d = getenv("WCQUICKDIFF");
+        mem_writed_checked(g_data[D_DIFFICULTY], d && d[0] >= '0' && d[0] <= '3' ? (Bit32u)(d[0] - '0') : 1);
+        quick_answer(eip, 1);
+    } else if (eip == g_places[P_Q_NAMES] && g_quickNew) {
+        g_quickNew = false;
+        const std::string name = quick_callsign();
+        quick_string(g_data[D_PILOT_NAME], name);
+        quick_string(g_data[D_PILOT_CALLSIGN], name);
+        quick_flags_off();
+        wclog(1, "Terminal Velocity: quick start: pilot %s, episode one's first level", name.c_str());
+        quick_answer(eip, 1);
+    }
+    return true;
+}
+
+}  // namespace
+
 void tv_check_hooks(Bit32u eip) {
     if (!g_found) {
         return;
     }
     if (tv_fast_hook(eip)) {
+        return;
+    }
+    if (quick_hook(eip)) {
         return;
     }
     tv_span_returned(eip);          // (the check: the game's own code back where the twin's ended)

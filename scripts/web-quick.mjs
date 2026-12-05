@@ -6,7 +6,8 @@
 // must end in one room (the lone hosts' merge) and fly together.  Screenshots in SHOT_DIR.  Ends "QUICK PAGE OK".
 //
 //   node web-quick.mjs PAGE_URL LOBBY_URL [seconds]
-//   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, GAME (rap: the default; tv; rv), RACE, PHONE (the guest a phone's viewport)
+//   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, GAME (rap: the default; tv; rv), RACE, PHONE (the guest a phone's viewport),
+//   HALL (a lobby of the test's own: the live site against the public server)
 import { createRequire } from "node:module";
 import path from "node:path";
 import fs from "node:fs";
@@ -42,6 +43,8 @@ async function openPage(who, callsign, phone = false, hostNow = false) {
   u.searchParams.set("server", lobbyUrl);
   u.searchParams.set("env.WCNET_LOG", "2");
   if (hostNow) u.searchParams.set("quickhost", "1");
+  // (HALL=: a lobby of the test's own on the public server: no visitor's Play lands in the test's rooms)
+  if (process.env.HALL) u.searchParams.set("hall", process.env.HALL);
   await page.goto(u.toString());
   await page.waitForFunction(() => !document.getElementById("qPlay").disabled, null, { timeout: 60000 }).catch(() => {});
   check(!(await page.$eval("#qPlay", (b) => b.disabled)), `${who}: Play is offered`);
@@ -113,9 +116,37 @@ if (process.env.PHONE && GAME === "rap") {
   console.log(`${stamp()} phone: the ship ${before} -> pad left ${after}`);
   check(after[0] < before[0] - 30, "phone: the touch pad to the left flew the ship left");
   const told = () => all(b, /Raptor: [0-9.]+s: .* run [1-9]/).reduce((n, l) => n + Number((/damage told (\d+)/.exec(l) || [0, 0])[1]), 0);
+  // (back to the middle, where the wave's enemies come, then Fire held a while)
+  await touchAt("touchStick", "pointerdown", 0.9, 0); await sleep(1200); await touchAt("touchStick", "pointerup", 0.9, 0); await sleep(500);
   const was = told();
-  await touchAt("touchFire", "pointerdown", 0, 0); await sleep(6000); await touchAt("touchFire", "pointerup", 0, 0); await sleep(1500);
+  await touchAt("touchFire", "pointerdown", 0, 0); await sleep(10000); await touchAt("touchFire", "pointerup", 0, 0); await sleep(1500);
   check(told() > was, `phone: Fire held fired (damage told ${was} -> ${told()})`);
+}
+if (GAME === "tv") {
+  for (const p of [a, b]) check(all(p, new RegExp(`quick start: pilot ${p.callsign}`)).length > 0, `${p.who}: the quick start made pilot ${p.callsign}`);
+  for (const p of [a, b]) check(all(p, /Terminal Velocity: [0-9.]+s: \d+ frames, flying, level 0/).length > 5, `${p.who}: flying the first level`);
+}
+// PHONE=1 (Terminal Velocity): its touch buttons in flight, the pad steering by the arrows
+if (process.env.PHONE && GAME === "tv") {
+  const g = b.page;
+  const shownButtons = await g.evaluate(() => [...document.querySelectorAll("#touchFlight button, #touchFire")].filter((x) => !x.hidden && x.offsetParent !== null).map((x) => x.textContent.trim()));
+  check(["Fire", "Boost", "Speed −", "Speed +", "Weapon", "View"].every((n) => shownButtons.includes(n)) && !shownButtons.includes("Nav"),
+        `phone: Terminal Velocity's touch buttons (${shownButtons.join(", ")})`);
+  const heading = () => {
+    const l = all(b, /Terminal Velocity: [0-9.]+s: \d+ frames, flying/).pop();
+    const m = l && /ang (-?\d+) (-?\d+) (-?\d+)/.exec(l);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [NaN, NaN, NaN];
+  };
+  const touchAt = (id, type, dx, dy) => g.evaluate(([id, type, dx, dy]) => {
+    const el = document.getElementById(id), r = el.getBoundingClientRect();
+    el.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: "touch", isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, bubbles: true, cancelable: true,
+      clientX: r.left + r.width / 2 + dx * r.width / 2, clientY: r.top + r.height / 2 + dy * r.height / 2 }));
+  }, [id, type, dx, dy]);
+  const before = heading();
+  await touchAt("touchStick", "pointerdown", -0.9, 0); await sleep(3000); await touchAt("touchStick", "pointerup", -0.9, 0); await sleep(1500);
+  const after = heading();
+  console.log(`${stamp()} phone: the ship's angles ${before} -> pad left ${after}`);
+  check(before.some((v, i) => Math.abs(v - after[i]) > 2000), "phone: the touch pad turned the ship");
 }
 for (const p of [a, b]) check(!all(p, /PAGE ERROR/).length, `${p.who}: no page errors`);
 for (const p of [a, b]) fs.writeFileSync(path.join(shotDir, `quick-${p.who}.log`), p.logs.join("\n") + "\n");

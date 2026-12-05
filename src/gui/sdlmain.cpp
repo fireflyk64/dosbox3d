@@ -2606,8 +2606,11 @@ static void HandleMouseMotion(SDL_MouseMotionEvent * motion) {
 #if SDL_VERSION_ATLEAST(2,0,0)
 	/* A touch (SDL makes mouse events of a finger's): the pointer goes where the finger is, locked or not.  A
 	 * phone has no pointer lock, and without it the clicks only asked for one and the motion was dropped: the
-	 * games could not be worked by touch (RetroVega's bunk menu, 2026-10-26) */
-	if (motion->which == SDL_TOUCH_MOUSEID) {
+	 * games could not be worked by touch (RetroVega's bunk menu, 2026-10-26).  So too a mouse that is never
+	 * locked (a game's [sdl] autolock=false: Raptor's, its menus worked by the pointer where it is): the same place
+	 * over the picture */
+	const bool unlocked = motion->which != SDL_TOUCH_MOUSEID && !sdl.mouse.autoenable && !sdl.mouse.locked;
+	if (motion->which == SDL_TOUCH_MOUSEID || unlocked) {
 		float fx = (float)(motion->x-sdl.clip.x)/(sdl.clip.w-1), fy = (float)(motion->y-sdl.clip.y)/(sdl.clip.h-1);
 #ifdef EMSCRIPTEN
 		/* SDL measures a finger over the whole canvas; in full screen the page shows the picture letterboxed in it

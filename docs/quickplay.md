@@ -55,7 +55,8 @@ and: "the overall dosbox/ game page must stay the same".
   a /raptor pilot and a /dosbox pilot fly together).
 * The registry's `quickStart` (Raptor, Terminal Velocity): the launch gets `WCQUICK=1` and `WCCALLSIGN` (the typed call
   sign, else the given one); the host's also `WCQUICKPILOTS` (the pilots in the room then: its first launch waits for
-  their games, which start a moment after its own).  Raptor: docs/raptor.md section 10.
+  their games, which start a moment after its own).  Raptor: docs/raptor.md section 10; Terminal Velocity:
+  docs/terminalvelocity.md section 8.
 * The registry's `quickArgs` (RetroVega: `/fly 0`): the game's own command line for it, on every pilot's game, when no
   mission was picked: straight into the first mission's flight, the rooms skipped (as scripts/rvnet-duo.sh flies two).
 * The touch controls (retrovega/web/touch.js): `remap(id)` now covers the held buttons (Fire, Boost, Speed -, Speed +)

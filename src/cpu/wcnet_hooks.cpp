@@ -2464,6 +2464,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_in_flight() {
            || (wc::xw_found() && wc::xw_in_flight())
            || (wc::priv_found() && wc::priv_flight_frame_recent()) ? 1 : 0;
 }
+// Terminal Velocity's level under way, for the page's touch controls only (web/wc.js: its pad holds the arrow keys,
+// its buttons TV's keys): not one of wc_web_in_flight's games, whose answer a controller's steering follows too
+extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_tv_in_flight() {
+    return wc::tv_found() && wc::tv_in_flight() ? 1 : 0;
+}
 // the page's keys and mouse buttons, into DOSBox's keyboard and mouse driver: every game's (RetroVega's too)
 static void web_keys_and_buttons() {
     while (g_webKeyTail != g_webKeyHead) {

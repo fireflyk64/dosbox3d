@@ -37,7 +37,7 @@ PAGES = [
         "credit": 'Free shareware by Terminal Reality, published by 3D Realms (Apogee) (1995): <a href="demos/3dtv12.zip">3dtv12.zip</a>, exactly as released.',
         "full": 'Have the full game? <a href="https://www.gog.com/en/game/terminal_velocity_boosted_edition" target="_blank" rel="noopener">Terminal Velocity</a> on GOG: drop its &ldquo;Legacy&rdquo; installer (<b>setup_terminal_velocity_1.2_&hellip;.exe</b>) here.',
         "keys": "<b>Keys:</b> arrows steer, <kbd>A</kbd>/<kbd>Z</kbd> speed, <kbd>Space</kbd> fires, <kbd>1</kbd>&ndash;<kbd>7</kbd> weapons, <kbd>Alt</kbd> afterburner, keypad <kbd>7</kbd>/<kbd>9</kbd> roll, <kbd>0</kbd> talk. On a phone: the pad steers, Fire shoots.",
-        "how": "Press Play: you join a pilot who is flying or waiting, or wait for one yourself. The game starts as soon as two of you are in: the host picks New Game, and everybody flies the host's level; or start now and the others join your level as it stands.",
+        "how": "Press Play: you join a pilot who is flying or waiting, or wait for one yourself. The first level starts as soon as two of you are in, under your call sign; or start now and the others join your level as it stands.",
     },
     {
         "dir": "vega", "game": "rv", "title": "RetroVega", "short": "RetroVega",
