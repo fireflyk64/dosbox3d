@@ -934,6 +934,7 @@ message Wc3Pilot {
     optional string want = 12;          // (a guest's) its target's id: the AI ship it would own (docs/wc3.md 5.7)
     repeated Wc3Obj obj = 13;           // (a guest's) the AI ships it owns, where they are
     optional double t = 14;             // the sender's clock (its emulated ms) when its ship was there
+    optional bytes hurt = 15;           // its ship's shields, armour and damage (as Wc3Obj.hurt)
 }
 
 // The host's ships besides the pilots' (the AI's: fighters, capital ships), twelve times a second (best effort): each
@@ -946,6 +947,8 @@ message Wc3Obj {
     repeated sint32 mat = 4 [packed=true];
     optional sint32 speed = 5;
     optional double t = 6;              // the sender's clock (its emulated ms) when it was there
+    optional bytes hurt = 7;            // its shields, armour and damage as its owner's game has them (docs/wc3.md
+                                        // 5.9: sent when they change, at most 4 times a second, and every second)
 }
 message Wc3World {
     optional uint32 frame = 1;

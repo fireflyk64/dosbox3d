@@ -286,6 +286,39 @@ void take_obj(const Wc3Obj &o) {
     sh.speed = o.speed();
     sh.launched = true;
     wc3_remote_ship(o.name(), (int)o.ordinal(), sh, o.has_t() ? o.t() : PIC_FullIndex());
+    if (o.has_hurt() && o.hurt().size() <= kWc3HurtMost) {
+        char n[16];
+        snprintf(n, sizeof(n), "#%u", (unsigned)o.ordinal());
+        wc3_remote_hurt(o.name() + n, o.hurt());
+    }
+}
+
+// A ship's hurt in our reports (docs/wc3.md 5.9): when it changed, at most every kHurtEvery ms, and every kHurtAnyway
+// ms whatever (a best-effort report lost); by ship id ("@" ours), forgotten at the flight's start.
+enum { kHurtEvery = 250, kHurtAnyway = 1000, kHurtShipsMost = 256 };
+struct HurtSent { Bit32u hash; double at; };
+std::map<std::string, HurtSent> g_hurtSent;
+bool hurt_due(const std::string &id, const std::string &hurt) {
+    if (hurt.empty()) return false;
+    Bit32u h = 2166136261u;
+    for (size_t i = 0; i < hurt.size(); i++) { h ^= (Bit8u)hurt[i]; h *= 16777619u; }
+    const double now = PIC_FullIndex();
+    std::map<std::string, HurtSent>::iterator it = g_hurtSent.find(id);
+    if (it == g_hurtSent.end()) {
+        if (g_hurtSent.size() >= kHurtShipsMost) g_hurtSent.clear();      // (a list has a cap)
+        HurtSent hs = { h, now };
+        g_hurtSent[id] = hs;
+        return true;
+    }
+    if (now - it->second.at < (it->second.hash != h ? kHurtEvery : kHurtAnyway)) return false;
+    it->second.hash = h;
+    it->second.at = now;
+    return true;
+}
+void add_hurt(Wc3Obj *o, const Wc3AiShip &ship) {
+    char n[16];
+    snprintf(n, sizeof(n), "#%d", ship.ordinal);
+    if (hurt_due(ship.name + n, ship.hurt)) o->set_hurt(ship.hurt);
 }
 
 void add_missile_state(Wc3MslState *out, const Wc3MissileState &st) {
@@ -388,6 +421,7 @@ void handle(Peer *p, NetworkMessage &msg) {
             s.speed = pl.speed();
             s.launched = pl.launched();
             wc3_set_pilot(seat, s, pl.ship_type(), pl.has_t() ? pl.t() : PIC_FullIndex());
+            if (pl.has_hurt() && pl.hurt().size() <= kWc3HurtMost) wc3_pilot_hurt(seat, pl.hurt());
             if (wc3_flying()) {
                 take_missile_states(pl.msl());
                 if (g_net->host && pl.want().size() <= kIdMost) wc3_set_claim(seat, pl.want());
@@ -775,6 +809,8 @@ void send_pilot(const Wc3Ship &s, Bit32u frame) {
     pl->set_status(wc3_flight_status());
     pl->set_ship_type(wc3_local_type());
     pl->set_t(PIC_FullIndex());
+    std::string hurt;
+    if (wc3_local_hurt(&hurt) && hurt_due("@", hurt)) pl->set_hurt(hurt);
     if (!g_net->host) {
         pl->set_want(wc3_target_id());
         std::vector<Wc3AiShip> owned;       // (the AI ships we own: ours to report)
@@ -787,6 +823,7 @@ void send_pilot(const Wc3Ship &s, Bit32u frame) {
             for (int k = 0; k < 9; k++) o->add_mat(owned[i].s.mat[k]);
             o->set_speed(owned[i].s.speed);
             o->set_t(PIC_FullIndex());
+            add_hurt(o, owned[i]);
         }
         std::vector<Wc3MissileState> msls;
         wc3_missile_states(msls, 16);
@@ -811,6 +848,7 @@ void send_world(Bit32u frame) {
         for (int k = 0; k < 9; k++) o->add_mat(ships[i].s.mat[k]);
         o->set_speed(ships[i].s.speed);
         o->set_t(PIC_FullIndex());
+        add_hurt(o, ships[i]);
     }
     std::vector<Wc3MissileState> msls;
     wc3_missile_states(msls, 32);
@@ -1161,6 +1199,7 @@ void wc3_session_event(int kind, int status) {
 }
 
 void wc3_session_flight_begins() {
+    g_hurtSent.clear();
     g_autoWanted = g_autoDone = 0;
     g_hostAutopilots = 0;
     g_autoKey = 0;

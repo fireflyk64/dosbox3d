@@ -116,6 +116,12 @@ WC4's entries (all checked natively with `scripts/wc4net-duo.sh`, two machines o
   is recorded only where every ship in it is ours: two pilots' ships that meet, or a pilot's and another machine's AI
   ship, hurt neither (before 2026-12-04 a contact with our ship in it was ours, and the guest's clip of Maniac in the
   simulator's duel hurt its copy of the host's ship: its duel ended there alone).
+- A ship's hurt (docs/wc3.md 5.9): each ship's owner sends its shields, armour and damage, and every copy takes them
+  (a pilot's ship only where its copy is of the same type).  WC4's ship makes its systems in WC3's order at 0x465940
+  from its type's +0x48..+0x58: +0xD0 its pilot, +0xD4 its flight model, +0xD8 its weapons, +0xDC its shields (0x60
+  bytes, method table 0x4ADB08 at +0, its ship at +4; "Incorrect Shield Data": the shields by facing at +0x2C from the
+  type's +8, the armour at +0x4C from the type's +0x18), +0xE0 its damage (0x50 bytes, 0x4ADAA8; "Incorrect Damage
+  data": WC3's layout, its type at +8, the hull's most at +0x3C made from the type's +0x30 x +0x0C).
 - Deaths: a ship's +0x84 set (its update then makes the explosion and counts +0xCC down from 0x300): the host's AI
   ships blown up are blown up on the guests.  The player's own flag [0x4BD1F0] is set only at the end of its ship's
   spin (+0xC0 nonzero: out of control, its brain no longer called) as the flight ends with status 4: each machine

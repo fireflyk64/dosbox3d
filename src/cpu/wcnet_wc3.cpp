@@ -33,6 +33,11 @@ void W32_SleepAt(Bit32u eip, double ms);
 
 namespace wc {
 
+// (a ship's hurt, docs/wc3.md 5.9: defined with the pilots')
+static bool read_hurt(Bit32u rec, std::string *out);
+static std::string hurt_summary(Bit32u rec);
+static void set_hurt(const std::string &id, int shields, int damage);
+
 namespace {
 
 // Each game the layer knows: Wing Commander III and IV, one engine (the user, 2026-12-03: "reuse the exact wc3 code
@@ -168,6 +173,14 @@ struct GameTable {
     // what a hit hurts: WC3's collide(?, ship, other) the ship alone (the game calls it both ways for two ships that
     // meet); WC4's contact(a, b) both of its objects once the frame's contacts are resolved
     bool hitsBoth;
+    // what a ship has been hurt by, its owner's word on every machine (docs/wc3.md 5.9): two of its systems' objects,
+    // each checked by its class's method table (at kSysClassAt).  Its shields' (the ship's +kShieldObj, kShieldClass):
+    // kShieldLen bytes at kShieldAt; its damage's (+kDamageObj, kDamageClass): kDamageLen bytes at kDamageAt, the
+    // type's most at kDamageMax (the same on both machines or nothing taken: another type), and per facing (four) a
+    // byte a system (0..100) at the pointer at kDamageArrays, their count at kTypeSystems of its type (the pointer at
+    // kDamageType).  0: not shared.
+    Bit32u kSysClassAt, kShieldObj, kShieldClass, kShieldAt, kShieldLen;
+    Bit32u kDamageObj, kDamageClass, kDamageAt, kDamageLen, kDamageMax, kDamageArrays, kDamageType, kTypeSystems;
 };
 
 // Wing Commander III 1.4 (GOG's): WC3.EXE, MetaWare High C/C++ under Origin's DPMI loader.  The code's first bytes
@@ -256,6 +269,16 @@ GameTable wc3_table() {
     t.kPlayerTarget = 0xE4FA4;    // our ship's target (T, L): a ship's record, 0 none
     t.kFnShipDtor = 0x347BC;      // a ship's destructor (taken out of the world: after its death's countdown, or at once)
     t.kDeathReplays = 1;          // (a death: the player's flag set, then the game's REPLAY / CONTINUE box: R replays)
+    // a ship's hurt: its shields' object [+0xA0] (its class's hit 0x3AF04: "Incorrect Shield data"): by facing (front,
+    // right, back, left?) the shields at +0x20, what they have lost at +0x30 (each pair the facing's most), the armour
+    // at +0x40; its damage's object [+0xA4] (0x44C28: "Incorrect Damage data"): the damage by facing at +0x28, the
+    // hull's most at +0x3C, its damage at +0x40 (lost at the most, or a core system's byte at 100), the repairs' at
+    // +0x44; its systems' bytes by facing at the pointers at +0x18 (their count at its type [+0x08] +0x10)
+    // (MetaWare's objects: the ship at +0, the method table at +4)
+    t.kSysClassAt = 4;
+    t.kShieldObj = 0xA0; t.kShieldClass = 0x10B978; t.kShieldAt = 0x20; t.kShieldLen = 0x30;
+    t.kDamageObj = 0xA4; t.kDamageClass = 0x10C17C; t.kDamageAt = 0x28; t.kDamageLen = 0x20; t.kDamageMax = 0x3C;
+    t.kDamageArrays = 0x18; t.kDamageType = 0x08; t.kTypeSystems = 0x10;
     return t;
 }
 
@@ -366,6 +389,16 @@ GameTable wc4_table() {
     // collide skipped)
     t.kFnCollide = 0x412090; t.kCollideFirstArg = 0; t.kCollideShipArg = 1; t.kCollideOtherArg = 2;
     t.hitsBoth = true;            // (a contact resolved hurts both objects)
+    // a ship's hurt (WC3's classes, MSVC's objects: the method table at +0): its systems made by its type's makers at
+    // 0x465940 in WC3's order, +0xD0 its pilot, +0xD4 its flight model, +0xD8 its weapons, +0xDC its shields (0x60
+    // bytes, class 0x4ADB08: "Incorrect Shield Data"; its ship at +4; the shields by facing at +0x2C, the type's
+    // most, the armour at +0x4C), +0xE0 its damage (0x50, class 0x4ADAA8: "Incorrect Damage data"; WC3's layout: its
+    // type at +8, the systems' bytes at +0x18, the damage by facing at +0x28, the hull's most at +0x3C, its damage at
+    // +0x40; the type's counts at +0x10)
+    t.kSysClassAt = 0;
+    t.kShieldObj = 0xDC; t.kShieldClass = 0x4ADB08; t.kShieldAt = 0x2C; t.kShieldLen = 0x30;
+    t.kDamageObj = 0xE0; t.kDamageClass = 0x4ADAA8; t.kDamageAt = 0x28; t.kDamageLen = 0x20; t.kDamageMax = 0x3C;
+    t.kDamageArrays = 0x18; t.kDamageType = 0x08; t.kTypeSystems = 0x10;
     // the autopilot: the A key's command (0x404FA0(0), stdcall): its scene (the camera AUTOPILT) to the next nav point,
     // or at the last with the mission done (the nav map's state 0xFEED00A2) the flight's end ([0x4B39C4] = 2)
     t.kFnAutopilot = 0x404FA0;
@@ -466,6 +499,19 @@ const GameTable *g_t = &kGames[0];     // (the game found)
 #define kPlayerTarget (g_t->kPlayerTarget)
 #define kFnShipDtor (g_t->kFnShipDtor)
 #define kDeathReplays (g_t->kDeathReplays)
+#define kSysClassAt (g_t->kSysClassAt)
+#define kShieldClass (g_t->kShieldClass)
+#define kDamageClass (g_t->kDamageClass)
+#define kShieldObj (g_t->kShieldObj)
+#define kShieldAt (g_t->kShieldAt)
+#define kShieldLen (g_t->kShieldLen)
+#define kDamageObj (g_t->kDamageObj)
+#define kDamageAt (g_t->kDamageAt)
+#define kDamageLen (g_t->kDamageLen)
+#define kDamageMax (g_t->kDamageMax)
+#define kDamageArrays (g_t->kDamageArrays)
+#define kDamageType (g_t->kDamageType)
+#define kTypeSystems (g_t->kTypeSystems)
 
 
 bool g_found = false;
@@ -1392,7 +1438,17 @@ bool missile_launching(Bit32u hp) {
 // (research: !w3dump's dumps, made in the game's own mapping)
 struct PendingDump { std::string name; Bit32u off, len; std::string ship; };
 std::vector<PendingDump> g_dumps;
+std::vector<std::string> g_hurtAsks;    // (!w3hurt's ships, logged at the next ship update)
+struct HurtSet { std::string id; int shields, damage; };
+std::vector<HurtSet> g_hurtSets;        // (!w3hurtset's, made at the next ship update)
 void write_dumps() {
+    for (size_t i = 0; i < g_hurtAsks.size(); i++) {
+        const Bit32u rec = g_hurtAsks[i] == "me" ? wc3_r32(kPlayerShip) : target_object(g_hurtAsks[i]);
+        wclog(1, "wc3 hurt %s: %s", g_hurtAsks[i].c_str(), rec ? hurt_summary(rec).c_str() : "(none)");
+    }
+    g_hurtAsks.clear();
+    for (size_t i = 0; i < g_hurtSets.size(); i++) set_hurt(g_hurtSets[i].id, g_hurtSets[i].shields, g_hurtSets[i].damage);
+    g_hurtSets.clear();
     const char *dir = getenv("WCNET_DUMP_DIR");
     // (a ship's dump, !w3shipdump: its record and each object its +0x80..+0xBF points to, 0x400 bytes each)
     for (size_t i = 0, n = g_dumps.size(); i < n; i++) {
@@ -1782,6 +1838,7 @@ int wc3_ai_ships(std::vector<Wc3AiShip> &out, int cap) {
         a.name = it->second.name;
         a.ordinal = it->second.ordinal;
         read_ship(it->first, &a.s);
+        read_hurt(it->first, &a.hurt);
         out.push_back(a);
     }
     return (int)out.size();
@@ -2007,6 +2064,109 @@ void wc3_pilots_reset() {
     for (int i = 0; i < kWc3Seats; i++) g_pilots[i].known = false;
 }
 
+// --- a ship's hurt: its owner's word on every machine (docs/wc3.md 5.9) ----------------------------------------------
+// (as sent: the type's most (4 bytes), the shields' bytes, the damage's, then per facing a count and that many systems'
+// bytes; a copy takes it only where it is the same: the same most, the same count)
+
+// (one of a ship's systems' objects, of that class, else none)
+static Bit32u hurt_object(Bit32u rec, Bit32u at, Bit32u cls) {
+    if (!rec || !at || !cls) return 0;
+    const Bit32u o = wc3_r32(rec + at);
+    return o >= 0x1000 && wc3_r32(o + kSysClassAt) == cls ? o : 0;
+}
+static bool read_hurt(Bit32u rec, std::string *out) {
+    out->clear();
+    const Bit32u sh = hurt_object(rec, kShieldObj, kShieldClass), dm = hurt_object(rec, kDamageObj, kDamageClass);
+    if (!sh || !dm) return false;
+    const Bit32u most = wc3_r32(dm + kDamageMax);
+    for (int b = 0; b < 4; b++) out->push_back((char)(most >> (8 * b)));
+    for (Bit32u i = 0; i < kShieldLen; i++) out->push_back((char)wc3_r8(sh + kShieldAt + i));
+    for (Bit32u i = 0; i < kDamageLen; i++) out->push_back((char)wc3_r8(dm + kDamageAt + i));
+    const Bit32u type = wc3_r32(dm + kDamageType);
+    for (int f = 0; f < 4; f++) {
+        const Bit32u bytes = wc3_r32(dm + kDamageArrays + 4 * f);
+        Bit32u n = type && bytes ? wc3_r32(type + kTypeSystems + 4 * f) : 0;
+        if (n > kWc3HurtSystemsMost) n = 0;
+        out->push_back((char)n);
+        for (Bit32u i = 0; i < n; i++) out->push_back((char)wc3_r8(bytes + i));
+    }
+    return true;
+}
+// (the layout's numbers, for the log: WC3's -- shields by facing, armour by facing, the hull's damage of its most)
+static std::string hurt_summary(Bit32u rec) {
+    const Bit32u sh = hurt_object(rec, kShieldObj, kShieldClass), dm = hurt_object(rec, kDamageObj, kDamageClass);
+    if (!sh || !dm) return "-";
+    char t[200];
+    snprintf(t, sizeof(t), "shields %d %d %d %d armour %d %d %d %d damage %d of %d",
+             (int)wc3_r32(sh + kShieldAt), (int)wc3_r32(sh + kShieldAt + 4), (int)wc3_r32(sh + kShieldAt + 8),
+             (int)wc3_r32(sh + kShieldAt + 12), (int)wc3_r32(sh + kShieldAt + 32), (int)wc3_r32(sh + kShieldAt + 36),
+             (int)wc3_r32(sh + kShieldAt + 40), (int)wc3_r32(sh + kShieldAt + 44), (int)wc3_r32(dm + kDamageMax + 4),
+             (int)wc3_r32(dm + kDamageMax));
+    return t;
+}
+static bool write_hurt(Bit32u rec, const std::string &in, const char *whose) {
+    const Bit32u sh = hurt_object(rec, kShieldObj, kShieldClass), dm = hurt_object(rec, kDamageObj, kDamageClass);
+    const size_t fixed = 4 + kShieldLen + kDamageLen;
+    if (!sh || !dm || in.size() < fixed + 4 || in.size() > kWc3HurtMost) return false;
+    const Bit8u *b = (const Bit8u *)in.data();
+    const Bit32u most = b[0] | (b[1] << 8) | (b[2] << 16) | ((Bit32u)b[3] << 24);
+    if (most != wc3_r32(dm + kDamageMax)) return false;           // (another type: nothing of it fits ours)
+    // (the systems' part read through first: a count each, as many bytes; ours the same count or that facing left)
+    const Bit32u type = wc3_r32(dm + kDamageType);
+    size_t at = fixed;
+    size_t facingAt[4];
+    Bit32u count[4];
+    for (int f = 0; f < 4; f++) {
+        if (at >= in.size()) return false;
+        count[f] = b[at++];
+        facingAt[f] = at;
+        if (count[f] > kWc3HurtSystemsMost || at + count[f] > in.size()) return false;
+        at += count[f];
+    }
+    if (at != in.size()) return false;
+    for (Bit32u i = 0; i < kShieldLen; i++) wc3_w8(sh + kShieldAt + i, b[4 + i]);
+    for (Bit32u i = 0; i < kDamageLen; i++) wc3_w8(dm + kDamageAt + i, b[4 + kShieldLen + i]);
+    for (int f = 0; f < 4; f++) {
+        const Bit32u bytes = wc3_r32(dm + kDamageArrays + 4 * f);
+        if (!type || !bytes || wc3_r32(type + kTypeSystems + 4 * f) != count[f]) continue;
+        for (Bit32u i = 0; i < count[f]; i++) wc3_w8(bytes + i, b[facingAt[f] + i]);
+    }
+    static const bool log = getenv("WC3_HURTLOG") != NULL;
+    if (log) wclog(1, "wc3 hurt: %s's word on ours of it: %s", whose, hurt_summary(rec).c_str());
+    return true;
+}
+
+static void set_hurt(const std::string &id, int shields, int damage) {
+    const bool me = id == "me";
+    const Bit32u rec = me ? wc3_r32(kPlayerShip) : target_object(id);
+    const Bit32u sh = hurt_object(rec, kShieldObj, kShieldClass), dm = hurt_object(rec, kDamageObj, kDamageClass);
+    if (!sh || !dm || (!me && (!ai_ship(rec) || owner_of(rec) != self_seat()))) {
+        wclog(1, "wc3 hurt set %s: not ours", id.c_str());
+        return;
+    }
+    for (int f = 0; f < 4; f++) wc3_w32(sh + kShieldAt + 4 * f, (Bit32u)shields);
+    wc3_w32(dm + kDamageMax + 4, (Bit32u)damage);
+    wclog(1, "wc3 hurt set %s: %s", id.c_str(), hurt_summary(rec).c_str());
+}
+
+bool wc3_local_hurt(std::string *out) {
+    const Bit32u rec = wc3_r32(kPlayerShip);
+    if (!wc3_flying() || !rec || ship_dying(rec)) return false;
+    return read_hurt(rec, out);
+}
+void wc3_remote_hurt(const std::string &id, const std::string &hurt) {
+    if (!wc3_flying() || owner_of_id(id) == self_seat()) return;  // (ours: a report from before we got it)
+    const Bit32u rec = rec_of_id(id);
+    if (rec && !ship_dying(rec)) write_hurt(rec, hurt, id.c_str());
+}
+void wc3_pilot_hurt(int seat, const std::string &hurt) {
+    if (seat < 0 || seat >= kWc3Seats || seat == self_seat() || !wc3_flying()) return;
+    const Bit32u rec = g_pilots[seat].rec;
+    char who[16];
+    snprintf(who, sizeof(who), "@%d", seat);
+    if (rec && rec != wc3_r32(kPlayerShip) && !ship_dying(rec)) write_hurt(rec, hurt, who);
+}
+
 // --- the campaign: saved on the host, loaded on a guest ---------------------------------------------------------------
 
 Bit32u wc3_flags_hash() {
@@ -2141,7 +2301,7 @@ void wc3_check_hooks(Bit32u eip) {
             wclog(1, "wc3 track %s %.1f %d %d %d owner %d", track, PIC_FullIndex(), (int)wc3_r32(rec + kObjPos),
                   (int)wc3_r32(rec + kObjPos + 4), (int)wc3_r32(rec + kObjPos + 8), owner_of(rec));
         }
-        if (!g_dumps.empty()) write_dumps();
+        if (!g_dumps.empty() || !g_hurtAsks.empty() || !g_hurtSets.empty()) write_dumps();
         object_update(entry_arg(kFnObjectUpdate, 0));
         return;
     }
@@ -2533,6 +2693,26 @@ bool wc3_script_item(const std::string &item, double t) {
             g_dumps.push_back(d);
         }
         wclog(1, "key script %.1fs: wc3 ship dump %s", t, spec.c_str());
+        return true;
+    }
+    if (item.compare(0, 8, "!w3hurt=") == 0) {
+        // !w3hurt=<id>: that ship's shields, armour and damage logged ("wc3 hurt <id>: ...") at the next ship update
+        // (a test aid: docs/wc3.md 5.9; "me" our own ship, ids as !w3near's)
+        if (g_hurtAsks.size() < 8) g_hurtAsks.push_back(item.substr(8));
+        wclog(1, "key script %.1fs: wc3 hurt asked %s", t, item.substr(8).c_str());
+        return true;
+    }
+    if (item.compare(0, 11, "!w3hurtset=") == 0) {
+        // !w3hurtset=<id>:<shields>:<damage>: (a test aid, docs/wc3.md 5.9) on the machine that owns that ship (the
+        // others log "not ours"), its four shields and its hull's damage set so, at the next ship update: its copies
+        // elsewhere take it within a second
+        const std::string spec = item.substr(11);
+        const size_t c1 = spec.find(':'), c2 = c1 == std::string::npos ? c1 : spec.find(':', c1 + 1);
+        if (c2 != std::string::npos && g_hurtSets.size() < 8) {
+            HurtSet h = { spec.substr(0, c1), atoi(spec.c_str() + c1 + 1), atoi(spec.c_str() + c2 + 1) };
+            g_hurtSets.push_back(h);
+        }
+        wclog(1, "key script %.1fs: wc3 hurt set asked %s", t, spec.c_str());
         return true;
     }
     if (item.compare(0, 8, "!w3save=") == 0) {

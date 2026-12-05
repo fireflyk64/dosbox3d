@@ -82,11 +82,17 @@ std::string wc3_local_type();       // our ship's type ("HELLCATP": the maker's 
 // when it fired), else the host's AI ship of that id ("name#ordinal").
 void wc3_remote_shot(const std::string &shooter, const std::string &gun, const Bit32s at[3], const Wc3Ship *pose);
 // (the host's) the AI's ships now, at most cap
-struct Wc3AiShip { std::string name; int ordinal; Wc3Ship s; };
+struct Wc3AiShip { std::string name; int ordinal; Wc3Ship s; std::string hurt; };
 int wc3_ai_ships(std::vector<Wc3AiShip> &out, int cap);
 // Another's AI ship as its owner reports it; one its owner told dead (docs/wc3.md 5.7).
 void wc3_remote_ship(const std::string &name, int ordinal, const Wc3Ship &s, double sentAt);
 void wc3_remote_dead(const std::string &name, int ordinal);
+// A ship's hurt, its shields, armour and damage (docs/wc3.md 5.9): ours (false: none known); an AI ship's is in
+// Wc3AiShip.hurt; another's word on its own ship (seat) or on an AI ship it owns (id), shown on ours of it.
+enum { kWc3HurtSystemsMost = 32, kWc3HurtMost = 512 };
+bool wc3_local_hurt(std::string *out);
+void wc3_remote_hurt(const std::string &id, const std::string &hurt);
+void wc3_pilot_hurt(int seat, const std::string &hurt);
 // Owners: (the host's) a guest's claim (its target's id); the owners' map as the host has it (guest-owned ids only),
 // taken by a guest; our own target's id ("" none, or not an AI's ship).
 void wc3_set_claim(int seat, const std::string &id);

@@ -189,7 +189,7 @@ Verified natively (two machines, CHEAT callsigns; test aids `!w3near=<id>:<units
 the guest, 30 s behind, made the host's two autopilots and met the same two Darkets at nav 1; the host's kill of
 Darket#0 blew up the guest's copy as it spawned; the guest's attack on Darket#1 killed it on the host and the guest
 saw it blow up; each machine made the other's and the AI's shots (host 99, guest 183); the host blown up landed the
-guest.  Not yet: missiles (fired locally only), the AI's ships' damage shown on a guest's targeting display.
+guest.  Not yet: missiles (fired locally only).  The AI's ships' damage on a guest's targeting display: 5.9.
 
 ### 5.3 The mission's end and the campaign
 
@@ -354,6 +354,37 @@ until the mission starts again.  The host's death is no landing (no kind 2 on st
 autopilot count nor the launch from a dead host's reports (they are the old flight's).  Checked natively: the guest's
 death blew up the host's ship, both replayed, the host launched again and the guest followed it out, no autopilot
 taken from the old flight.
+
+### 5.9 A ship's hurt: its owner's word on every machine (2026-12-05)
+
+Only a ship's owner's game hurts it (5.2, 5.7), so every other machine's copy of it kept the shields, armour and hull
+it was made with: a guest's targeting display showed the host's Darket untouched, a mission's script reading a ship's
+damage (the Maniac duel's end) read another number on each machine, and a ship handed from one owner to another
+(5.7: the guest's target) began again unhurt in its new owner's game.  So the owner tells it: an AI ship's in its
+report (Wc3Obj.hurt: the host's Wc3World, a guest's Wc3Pilot.obj), a pilot's own ship's in its Wc3Pilot.hurt, each
+when it changes (at most 4 times a second) and every second whatever (best effort: a lost report is made good); every
+other machine writes it into its copy.  A copy's game repairs and recharges it between words (its own updates) and the
+next word sets it back; a copy never decides a death from it (collide is its owner's: the death comes as Wc3Dead).
+
+What it is, read from WC3.EXE (each object's method table checked: `kShieldClass`, `kDamageClass`): a ship's shields
+object `[ship+0xA0]` (its hit 0x3AF04, "Incorrect Shield data") holds by facing the shields (+0x20), what they have lost
+(+0x30: the two sum to the facing's most) and the armour (+0x40); its damage object `[ship+0xA4]` (0x44C28, "Incorrect
+Damage data") the damage by facing (+0x28), the hull's most (+0x3C: the type's), the hull's damage (+0x40: the damage
+call answers "lost" at the most, or when a core system's byte reaches 100), the repairs' due (+0x44), and per facing a
+byte a system (0..100, at the pointers at +0x18; their count at its type `[+0x08]` +0x10).  Measured (a flight with
+dumps, `!w3shipdump`): our Hellcat's hull 825 and armour 100/80/100/80, a Darket's 163 and 60/40/60/40; shots took the
+shields first, then the armour, then the hull; the repair system took our hull's damage back 27 points in 12 s.  The
+word: the hull's most (4 bytes), the shields' 48 bytes, the damage's 32, then per facing a count and the systems' bytes.
+A copy takes it only when its own hull's most is the same (the same type), and each facing's bytes only for the same
+count.  A pilot's ship on another machine is mostly the mission's wingman's, another type (the host's Hellcat is
+Vagabond's Arrow on the guest: 275, not 825), so its hurt is not shown there: a copy of another type left as it was
+(the user's playtest of 2026-12-04, "Hobbes said he was ejecting", was a copy hurt on the wrong machine).  WC4 has the
+same classes (the table's: its shields `[ship+0xDC]`, shields at +0x2C, armour at +0x4C; its damage `[ship+0xE0]`,
+WC3's layout; MSVC's method table at +0 where WC3's is at +4; docs/wc4.md).
+
+Aids: `!w3hurt=<id>` logs a ship's shields, armour and hull as this machine has them ("me" ours, `@<seat>` a pilot's);
+`!w3hurtset=<id>:<shields>:<damage>` sets them on the machine that owns it (others log "not ours"); WC3_HURTLOG=1 logs
+every word taken.
 
 ## 6. In the browser
 
