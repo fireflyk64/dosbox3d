@@ -3358,9 +3358,10 @@ const touch = initTouch({ log, send: (name, down) => {
   if (!M || !M._wc_web_key) return false;
   M._wc_web_key(KEY[name], down);
   return true;
-}, inFlight: () => !!(running && window.DOSBox?._wc_web_in_flight?.()), steer: (x, y) => {
-  // (Raptor flies by its arrow keys, a controller's stick too: the thumb past 30% of the pad holds that way's arrow)
-  if (isRap()) return touchArrows(x, y);
+}, inFlight: () => !!(running && (window.DOSBox?._wc_web_in_flight?.() || (isTv() && window.DOSBox?._wc_web_tv_in_flight?.()))), steer: (x, y) => {
+  // (Raptor and Terminal Velocity fly by their arrow keys, Raptor's controller's stick too: the thumb past 30% of the pad
+  // holds that way's arrow)
+  if (isRap() || isTv()) return touchArrows(x, y);
   // (TIE Fighter and its demo have no steering pointer: the emulator steers them by a stick, the controller's way,
   // right and climbing positive; the thumb up climbs, as the pointer's games do.  Until 2026-11-19 the touch stick
   // looked for a pointer there, found none and steered nothing: the user, "On mobile turning joystick does nothing")
@@ -3379,7 +3380,7 @@ const touch = initTouch({ log, send: (name, down) => {
   // (TIE Fighter has no navigation map, and a phone no F9: the user, "F9 simply isn't on mobile ... the one button for
   // laser power up/down for now")
   ? { key: "f9", label: "Lasers", title: "The lasers' recharge rate (F9): each press a step up, to the most, then none, then up again" }
-  : isRap() ? RAP_TOUCH[id] || { hidden: true } : null) });
+  : isRap() ? RAP_TOUCH[id] || { hidden: true } : isTv() ? tvTouch(id) : null) });
 // Raptor's keys on the touch buttons (its own, as RAP_PAD gives them to a controller): Fire held is Ctrl, Special held
 // Alt (the special weapon), Next special Space, Mega bomb the right Shift; the rest of Wing Commander's are not shown.
 const RAP_TOUCH = {
@@ -3388,6 +3389,19 @@ const RAP_TOUCH = {
   touchWeapon: { key: "space", label: "Next special", title: "The next special weapon (Space)" },
   touchMissile: { key: "rightshift", label: "Mega bomb", title: "A mega bomb (the right Shift)" },
 };
+// Terminal Velocity's (its keys: Space fires, Alt the afterburner, A and Z the speed, 1 to 7 a weapon, B the view)
+const TV_TOUCH = {
+  touchFire: { key: "space", label: "Fire", title: "Hold to fire (Space)" },
+  touchBurn: { key: "leftalt", label: "Boost", title: "Hold for the afterburner, once you have picked one up (Alt)" },
+  touchSlower: { key: "z", label: "Speed −", title: "Hold to slow down (Z)" },
+  touchFaster: { key: "a", label: "Speed +", title: "Hold to speed up (A)" },
+  touchWeapon: { key: "b", label: "View", title: "The view: the cockpit's or the chase camera (B)" },
+};
+// (its Weapon button: the next of the weapons 1 to 7, a tap each; asked again for every tap, so each answer is the next)
+let tvWeapon = 0;
+const tvTouch = (id) => (id === "touchMissile"
+  ? { key: String((tvWeapon = tvWeapon % 7 + 1)), label: "Weapon", title: "The next weapon (1 to 7: those picked up)" }
+  : TV_TOUCH[id] || { hidden: true });
 const touchHeld = new Set();
 function touchArrows(x, y) {
   const M = running && window.DOSBox;

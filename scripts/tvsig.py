@@ -57,6 +57,11 @@ ANCHORS = [
     ('load_model_fn', 0x402E0, 0, 48, "a model loaded from the game's files, by name: its handle (a name it cannot find ends the program)"),
     ('campaign', 0x2EC79, 0x2EC58 - 0x2EC79, 0x2EC8F - 0x2EC58, "the campaign loop's call of the level function (the level's index in memory, its file's name pushed): the index, the count, the names"),
     ('span_call', 0x3E85D, -9, 0x30, "the polygon filler's call of a scanline's span routine (through the pointer the polygon's kind set): esi, edi its two edges, ebx the row"),
+    # (the quick start, WCQUICK: the menus passed by, wcnet_tv.cpp's quick_*)
+    ('menu_screen', 0x31CD9, -5, 0x31, "the menus' loop: the screen of the moment called (0x31B80: the menu shown, a choice's handler back, then called)"),
+    ('play_menu', 0x31876, -0x14, 0x30, "the Play Game screen: New Game's handler (0x2E5A0) the choice"),
+    ('new_game', 0x2E5A0, 0, 0x60, "New Game: the episode (0x2E140: its call +0x1C), its levels, the difficulty (0x2E370: +0x3C), the pilot's name and call sign (0x4B5C0: +0x45), then the campaign"),
+    ('pilot_names', 0x4B697, 0, 0x45, "the pilot's screen: the name and the call sign typed, copied to the game's"),
 ]
 
 # An anchor's other windows, from another program: anchor, the program (1: the registered GAME.EXE, the second
@@ -64,6 +69,8 @@ ANCHORS = [
 VARIANTS = [
     ('campaign', 1, 0x2ED8E, 0x2ED74 - 0x2ED8E, 0x2ED9E - 0x2ED74,
      {'level_index': 0x2ED74 + 1 - 0x2ED8E, 'level_count': 0x2ED79 + 2 - 0x2ED8E, 'level_names': 0x2ED88 + 1 - 0x2ED8E}),
+    # (the registered New Game: long jumps, its calls at +0x1C, +0x44 and +0x51: wcnet_tv.cpp's quick start knows both)
+    ('new_game', 1, 0x2E640, 0, 0x5E, {'episode_file': 0x2E669 + 1 - 0x2E640}),
 ]
 
 # The span routines drawn natively (src/cpu/wcnet_tv_span.cpp): name, image start, image end, what it is.  Each is
@@ -125,6 +132,13 @@ DATA = [
     ('level_index', 'campaign', 0x2EC58 + 2 - 0x2EC79, "the campaign's level, 0.."),
     ('level_count', 'campaign', 0x2EC5E + 2 - 0x2EC79, "the campaign's level count"),
     ('level_names', 'campaign', 0x2EC6D + 1 - 0x2EC79, "the levels' file names, 0x28 bytes each"),
+    ('briefing_flag', 'settings', 0x329BD - 0x329AF + 1, "VOX.INI's briefingFlag: the level's slide show of its craft and targets before it"),
+    ('cinema_flag', 'settings', 0x329B6 - 0x329AF + 2, "VOX.INI's cinemaFlag: the cinematics"),
+    ('demo_flag', 'settings', 0x329AF - 0x329AF + 2, "VOX.INI's showDemoFlag: the demos the title runs"),
+    ('new_game_fn', 'play_menu', 1, "New Game's handler"),
+    ('episode_file', 'new_game', 0x2E5C5 - 0x2E5A0 + 1, "the episode's file name (its levels' list), New Game's"),
+    ('pilot_name', 'pilot_names', 0x4B699 - 0x4B697 + 1, "the pilot's name (9 characters at most)"),
+    ('pilot_callsign', 'pilot_names', 0x4B6BC - 0x4B697 + 1, "the pilot's call sign (9 characters at most)"),
 ]
 
 

@@ -511,3 +511,27 @@ showed it).  Now the archives are asked themselves (`TV_FN_POD_LENGTH`: the call
 shape checked), -1 or 0 a model not there ("drawn as the level's own craft"); `scripts/web-tv.mjs` fails a run whose
 games are not both flying at its end.  The same flaw was there for the shareware alone with a craft its archives
 lack.
+
+## 8. The quick start (the site's one-game page, /tv)
+
+The user, 2026-12-05 (docs/quickplay.md): "sidestep the menu screens and go right into flight for the first level with
+the callsign set to whatever was typed in the webpage".  `WCQUICK=1` (the page /tv sets it) does it in `wcnet_tv.cpp`
+(`quick_*`):
+
+* The briefings, the cinematics and the title's demos are off: VOX.INI's flags as the game holds them in memory
+  (`briefing_flag`, `cinema_flag`, `demo_flag`, read from the settings writer's window), set when the program is found
+  and again as the level comes; the file is not changed.
+* The menus' loop (0x31C10) calls the screen of the moment (0x31B80), which hands back a choice's handler that the loop
+  then calls: its first call is answered with New Game's handler (0x2E5A0, the operand of the Play Game screen's
+  `mov ebx`), as if Play Game, New Game had been chosen.
+* New Game's own screens are answered at their calls, as a player would: the episode (0x2E140; "share.vox", the first
+  episode's level list, in both builds), the difficulty (0x2E370; `WCQUICKDIFF`, else the game's own default, 1:
+  [0x64D1C]), the pilot's name and call sign (0x4B5C0; `WCCALLSIGN`, 9 characters, into 0xDC330 and 0xDC308).  Then
+  the campaign: the first level.  The registered New Game has long jumps: its calls at +0x1C, +0x44, +0x51 (a variant
+  window in scripts/tvsig.py), the shareware's at +0x1C, +0x3C, +0x45.
+* The room's launch is as it always was (the host never waits; a guest is held at the level function until the host's
+  level is under way, then flies it; a later guest joins the level as it stands).
+* Measured: flying 15 s after the program is found (with the route through the menus: 62 s, briefings off).
+* The page's touch controls (a phone): `wc_web_tv_in_flight` (an export of its own: wc_web_in_flight's games are the
+  ones a controller steers by) shows them in a level; the pad holds the arrow keys, Fire Space, Boost Alt, Speed - Z,
+  Speed + A, Weapon the next of 1 to 7, View B (web/wc.js `TV_TOUCH`).  /dosbox's TV on a phone gets them too.
