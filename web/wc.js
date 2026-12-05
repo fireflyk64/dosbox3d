@@ -35,6 +35,11 @@ const DATA_URL = "wc.tar.gz";
 const GAME_ROOT = "/game";
 const LOBBY_MAGIC = [0x57, 0x43, 0x4c, 0x01]; // "WCL" + version; never a valid protobuf start
 const query = new URLSearchParams(location.search);
+// The site's one-game pages (/raptor, /tv, /vega: scripts/make-quick-pages.py, docs/quickplay.md) are this page with
+// its body's data-quick naming their game and a panel of their own over it: "" here, on /dosbox/, where none of what
+// that drives (the section "the one-game page" at the end) does anything.
+const QUICK = document.body.dataset.quick || "";
+let quickReady = false;      // (its section below has run: what it draws on is all there)
 // RetroVega, the registry's built-in game, is in every page's "Game" menu and
 // the game of a page with no other (the user, 2026-11-03: "make the default
 // site include the retrovega flag by default and default to that system if
@@ -226,7 +231,10 @@ $("copyLog").addEventListener("click", async () => {
 // The line under the drop zone: progress and trouble.  A game that is simply
 // ready says nothing there (the "Game" menu shows it); data-state tells the
 // page tests what the text no longer does: "busy", "ready" or "error".
-function sourceStatus(text, state) { const el = $("sourceStatus"); el.textContent = text; el.removeAttribute("title"); if (state) el.dataset.state = state; }
+function sourceStatus(text, state) {
+  const el = $("sourceStatus"); el.textContent = text; el.removeAttribute("title"); if (state) el.dataset.state = state;
+  if (QUICK) { const q = $("qSource"); q.textContent = state === "ready" ? "" : text; q.dataset.state = state || ""; }
+}
 // ... with the advice for a Wing Commander that is not the release the hooks know (gamefiles.js, LEGACY): which
 // one to download instead, and its store page.
 function sourceAdvice(text, state, which) {
@@ -433,6 +441,7 @@ function gameParam(v) {
 // user, 2026-11-17: "if you go in with ?tf=1 or ?tv=1 or ?rv=1 or ?wc1=1 it forces those but otherwise it's entirely
 // dropdown driven").  A room's link names its own game.
 function askedGame() {
+  if (QUICK) return QUICK;          // (a one-game page's, whatever its link)
   if (query.get("room")) return null;
   const named = gameParam(query.get("game"));
   if (named) return named;
@@ -531,6 +540,12 @@ async function useFiles(files, label, { persist = true } = {}) {
   }
   if (id.game && id.gathered && id.gathered.length) {
     log(`${id.game.title}: ${id.gathered.length} of its files found elsewhere in ${label} and put with the program: ${id.gathered.slice(0, 12).join(", ")}${id.gathered.length > 12 ? ", ..." : ""}`);
+  }
+  // (a one-game page takes its own game's files only: the rest are /dosbox/'s)
+  if (QUICK && (!id.game || ((gameById(id.game.id) || {}).partOf || id.game.id) !== QUICK)) {
+    const g = gameById(QUICK);
+    sourceAdvice(`${label}: ${id.game ? id.game.title : "no game this page knows"}. This page plays ${g.short || g.title} only: the other games are on the page "More DOS games here" links.`, "error");
+    return;
   }
   if (!id.game) {
     $("pickerLabel").hidden = false;
@@ -1698,6 +1713,7 @@ function updateActions() {
                                                 : "Fly opens once the host flies. To fly alone, leave the room and make your own with Players at 1."); }
   }
   renderTopAction();
+  if (QUICK) quickRender();
 }
 
 // The button at the top of the page, in view however the page is scrolled:
@@ -2307,7 +2323,7 @@ function topNote(text, why = "") {
   clearTimeout(topNoteTimer);
   topNoteTimer = setTimeout(() => n.classList.remove("on"), 5000);
 }
-async function joinOpenGame({ series = false } = {}) {
+async function joinOpenGame({ series = false, only = "" } = {}) {
   if (seeking || lobby.game || running || $("join").disabled) return;
   seeking = true;
   renderTopAction();
@@ -2328,7 +2344,8 @@ async function joinOpenGame({ series = false } = {}) {
     const found = await hall.findRooms();
     const rooms = found ? found.rooms : [];
     const able = rooms.filter(canFly);
-    const fit = within ? able.filter(kin) : able;
+    // (`only`: a one-game page's own game, a program of it, nothing else)
+    const fit = only ? able.filter((r) => ((gameById(r.game) || {}).partOf || r.game) === only) : within ? able.filter(kin) : able;
     for (let i = fit.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [fit[i], fit[j]] = [fit[j], fit[i]]; }
     const rank = (r) => (r.game === mine ? 0 : kin(r) ? 1 : 2);
     fit.sort((a, b) => rank(a) - rank(b));
@@ -2561,12 +2578,13 @@ for (const k of [0, 1]) {
 
 // -- flying --------------------------------------------------------------------
 
-$("fly").addEventListener("click", () => {
+function fly(fromGesture) {
   if (!source || !lobby.game || running || $("fly").disabled) return;
   if (isHost()) for (const [seat, rel] of lobby.builds) if (rel !== "same") chatLine(`${esc(lobby.names.get(seat) || `Player ${seat + 1}`)} won't fly along (${rel === "site" ? "another page" : rel === "newer" ? "this page is out of date" : "their page is out of date"}).`, "sys");
   if (isHost()) sendLobby({ t: "start", game: source.game.id, mission: missionKey(lobby.mission), rocks: lobby.rocks, wingBumps: lobby.wingBumps, latency: lobby.latency, fps: lobby.fps, capHull: lobby.capHull });
-  void start(true);
-});
+  void start(fromGesture);
+}
+$("fly").addEventListener("click", () => fly(true));
 // Fly Alone: the empty room left for a room of one of the same code (soloGame: no lobby server, nobody can
 // come in, no advertisement), the mission and the settings picked kept, and the flight started as Fly would
 async function flyAlone() {
@@ -3032,6 +3050,13 @@ async function start(fromGesture) {
     if (fpsInForce()) env.WCFPS = String(fpsInForce());
     if (together && lobbyCapHull() && lobby.capHull) env.WCCAPHULL = String(CAP_HULL);
     if (cfg.callsign && !solo) env.WCCALLSIGN = cfg.callsign;
+    // (a one-game page: the game's menus passed by, straight into its first level under the call sign, the given one
+    // when none was typed: the registry's `quickStart`, src/cpu/wcnet_rap.cpp's quick start)
+    if (QUICK && gameInfo() && gameInfo().quickStart) {
+      env.WCQUICK = "1"; env.WCCALLSIGN = cfg.callsign || myName();
+      // (the host's first launch waits for the pilots in the room now: their games start a moment after its own)
+      if (together && isHost()) env.WCQUICKPILOTS = String(lobby.game.players.filter((p) => p.occupied).length);
+    }
     if (together && roomPassword()) env.WCPASSWORD = roomPassword();
     env.WCGAME = source.game.id;     // (the game this run is for: the TIE demo's room lives from the boot on, wcnet_tiedemo.cpp)
     if (isTie()) env.WCNET_TIE_MOUSE = tfFlight();
@@ -3069,6 +3094,9 @@ async function start(fromGesture) {
         env.SERIES = String(lobby.mission.series);
       }
     }
+    // (a one-game page's game started past its menus by its own command line, the registry's `quickArgs`: RetroVega's
+    // first mission's flight, for every pilot of the room)
+    if (QUICK && gameInfo() && gameInfo().quickArgs && !missionArgs && !(env.MIS !== undefined)) missionArgs = " " + gameInfo().quickArgs;
     // Any ?env.NAME=value lands in DOSBox's environment: the same knobs as
     // the native build (MIS, SERIES, WCNET_AUTOKEYS, WCNET_LOG, ...).
     if (linkOptionsAllowed()) for (const [k, v] of query) if (k.startsWith("env.")) env[k.slice(4)] = v;
@@ -3331,6 +3359,8 @@ const touch = initTouch({ log, send: (name, down) => {
   M._wc_web_key(KEY[name], down);
   return true;
 }, inFlight: () => !!(running && window.DOSBox?._wc_web_in_flight?.()), steer: (x, y) => {
+  // (Raptor flies by its arrow keys, a controller's stick too: the thumb past 30% of the pad holds that way's arrow)
+  if (isRap()) return touchArrows(x, y);
   // (TIE Fighter and its demo have no steering pointer: the emulator steers them by a stick, the controller's way,
   // right and climbing positive; the thumb up climbs, as the pointer's games do.  Until 2026-11-19 the touch stick
   // looked for a pointer there, found none and steered nothing: the user, "On mobile turning joystick does nothing")
@@ -3348,7 +3378,25 @@ const touch = initTouch({ log, send: (name, down) => {
 }, remap: (id) => (isTie() && id === "touchNav"
   // (TIE Fighter has no navigation map, and a phone no F9: the user, "F9 simply isn't on mobile ... the one button for
   // laser power up/down for now")
-  ? { key: "f9", label: "Lasers", title: "The lasers' recharge rate (F9): each press a step up, to the most, then none, then up again" } : null) });
+  ? { key: "f9", label: "Lasers", title: "The lasers' recharge rate (F9): each press a step up, to the most, then none, then up again" }
+  : isRap() ? RAP_TOUCH[id] || { hidden: true } : null) });
+// Raptor's keys on the touch buttons (its own, as RAP_PAD gives them to a controller): Fire held is Ctrl, Special held
+// Alt (the special weapon), Next special Space, Mega bomb the right Shift; the rest of Wing Commander's are not shown.
+const RAP_TOUCH = {
+  touchFire: { key: "leftctrl", label: "Fire", title: "Hold to fire (Ctrl)" },
+  touchBurn: { key: "leftalt", label: "Special", title: "Hold to fire the special weapon (Alt)" },
+  touchWeapon: { key: "space", label: "Next special", title: "The next special weapon (Space)" },
+  touchMissile: { key: "rightshift", label: "Mega bomb", title: "A mega bomb (the right Shift)" },
+};
+const touchHeld = new Set();
+function touchArrows(x, y) {
+  const M = running && window.DOSBox;
+  if (!M || !M._wc_web_key) return false;
+  const want = new Set([x < -0.3 && "left", x > 0.3 && "right", y < -0.3 && "up", y > 0.3 && "down"].filter(Boolean));
+  for (const k of [...touchHeld]) if (!want.has(k)) { M._wc_web_key(KEY[k], 0); touchHeld.delete(k); }
+  for (const k of want) if (!touchHeld.has(k)) { M._wc_web_key(KEY[k], 1); touchHeld.add(k); }
+  return true;
+}
 
 // TIE Fighter's flight controls (src/cpu/wcnet_tie_controls.cpp): the mouse points to aim, drags to steer (the
 // game's own), or steers nothing (the keyboard alone, a joystick); the arrows always steer.  Remembered in this
@@ -3487,6 +3535,156 @@ const controls = initControls({
   joystickPort: () => (running ? joystickPort : null),
   log,
 });
+
+// -- the one-game page (QUICK) ----------------------------------------------------
+//
+// /raptor, /tv and /vega (scripts/make-quick-pages.py; docs/quickplay.md): the user, 2026-12-05, "too hard to navigate
+// this very complex interface ... there's just a play button which tries to find a game to join and if none is
+// available hosts one. as soon as there are 2 players or more the game auto launches ... The player should be ok to
+// fly early ... we need to streamline visitation to flight".  This page's own machinery does all of it, driven from
+// the page's panel (#quick); the rest of the page is there, not shown.
+//   * Play: the game (the copy this browser has, else the free one fetched), then an open room of this game from the
+//     lobby (joinOpenGame, `only` this game), else a room of its own of the game's most seats, offered in the lobby.
+//   * The host's game starts once a second pilot's page has said who it is (and its build is this one's); a guest's
+//     when its host's does (the "start" message, as ever), or at once when the host already flies.
+//   * Start now: the host flies before anybody comes; the room stays offered, and whoever comes joins the flight.
+//   * Two pilots alone in rooms of their own (both pressed Play at once and found nothing) end in one: every 15 s a
+//     host alone asks the lobby, and moves into an open room of this game with fewer seats free, or as many and a
+//     lower code (the other host, asking the same, stays).
+//   * The games whose registry says `quickStart` (Raptor, Terminal Velocity) are started with WCQUICK=1: past their
+//     menus, into the first level under the call sign (start).
+const quick = { want: false, busy: false, goAt: 0, mergeAt: 0, merging: false, said: "" };
+const QUICK_MERGE_MS = 15000, QUICK_SETTLE_MS = 2000;
+function quickName() { return ($("qCallsign").value.trim() || given.name).slice(0, 11); }
+function quickPilots() {
+  const g = lobby.game;
+  if (!g || soloRoom()) return [];
+  return g.players.filter((p) => p.occupied).map((p) => (p.id === g.selfId ? `${myName()} (you)` : lobby.names.get(p.id) || `Pilot ${p.id + 1}`));
+}
+function quickRender() {
+  if (!QUICK || !quickReady) return;
+  const g = gameInfo() && ((gameInfo().partOf || gameInfo().id) === QUICK) ? gameInfo() : gameById(QUICK);
+  const mine = !!source && runs(source, QUICK);
+  document.body.classList.toggle("flying", running);
+  const others = lobby.game ? lobby.game.players.filter((p) => p.occupied && p.id !== lobby.game.selfId).length : 0;
+  $("qPlay").disabled = running || quick.busy || !!lobby.game || (!mine && !demoOf(QUICK) && !holderOf(QUICK)) || fetching.size > 0;
+  $("qPlay").textContent = lobby.game && !running ? "Waiting…" : "Play";
+  $("qNow").hidden = running || !lobby.game || !isHost() || others > 0 || $("fly").disabled;
+  $("qFull").hidden = !running || !($("screen").requestFullscreen || $("screen").webkitRequestFullscreen);
+  const wrong = lobby.game ? wrongGame() || buildWrong() : "";
+  let text, state = "";
+  if (running) text = lobby.game && !soloRoom() ? `Flying in room ${lobby.game.code}.` : `${g.short || g.title} is running.`;
+  else if (fetching.size) text = `Getting ${g.short || g.title}…`;
+  else if (quick.busy && !lobby.game) text = seeking ? "Looking for pilots…" : "Getting a room…";
+  else if (wrong) { text = wrong; state = "error"; }
+  else if (lobby.game && isHost() && !others) text = `Waiting for another pilot (room ${lobby.game.code}): the game starts as soon as somebody joins. Or start now: whoever comes joins you.`;
+  else if (lobby.game && isHost()) text = `${others + 1} pilots: starting…`;
+  else if (lobby.game) text = lobby.flying.has(0) ? "The host is flying: joining…" : `In room ${lobby.game.code}: starting with the host's game…`;
+  else if (quick.said) { text = quick.said; state = "error"; }
+  else if (!mine && !demoOf(QUICK) && !holderOf(QUICK)) text = `Drop ${g.short || g.title}'s files below to play.`;
+  else text = "Type a call sign (or keep the one given) and press Play.";
+  const el = $("qState");
+  if (el.textContent !== text) el.textContent = text;
+  el.dataset.state = state;
+  const pilots = quickPilots();
+  $("qPilots").innerHTML = pilots.length ? `Pilots: ${pilots.map((n) => `<b>${esc(n)}</b>`).join(", ")}` : "";
+}
+async function quickPlay() {
+  if (quick.busy || running || lobby.game) return;
+  unlockAudio(true);
+  quick.busy = true; quick.want = true; quick.said = "";
+  $("callsign").value = $("qCallsign").value.trim().slice(0, 11);
+  keepName("callsign");
+  hall.announce();
+  quickRender();
+  try {
+    if (!source || !runs(source, QUICK)) {
+      const h = holderOf(QUICK);
+      if (h) switchTo(h, QUICK);
+      else if (demoOf(QUICK)) await getGame(demoOf(QUICK));
+    }
+    if (!source || !runs(source, QUICK)) { quick.said = $("sourceStatus").textContent || "The game could not be loaded."; return; }
+    if (source.game.id !== QUICK && runs(source, QUICK)) setSource(source, QUICK);
+    $("private").checked = false; showPassword();
+    // (?quickhost=1: no room looked for, one hosted at once: the page tests' two lone hosts, scripts/web-quick.mjs RACE)
+    if (!lobby.game && query.get("quickhost") !== "1") await joinOpenGame({ only: QUICK });
+    if (!lobby.game && !running) {
+      $("room").value = "";
+      $("seats").value = String(maxSeats()); seatsSet = true;
+      await hostRoom();
+    }
+    if (!lobby.game && !running) quick.said = $("status").textContent;
+  } finally {
+    quick.busy = false;
+    quickRender();
+  }
+}
+// A host alone: an open room of this game that is better to be in (above), moved into
+async function quickMerge() {
+  if (quick.merging || Date.now() < quick.mergeAt) return;
+  quick.mergeAt = Date.now() + QUICK_MERGE_MS;
+  quick.merging = true;
+  try {
+    const found = await hall.findRooms();
+    if (!found || running || !aloneInRoom()) return;
+    const mine = lobby.game.code, free = lobby.game.players.filter((p) => !p.occupied).length;
+    const better = found.rooms.filter((r) => ((gameById(r.game) || {}).partOf || r.game) === QUICK && normalizeCode(r.code) !== normalizeCode(mine)
+      && (r.free < free || (r.free === free && r.code < mine)) && canFly(r));
+    if (!better.length) return;
+    better.sort((a, b) => a.free - b.free || (a.code < b.code ? -1 : 1));
+    log(`quick: room ${mine} left for ${better[0].code} (an open ${QUICK} room with ${better[0].free} seats free)`);
+    leaveRoom();
+    for (const r of better) {
+      $("room").value = r.code;
+      await joinRoom({ create: false, game: r.game });
+      if (lobby.game) { autoCode = r.code; return; }
+    }
+    $("room").value = "";
+    await hostRoom();
+  } finally {
+    quick.merging = false;
+    quickRender();
+  }
+}
+function quickTick() {
+  if (!QUICK) return;
+  quickRender();
+  if (running || !lobby.game || soloRoom() || !quick.want) { quick.goAt = 0; return; }
+  const others = lobby.game.players.filter((p) => p.occupied && p.id !== lobby.game.selfId);
+  if (isHost()) {
+    // (the others' hellos in, so that their pages' builds are known: Fly says no to another build)
+    if (others.length && others.every((p) => lobby.names.has(p.id)) && !$("fly").disabled) {
+      if (!quick.goAt) quick.goAt = Date.now() + QUICK_SETTLE_MS;
+      if (Date.now() >= quick.goAt) { quick.goAt = 0; log(`quick: ${others.length + 1} pilots in room ${lobby.game.code}: starting`); fly(false); }
+    } else {
+      quick.goAt = 0;
+      if (!others.length && !quick.busy) void quickMerge();
+    }
+  } else if (lobby.flying.has(0) && !$("fly").disabled) {
+    log(`quick: the host of room ${lobby.game.code} flies: joining`);
+    void start(false);
+  }
+}
+if (QUICK) {
+  $("qCallsign").value = $("callsign").value;
+  $("qCallsign").placeholder = given ? given.name : "";
+  $("qCallsign").addEventListener("change", () => { $("callsign").value = $("qCallsign").value.trim().slice(0, 11); keepName("callsign"); hall.announce(); if (lobby.game) { sayHello(); renderRoster(); } });
+  $("qCallsign").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$("qPlay").disabled) $("qPlay").click(); });
+  $("qPlay").addEventListener("click", () => void quickPlay());
+  $("qNow").addEventListener("click", () => { unlockAudio(true); quick.want = true; fly(PHONE); });
+  $("qFull").addEventListener("click", () => goFullscreen());
+  if ($("qChoose")) $("qChoose").addEventListener("click", () => $("gamefile").click());
+  const qd = $("qDrop");
+  if (qd) {
+    for (const ev of ["dragenter", "dragover"]) qd.addEventListener(ev, (e) => { e.preventDefault(); qd.classList.add("over"); });
+    for (const ev of ["dragleave", "drop"]) qd.addEventListener(ev, () => qd.classList.remove("over"));
+  }
+  // (a room's link -- "Copy link" made it on any page of this game -- joins as /dosbox/'s does: then it is as Play)
+  if (query.get("room")) quick.want = true;
+  quickReady = true;
+  setInterval(quickTick, 1000);
+  quickRender();
+}
 
 // -- go ------------------------------------------------------------------------
 

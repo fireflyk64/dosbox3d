@@ -982,7 +982,10 @@ export const GAMES = [
   // universe, open data, built into the page.  It wants 32 MB of XMS, VESA
   // 640x400 and the Sound Blaster's OPL3.  Its saved games are the eight
   // bunks.  Flown together as Wing Commander is (retrovega/docs/multiplayer.md).
+  // (`quickStart`, `quickArgs`: on the site's one-game page, /vega, every pilot's game starts straight in the first
+  // mission's flight, RV.EXE /fly 0, the rooms skipped, as scripts/rvnet-duo.sh flies two: docs/quickplay.md)
   { id: "rv", tag: "RV", title: "RetroVega", detect: ["RV.EXE"], run: "rv /noquit", multiplayer: true,
+    quickStart: true, quickArgs: "/fly 0",
     builtin: "retrovega.tar.gz", fps: RV_FPS, campaign: RV_CAMPAIGN, ownRocks: true,
     build: { rvhook: true, off: 0x0400, text: "Loading RETROVEGA" },
     saves: ["BUNK01.SAV", "BUNK02.SAV", "BUNK03.SAV", "BUNK04.SAV", "BUNK05.SAV", "BUNK06.SAV", "BUNK07.SAV", "BUNK08.SAV",
@@ -1118,7 +1121,9 @@ export const GAMES = [
   // S3 for its 640 x 480 mode, a Sound Blaster 16 at 220, IRQ 5.  55,000 cycles: with its pixels drawn natively
   // (wcnet_tv_span.cpp) and its frames capped at 60 a second, two pages on one 5-core machine keep 100% of real time
   // at 54-55 frames a second (60,000: 97-98%, the same frames a wall second).
+  // (`quickStart`: on the site's one-game page, /tv, the game's menus are passed by, WCQUICK: docs/quickplay.md)
   { id: "tv", tag: "TV", title: "Terminal Velocity", detect: ["TV.EXE"], run: "tv", multiplayer: true, maxSeats: 4,
+    quickStart: true,
     build: { text: "Terminal Velocity Operating System" },
     cycles: 55000, screen: [640, 480], noFlight: true, noRoomOptions: true, joystick: true, prepare: tvPrepare,
     keep: ["CDROM.INI", "VOX.INI"],
@@ -1139,7 +1144,9 @@ export const GAMES = [
   // together, up to four pilots: the host's wave for all, launched together; each pilot's own ship, weapons, money and
   // shop; the enemies' and the ground's damage shared, the money the killer's, each game's bonuses its own pilot's; a
   // pilot shot down the end for all; each ship's stripes its seat's colour (docs/raptor.md).  The game runs 23 frames a second by its own clock.
+  // (`quickStart`: on the site's one-game page, /raptor, the menus are passed by, WCQUICK: wcnet_rap.cpp's quick start)
   { id: "rap", tag: "RAP", title: "Raptor: Call of the Shadows", short: "Raptor", detect: ["RAP.EXE"], run: "rap", multiplayer: true, maxSeats: 4,
+    quickStart: true,
     build: { text: "ENEMY_Think() - Invalid ANIMTYPE1" },
     cycles: 40000, screen: [320, 200], noFlight: true, noRoomOptions: true, prepare: rapPrepare,
     // (the game's archives -- FILE0000 and FILE0001 the shareware's, FILE0002 to FILE0004 the registered game's other

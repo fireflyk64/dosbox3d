@@ -24,8 +24,9 @@ const NAMED = { Enter: "enter", Escape: "esc", Tab: "tab", ArrowLeft: "left", Ar
                 ArrowDown: "down", Delete: "delete" };
 
 // send(name, down): a key by its KEY name to the game, false when no game takes keys (what is waiting is dropped)
-// remap(id): another key, label and title for one of the flight's tap buttons in the game that runs, { key, label,
-// title }, or null for the button as it is (TIE Fighter has no navigation map: its Nav button is the lasers' F9)
+// remap(id): another key, label and title for one of the flight's buttons (the taps, and the held Fire, Boost, Speed -
+// and Speed +) in the game that runs, { key, label, title }, { hidden: true } for one the game has no use for, or null
+// for the button as it is (TIE Fighter has no navigation map: its Nav button is the lasers' F9; Raptor's Fire is Ctrl)
 export function initTouch({ send: sendKey, log, inFlight = () => false, steer = () => false, remap = () => null }) {
   const bar = document.getElementById("touch");
   const field = document.getElementById("touchType");
@@ -106,20 +107,24 @@ export function initTouch({ send: sendKey, log, inFlight = () => false, steer = 
   const TAPS = { touchAuto: "a", touchTgt: "t", touchMissile: "enter", touchComm: "c", touchNav: "n", touchWeapon: "w" };
   for (const [id, name] of Object.entries(TAPS))
     document.getElementById(id).addEventListener("click", () => tap((remap(id) || {}).key || name, false));
-  // the tap buttons as the game that runs has them: its own label and title, or the page's
+  const HOLDS = { touchFire: "space", touchBurn: "tab", touchSlower: "minus", touchFaster: "equals" };
+  // the flight's buttons as the game that runs has them: its own label and title, or the page's; hidden where it has
+  // no use for one
   const asMade = {};
   function relabel() {
-    for (const id of Object.keys(TAPS)) {
+    for (const id of [...Object.keys(TAPS), ...Object.keys(HOLDS)]) {
       const b = document.getElementById(id), r = remap(id);
       asMade[id] = asMade[id] || { label: b.textContent, title: b.title };
       b.textContent = (r && r.label) || asMade[id].label;
       b.title = (r && r.title) || asMade[id].title;
+      b.hidden = !!(r && r.hidden);
     }
   }
 
   const holds = new Map();
-  for (const [id, name] of Object.entries({ touchFire: "space", touchBurn: "tab", touchSlower: "minus", touchFaster: "equals" })) {
+  for (const [id, made] of Object.entries(HOLDS)) {
     const button = document.getElementById(id);
+    let name = made;                    // (the key of this press: the game's own when it has another)
     const off = () => {
       if (!holds.has(button)) return;
       const pointer = holds.get(button).pointer;
@@ -134,6 +139,7 @@ export function initTouch({ send: sendKey, log, inFlight = () => false, steer = 
         if (holds.get(button).pointer === e.pointerId) return;
         off();                          // (held by a touch that is gone, lost: this one takes it)
       }
+      name = (remap(id) || {}).key || made;
       holds.set(button, { pointer: e.pointerId, off, touch: e.pointerType === "touch" });
       try { button.setPointerCapture(e.pointerId); } catch (err) { /* a pointer the browser no longer has */ }
       button.classList.add("on");
@@ -142,7 +148,7 @@ export function initTouch({ send: sendKey, log, inFlight = () => false, steer = 
     for (const ev of ["pointerup", "pointercancel", "lostpointercapture"])
       button.addEventListener(ev, (e) => { if (holds.get(button)?.pointer === e.pointerId) off(); });
     // Keyboard and assistive-technology activation still make a single press.
-    button.addEventListener("click", (e) => { if (e.detail === 0) tap(name, false); });
+    button.addEventListener("click", (e) => { if (e.detail === 0) tap((remap(id) || {}).key || made, false); });
   }
 
   let flying = false, stickPointer = null, stickTouch = false, sx = 0, sy = 0, frame = null, lastSteer = 0;

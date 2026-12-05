@@ -4,6 +4,8 @@
 # carried (?room= and so on) kept.  (The user, 2026-11-17: "deployed shortcuts like fireflyk64.github.io/wc or /tfd or
 # /tf or /tv or /raptor that redirect to dosbox but with that game selected".)  /rv is the native RetroVega page and
 # /retrovega its blog: RetroVega's short address is /vega.
+# Since 2026-12-05 /raptor, /tv and /vega are pages of their own, the one-game pages (docs/quickplay.md: web/dist/site/,
+# copied by the deploy): not shortcuts any more, and left alone here (they have no .shortcut marker).
 #
 #   scripts/site-shortcuts.sh PAGES_REPO_DIR
 set -eu
@@ -29,8 +31,5 @@ wc wc1 Wing Commander
 wc2 wc2 Wing Commander II
 tf tf TIE Fighter
 tfd tiedemo TIE Fighter (the 1994 demo)
-tv tv Terminal Velocity
-raptor rap Raptor
 privateer priv Privateer
-vega rv RetroVega
 LIST

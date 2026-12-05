@@ -1,0 +1,124 @@
+// The site's one-game pages (scripts/make-quick-pages.py: /raptor, /tv, /vega; docs/quickplay.md), two browser pages
+// against a local lobby server (scripts/web-quick.sh): each types a call sign and presses Play, as a visitor does.
+// The first finds nobody and hosts (its room offered in the lobby); the second finds that room and joins it; the
+// host's game starts by itself once both are in, the guest's with it; with the game's quick start (Raptor) both are
+// in the first wave together under the call signs typed.  RACE=1: both press Play at once, both host, and the pages
+// must end in one room (the lone hosts' merge) and fly together.  Screenshots in SHOT_DIR.  Ends "QUICK PAGE OK".
+//
+//   node web-quick.mjs PAGE_URL LOBBY_URL [seconds]
+//   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, GAME (rap: the default; tv; rv), RACE, PHONE (the guest a phone's viewport)
+import { createRequire } from "node:module";
+import path from "node:path";
+import fs from "node:fs";
+
+const [pageUrl, lobbyUrl, secondsArg = "60"] = process.argv.slice(2);
+if (!pageUrl || !lobbyUrl) { console.error("usage: node web-quick.mjs PAGE_URL LOBBY_URL [seconds]"); process.exit(2); }
+const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
+const { chromium, devices } = require("playwright");
+const shotDir = process.env.SHOT_DIR || ".";
+const GAME = process.env.GAME || "rap";
+const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME || "/usr/bin/google-chrome",
+  args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] });
+const t0 = Date.now();
+const stamp = () => ((Date.now() - t0) / 1000).toFixed(1);
+let failed = 0;
+const check = (ok, what) => { console.log(`${stamp()} ${ok ? "OK  " : "FAIL"} ${what}`); if (!ok) failed++; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const shot = (p, name) => p.page.screenshot({ path: path.join(shotDir, name), fullPage: true }).catch((e) => console.log(`${stamp()} (no screenshot ${name}: ${String(e.message).split("\n")[0]})`));
+
+async function openPage(who, callsign, phone = false, hostNow = false) {
+  const ctx = await browser.newContext(phone ? { ...devices["Pixel 7"] } : { viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  const logs = [];
+  page.on("console", (m) => {
+    const t = m.text();
+    logs.push(t);
+    if (/quick|Raptor: (HOST|GUEST|In |.*joined|everybody|the host's wave|the wave begins|Waiting)|lobby: (joined|player|asked)|could not|Aborted|RuntimeError|not a build|failed/.test(t)) {
+      console.log(`${stamp()} [${who}] ${t.slice(0, 190)}`);
+    }
+  });
+  page.on("pageerror", (e) => { console.log(`${stamp()} [${who}] PAGE ERROR: ${e.message}`); logs.push("PAGE ERROR " + e.message); });
+  const u = new URL(pageUrl);
+  u.searchParams.set("server", lobbyUrl);
+  u.searchParams.set("env.WCNET_LOG", "2");
+  if (hostNow) u.searchParams.set("quickhost", "1");
+  await page.goto(u.toString());
+  await page.waitForFunction(() => !document.getElementById("qPlay").disabled, null, { timeout: 60000 }).catch(() => {});
+  check(!(await page.$eval("#qPlay", (b) => b.disabled)), `${who}: Play is offered`);
+  await page.fill("#qCallsign", callsign);
+  return { page, logs, who, callsign };
+}
+const all = (p, re) => p.logs.filter((l) => re.test(l));
+const state = (p) => p.page.$eval("#qState", (el) => el.textContent);
+
+const a = await openPage("first", "Alpha");
+// (/dosbox/'s own panels are not shown on a one-game page; its picture is not until the game runs)
+const shown = await a.page.evaluate(() => ["top", "deck", "pilotBar", "saves"].filter((id) => document.getElementById(id).offsetParent !== null));
+check(shown.length === 0, `first: the multiplayer page's own panels are not shown (${shown.join(", ") || "none"})`);
+check(await a.page.$eval("#qMore", (el) => /dosbox\/?$|\/$/.test(el.href) && el.offsetParent !== null), "first: the link to the other games is shown");
+await shot(a, "quick-start.png");
+let b;
+if (process.env.RACE) {
+  // (the second hosts without looking: two lone hosts, as two pilots pressing Play at the same moment can be)
+  b = await openPage("second", "Bravo", !!process.env.PHONE, true);
+  await Promise.all([a.page.click("#qPlay"), b.page.click("#qPlay")]);
+} else {
+  await a.page.click("#qPlay");
+  await a.page.waitForFunction(() => /Waiting for another pilot/.test(document.getElementById("qState").textContent), null, { timeout: 90000 }).catch(() => {});
+  console.log(`${stamp()} first: ${await state(a)}`);
+  check(/Waiting for another pilot/.test(await state(a)), "first: nobody to join: hosting, waiting for another pilot");
+  check(await a.page.$eval("#qNow", (el) => !el.hidden), "first: Start now offered while alone");
+  await shot(a, "quick-waiting.png");
+  b = await openPage("second", "Bravo", !!process.env.PHONE);
+  await b.page.click("#qPlay");
+}
+// both pages' games start by themselves
+for (const p of [a, b]) {
+  await p.page.waitForFunction(() => document.body.classList.contains("flying"), null, { timeout: 120000 }).catch(() => {});
+  check(await p.page.evaluate(() => document.body.classList.contains("flying")), `${p.who}: the game started by itself (${await state(p)})`);
+}
+const rooms = await Promise.all([a, b].map((p) => p.page.evaluate(() => (document.getElementById("qState").textContent.match(/room (\S+?)\./) || [])[1] || "")));
+check(rooms[0] && rooms[0] === rooms[1], `both pages fly in one room (${rooms.join(", ")})`);
+if (process.env.RACE) check(all(a, /quick: room .* left for/).length + all(b, /quick: room .* left for/).length > 0, "a lone host moved into the other's room");
+const seconds = Number(secondsArg);
+for (let t = 15; t <= seconds; t += 15) {
+  await sleep(15000);
+  for (const p of [a, b]) await shot(p, `quick-${p.who}-${t}.png`);
+}
+if (GAME === "rap") {
+  for (const p of [a, b]) check(all(p, new RegExp(`quick start: pilot ${p.callsign.toUpperCase()}`)).length > 0, `${p.who}: the quick start made pilot ${p.callsign.toUpperCase()}`);
+  for (const p of [a, b]) check(all(p, /the wave begins together/).length > 0, `${p.who}: the first wave flown together`);
+  const sum = (p, re) => all(p, /Raptor: [0-9.]+s: .* run [1-9]/).reduce((s, l) => s + Number((re.exec(l) || [0, 0])[1]), 0);
+  for (const p of [a, b]) check(sum(p, /ships drawn (\d+)/) > 100, `${p.who}: the other's ship drawn (${sum(p, /ships drawn (\d+)/)} frames)`);
+}
+// PHONE=1 (Raptor): the second page's touch controls in the wave: Raptor's buttons, the pad its arrows, Fire its Ctrl
+if (process.env.PHONE && GAME === "rap") {
+  const g = b.page;
+  const shownButtons = await g.evaluate(() => [...document.querySelectorAll("#touchFlight button, #touchFire")].filter((x) => !x.hidden && x.offsetParent !== null).map((x) => x.textContent.trim()));
+  check(["Fire", "Special", "Next special", "Mega bomb"].every((n) => shownButtons.includes(n)) && !shownButtons.includes("Auto") && !shownButtons.includes("Nav"),
+        `phone: Raptor's touch buttons (${shownButtons.join(", ")})`);
+  const ship = () => {
+    const l = all(b, /Raptor: [0-9.]+s: .* run [1-9]/).pop();
+    const m = l && /ship at (-?\d+) (-?\d+)/.exec(l);
+    return m ? [Number(m[1]), Number(m[2])] : [NaN, NaN];
+  };
+  const touchAt = (id, type, dx, dy) => g.evaluate(([id, type, dx, dy]) => {
+    const el = document.getElementById(id), r = el.getBoundingClientRect();
+    el.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: "touch", isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, bubbles: true, cancelable: true,
+      clientX: r.left + r.width / 2 + dx * r.width / 2, clientY: r.top + r.height / 2 + dy * r.height / 2 }));
+  }, [id, type, dx, dy]);
+  const before = ship();
+  await touchAt("touchStick", "pointerdown", -0.9, 0); await sleep(2500); await touchAt("touchStick", "pointerup", -0.9, 0); await sleep(1500);
+  const after = ship();
+  console.log(`${stamp()} phone: the ship ${before} -> pad left ${after}`);
+  check(after[0] < before[0] - 30, "phone: the touch pad to the left flew the ship left");
+  const told = () => all(b, /Raptor: [0-9.]+s: .* run [1-9]/).reduce((n, l) => n + Number((/damage told (\d+)/.exec(l) || [0, 0])[1]), 0);
+  const was = told();
+  await touchAt("touchFire", "pointerdown", 0, 0); await sleep(6000); await touchAt("touchFire", "pointerup", 0, 0); await sleep(1500);
+  check(told() > was, `phone: Fire held fired (damage told ${was} -> ${told()})`);
+}
+for (const p of [a, b]) check(!all(p, /PAGE ERROR/).length, `${p.who}: no page errors`);
+for (const p of [a, b]) fs.writeFileSync(path.join(shotDir, `quick-${p.who}.log`), p.logs.join("\n") + "\n");
+await browser.close();
+console.log(failed ? `QUICK PAGE FAILED (${failed})` : "QUICK PAGE OK");
+process.exit(failed ? 1 : 0);
