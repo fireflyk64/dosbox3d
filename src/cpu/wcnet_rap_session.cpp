@@ -16,8 +16,12 @@
  *  nor waited for, its ship unhurt, until it is level (wcnet_rap.cpp).  Two runs of the same wave become one: the
  *  farthest's.  Each pilot's damage to the enemies (by their index in the wave's script) and to the ground is told and
  *  taken off the same enemy or tile everywhere, kept for the wave for an enemy not here yet; a pilot coming into a run
- *  is sent every hit of it so far by the run's lowest seat.  The money is only the killer's; a pilot blown up
- *  (RapDead) blows up everybody in its run.
+ *  is sent every hit of it so far by the run's lowest seat.  The money is only the killer's.
+ *
+ *  A pilot blown up (RapDead): by the room's rule, the word of its lowest seat present (WCRAPOUT, the page's "Shot
+ *  down" choice; the user, 2026-12-05: "a room toggle if one ship out is everyone or just one.  It defaults to just the
+ *  person who crashed is out"), only that pilot is out -- the others fly on, and it joins them again at its next launch,
+ *  caught up -- or everybody in its run is blown up with it (all).
  */
 
 #include <stdio.h>
@@ -74,23 +78,25 @@ struct Remote {
     int game, plrdiff;
     Bit32u diff;
     bool inWave, drawn;
+    int allOut;                     // its hello's all_out (-1: not said)
     int x, y, shield, bank;
     Bit32u pic;
     std::vector<Bit32u> shots;
     Remote() : known(false), at(-1e9), run(0), frame(0), game(-1), plrdiff(0), diff(0), inWave(false), drawn(false),
-               x(0), y(0), shield(0), bank(3), pic(0) {}
+               allOut(-1), x(0), y(0), shield(0), bank(3), pic(0) {}
 };
 
 struct RapNet {
     bool host;                      // a TCP star's hub
     bool mesh;                      // an open room of the lobby: everybody linked to everybody
+    bool allOut;                    // our word on the room's rule (WCRAPOUT=all): one shot down, everybody out
     int self, seats;
     std::string callsign;
     Listener *listener;
     std::vector<Peer *> peers;
     Remote remotes[kMaxSeats];
     double linkedAt;
-    RapNet() : host(false), mesh(false), self(-1), seats(2), listener(NULL), linkedAt(-1e9) {}
+    RapNet() : host(false), mesh(false), allOut(false), self(-1), seats(2), listener(NULL), linkedAt(-1e9) {}
     ~RapNet() {
         for (size_t i = 0; i < peers.size(); i++) delete peers[i];
         delete listener;
@@ -126,6 +132,12 @@ bool configured() {
     return getenv("WCROOM") || getenv("WCHOST") || getenv("WCPORT");
 }
 
+// WCRAPOUT: "all" (one pilot shot down blows up everybody in its run), else only that pilot is out (the default)
+bool all_out_from_env() {
+    const char *env = getenv("WCRAPOUT");
+    return env && !strcmp(env, "all");
+}
+
 std::string own_callsign() {
     const char *env = getenv("WCCALLSIGN");
     return env && env[0] ? env : "Pilot";
@@ -140,6 +152,7 @@ void send_hello(Peer *p) {
     h->set_player((Bit32u)g_net->self);
     h->set_seats((Bit32u)g_net->seats);
     h->set_mesh(true);
+    h->set_all_out(g_net->allOut);
     p->conn.send(msg);
 }
 
@@ -147,6 +160,7 @@ bool start() {
     net_config.reset_from_env();
     RapNet *n = new RapNet();
     n->callsign = own_callsign();
+    n->allOut = all_out_from_env();
     n->seats = net_config.lobby_players > 0 ? std::min((int)kMaxSeats, net_config.lobby_players) : 2;
     std::string where;
     bool client;
@@ -192,6 +206,7 @@ bool start() {
         n->peers.push_back(p);
         NetworkMessage msg;
         msg.mutable_rap_hello()->set_callsign(n->callsign);
+        msg.mutable_rap_hello()->set_all_out(n->allOut);
         p->conn.send(msg);
     } else {
         Listener *l = NULL;
@@ -216,8 +231,8 @@ bool start() {
         }
     }
     g_net = n;
-    wclog(1, "Raptor: %s at %s, %d seats, callsign %s", n->mesh ? "OPEN ROOM" : n->host ? "HOST" : "GUEST", where.c_str(),
-          n->seats, n->callsign.c_str());
+    wclog(1, "Raptor: %s at %s, %d seats, callsign %s, shot down: %s", n->mesh ? "OPEN ROOM" : n->host ? "HOST" : "GUEST", where.c_str(),
+          n->seats, n->callsign.c_str(), n->allOut ? "everybody out" : "only that pilot out");
     if (n->mesh) {
         char line[96];
         snprintf(line, sizeof(line), "In %s as pilot %d of %d: fly with whoever is here", where.c_str(), n->self + 1, n->seats);
@@ -304,6 +319,7 @@ void handle(Peer *p, NetworkMessage &msg) {
             p->callsign = callsign;
             g_net->remotes[p->player] = Remote();
             g_net->remotes[p->player].callsign = callsign;
+            g_net->remotes[p->player].allOut = h.has_all_out() ? (int)h.all_out() : -1;
             send_hello(p);
             notice(callsign + " is in the room as pilot " + std::to_string(p->player + 1));
         } else if (g_net->host) {
@@ -319,8 +335,10 @@ void handle(Peer *p, NetworkMessage &msg) {
             p->hello = true;
             g_net->remotes[player] = Remote();
             g_net->remotes[player].callsign = callsign;
+            g_net->remotes[player].allOut = h.has_all_out() ? (int)h.all_out() : -1;
             NetworkMessage reply;
             reply.mutable_rap_hello()->set_callsign(g_net->callsign);
+            reply.mutable_rap_hello()->set_all_out(g_net->allOut);
             reply.mutable_rap_hello()->set_player((Bit32u)player);
             reply.mutable_rap_hello()->set_seats((Bit32u)g_net->seats);
             p->conn.send(reply);
@@ -339,6 +357,7 @@ void handle(Peer *p, NetworkMessage &msg) {
             g_net->self = h.has_player() ? (int)h.player() : 1;
             if (h.has_seats() && h.seats() >= 2) g_net->seats = (int)std::min((Bit32u)kMaxSeats, h.seats());
             g_net->remotes[0].callsign = callsign;
+            g_net->remotes[0].allOut = h.has_all_out() ? (int)h.all_out() : -1;
             char line[160];
             snprintf(line, sizeof(line), "In %s's room as pilot %d of %d", p->callsign.c_str(), g_net->self + 1, g_net->seats);
             notice(line);
@@ -381,10 +400,14 @@ void handle(Peer *p, NetworkMessage &msg) {
         if (!p->hello) return;
         const RapDead &d = msg.rap_dead();
         const int seat = seat_of(p, d.has_player(), d.player());
+        const std::string who = seat >= 0 && seat < kMaxSeats && !g_net->remotes[seat].callsign.empty() ? g_net->remotes[seat].callsign : std::string("A pilot");
         if (d.run() && d.run() == g_run && g_inWave && !g_deadIn && !g_deadOut) {
-            g_deadIn = true;
-            const std::string who = seat >= 0 && seat < kMaxSeats ? g_net->remotes[seat].callsign : std::string("a pilot");
-            notice(who + " was shot down: the mission is over for everybody");
+            if (d.all()) {
+                g_deadIn = true;
+                notice(who + " was shot down: the wave is over for everybody (this room's rule)");
+            } else {
+                notice(who + " was shot down: the others fly on, and " + who + " comes back in at the next launch");
+            }
         }
         if (g_net->host) {
             NetworkMessage out;
@@ -470,6 +493,21 @@ void poll_peers() {
         delete p;
         g_net->peers.erase(g_net->peers.begin() + i);
     }
+}
+
+// The room's rule for a pilot shot down: the word of its lowest seat present (ours, if no lower seat is here)
+bool room_all_out() {
+    int low = g_net->self < 0 ? 0 : g_net->self;
+    bool all = g_net->allOut;
+    for (size_t i = 0; i < g_net->peers.size(); i++) {
+        const Peer *p = g_net->peers[i];
+        const int s = direct() ? p->player : 0;
+        if (!p->hello || !p->conn.is_open() || s < 0 || s >= kMaxSeats || s >= low) continue;
+        if (g_net->remotes[s].allOut < 0) continue;
+        low = s;
+        all = g_net->remotes[s].allOut > 0;
+    }
+    return all;
 }
 
 // the pilots with us in the room (said hello)
@@ -754,9 +792,12 @@ void rap_session_dead() {
     NetworkMessage msg;
     msg.mutable_rap_dead()->set_player((Bit32u)(g_net->self < 0 ? 0 : g_net->self));
     msg.mutable_rap_dead()->set_run(g_run);
+    const bool all = room_all_out();
+    msg.mutable_rap_dead()->set_all(all);
     send_all(msg, false);
     g_deadOut = true;
-    wclog(1, "Raptor: our ship blown up: the mission is over for everybody (run %08x)", g_run);
+    wclog(1, "Raptor: our ship blown up: %s (run %08x)", all ? "the wave is over for everybody (the room's rule)" : "the others fly on", g_run);
+    if (!all && others() > 0) notice("Shot down: the others fly on; you join them again at your next launch");
 }
 
 void rap_session_draw() {

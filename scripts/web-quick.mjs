@@ -106,6 +106,98 @@ if (process.env.DROPIN) {
   console.log(failed ? `QUICK PAGE FAILED (${failed})` : "QUICK PAGE OK");
   process.exit(failed ? 1 : 0);
 }
+// SHOTDOWN=one|all (Raptor): the room's rule for a pilot shot down.  Both press Play and fly the first wave; the first (the
+// room's lowest seat, whose word counts: its page's "Shot down" menu set to OUT) is blown up 70 s after its game's boot.
+// one: the second flies on, told; the first's game makes a new pilot and joins the second's wave again, caught up.
+// all: the second is blown up with it.
+if (process.env.SHOTDOWN) {
+  const rule = process.env.SHOTDOWN;
+  const a1 = await openPage("first", "Alpha", false, false, "1:!rapgod=1,70:!rapgod=0,70.5:!rapenergy=0");
+  await a1.page.selectOption("#qOut", rule === "all" ? "all" : "one");
+  const b1 = await openPage("second", "Bravo", false, false, "1:!rapgod=1");
+  await b1.page.selectOption("#qOut", rule === "all" ? "one" : "all");     // (the other word: the lowest seat's counts)
+  await a1.page.click("#qPlay");
+  await a1.page.waitForFunction(() => /Waiting for another pilot/.test(document.getElementById("qState").textContent), null, { timeout: 90000 }).catch(() => {});
+  await b1.page.click("#qPlay");
+  for (let n = 0; n < 150 && !all(a1, /our ship blown up/).length; n++) await sleep(1000);
+  check(all(a1, /Raptor: OPEN ROOM .*shot down: (only that pilot out|everybody out)/).some((l) => rule === "all" ? /everybody out/.test(l) : /only that pilot/.test(l)), `first: its word on the rule is ${rule}`);
+  check(all(a1, /our ship blown up/).length > 0, `first: blown up (${(all(a1, /our ship blown up/)[0] || "").slice(0, 120)})`);
+  await sleep(8000);
+  const framesB = () => all(b1, W.frames).slice(-4).reduce((s, l) => s + Number((W.frames.exec(l) || [0, 0])[1]), 0);
+  if (rule === "all") {
+    check(all(b1, /Alpha was shot down: the wave is over for everybody/).length > 0, "second: told the wave is over for everybody");
+    check(all(b1, /our wave is over/).length > 0, "second: its wave over too");
+  } else {
+    check(all(b1, /Alpha was shot down: the others fly on/).length > 0, "second: told the first was shot down, flying on");
+    check(!all(b1, /our wave is over/).length && framesB() > 60, `second: flies on in its wave (${framesB()} frames in 4 s)`);
+    const after = () => a1.logs.slice(a1.logs.findIndex((l) => /our ship blown up/.test(l)));
+    for (let n = 0; n < 180 && !after().some((l) => /level with the others/.test(l)); n++) await sleep(1000);
+    check(after().some((l) => /quick start: pilot ALPHA/.test(l)), "first: a new pilot made after its death");
+    check(after().some((l) => /Joining Bravo's wave/.test(l)) && after().some((l) => /level with the others/.test(l)), `first: back in the second's wave, caught up (${(after().find((l) => /behind .*fast-forwarding/.test(l)) || "").slice(0, 80)})`);
+    await shot(a1, "out-first.png"); await shot(b1, "out-second.png");
+  }
+  for (const p of [a1, b1]) check(!all(p, /PAGE ERROR/).length, `${p.who}: no page errors`);
+  for (const p of [a1, b1]) fs.writeFileSync(path.join(shotDir, `quick-${p.who}.log`), p.logs.join("\n") + "\n");
+  await browser.close();
+  console.log(failed ? `QUICK PAGE FAILED (${failed})` : "QUICK PAGE OK");
+  process.exit(failed ? 1 : 0);
+}
+// DOSBOX=1: a game started on the one-game page is /dosbox/'s lobby's too.  The first presses Play and Start now; a
+// /dosbox/ page (a plain visit: the game it opens with is its own pick) comes into the lobby, is told of the room in
+// its chat, clicks the room's code there, is in the room with Fly offered, flies, and is in the first's wave with it.
+// (That page's game started past its menus, env.WCQUICK=1, as the one-game page's is, for the test's sake: a /dosbox/
+// pilot flies Raptor's menus.)
+if (process.env.DOSBOX) {
+  const tag = GAME === "tv" ? "TV" : "RAP";
+  const a1 = await openPage("quick", "Alpha", false, false, W.script);
+  await a1.page.click("#qPlay");
+  await a1.page.waitForFunction(() => !document.getElementById("qNow").hidden, null, { timeout: 90000 }).catch(() => {});
+  await a1.page.click("#qNow");
+  await a1.page.waitForFunction(() => document.body.classList.contains("flying"), null, { timeout: 60000 }).catch(() => {});
+  const code = await a1.page.evaluate(() => (document.getElementById("qState").textContent.match(/room (\S+?)\./) || [])[1] || "");
+  check(code.startsWith(tag + "-"), `quick: flying in room ${code}`);
+  await sleep(15000);
+  // the /dosbox/ page: a plain visit
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  const d1 = { page, logs: [], who: "dosbox", callsign: "Delta" };
+  page.on("console", (m) => { const t = m.text(); d1.logs.push(t); if (/lobby: (joined|player|asked)|Joining|level with|OPEN ROOM|could not|failed|Aborted/.test(t)) console.log(`${stamp()} [dosbox] ${t.slice(0, 190)}`); });
+  page.on("pageerror", (e) => { console.log(`${stamp()} [dosbox] PAGE ERROR: ${e.message}`); d1.logs.push("PAGE ERROR " + e.message); });
+  const u = new URL(process.env.DOSBOX_URL || (/\/quick\//.test(pageUrl) ? "../../" : "../dosbox/"), pageUrl);
+  u.searchParams.set("server", lobbyUrl);
+  u.searchParams.set("env.WCNET_LOG", "2");
+  u.searchParams.set("env.WCQUICK", "1");
+  if (W.script) { u.searchParams.set("env.WCNET_KEYSCRIPT", W.script); u.searchParams.set("env.WCNET_KEYSCRIPT_FROM", "boot"); }
+  if (process.env.HALL) u.searchParams.set("hall", process.env.HALL);
+  console.log(`${stamp()} dosbox: ${u}`);
+  await page.goto(u.toString());
+  await page.evaluate(() => { const c = document.getElementById("callsign"); c.value = "Delta"; c.dispatchEvent(new Event("change")); });
+  check(!(await page.evaluate(() => document.body.dataset.quick || "")), "dosbox: the multiplayer page itself (no one-game panel)");
+  const link = `#hallLog a.roomcode:text("${code}")`;
+  await page.waitForSelector(link, { timeout: 90000 }).catch(() => {});
+  const told = await page.$$eval("#hallLog div", (ds) => ds.map((d) => d.textContent));
+  const line = told.find((t) => t.includes(code)) || "";
+  check(!!line, `dosbox: its lobby chat tells of the room (${line.slice(0, 120) || told.slice(-3).join(" | ").slice(0, 160)})`);
+  await page.click(link).catch((e) => console.log(`${stamp()} dosbox: no link to click: ${String(e.message).split("\n")[0]}`));
+  await page.waitForFunction(() => !document.getElementById("fly").disabled, null, { timeout: 120000 }).catch(() => {});
+  // (who flies: said once that pilot's hello is in, a moment after the join)
+  await page.waitForFunction(() => /Alpha is flying/.test(document.getElementById("status").textContent), null, { timeout: 15000 }).catch(() => {});
+  const st = await page.$eval("#status", (el) => el.textContent);
+  check(!(await page.$eval("#fly", (b) => b.disabled)), `dosbox: in the room, Fly offered (${st.slice(0, 140)})`);
+  check(/Alpha/.test(st) && /fly/i.test(st), "dosbox: told who is flying, and to press Fly");
+  await page.click("#fly");
+  for (let n = 0; n < 150 && !all(d1, W.caught).length; n++) await sleep(1000);
+  check(all(d1, W.joined("Alpha")).length > 0 && all(d1, W.caught).length > 0, `dosbox: in the quick page's ${GAME === "tv" ? "level" : "wave"} with it (${(all(d1, W.joined("Alpha"))[0] || "").slice(0, 100)})`);
+  await sleep(10000);
+  await shot(a1, "dosbox-quick.png"); await shot(d1, "dosbox-dosbox.png");
+  const drawnA = GAME === "tv" ? all(a1, W.drawn).length : all(a1, /Raptor: [0-9.]+s: .* run [1-9]/).slice(-5).reduce((s, l) => s + Number((/ships drawn (\d+)/.exec(l) || [0, 0])[1]), 0);
+  check(drawnA > (GAME === "tv" ? 0 : 50), `quick: the /dosbox/ pilot's ship seen (${drawnA})`);
+  for (const p of [a1, d1]) check(!all(p, /PAGE ERROR/).length, `${p.who}: no page errors`);
+  for (const p of [a1, d1]) fs.writeFileSync(path.join(shotDir, `quick-${p.who}.log`), p.logs.join("\n") + "\n");
+  await browser.close();
+  console.log(failed ? `QUICK PAGE FAILED (${failed})` : "QUICK PAGE OK");
+  process.exit(failed ? 1 : 0);
+}
 const a = await openPage("first", "Alpha");
 // (/dosbox/'s own panels are not shown on a one-game page; its picture is not until the game runs)
 const shown = await a.page.evaluate(() => ["top", "deck", "pilotBar", "saves"].filter((id) => document.getElementById(id).offsetParent !== null));

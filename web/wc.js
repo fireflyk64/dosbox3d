@@ -1242,6 +1242,8 @@ function renderMission() {
   $("tvCraftLabel").hidden = $("tvCraftGuestLabel").hidden = !isTvRoom() || one;
   $("tvCraftHost").disabled = $("tvCraftGuest").disabled = !isHost() || running;
   tvCraftOffer();
+  // (Raptor: a pilot shot down, alone out or everybody's wave over: the room's lowest seat's word)
+  $("rapOutLabel").hidden = !isRap() || one;
   if (diff) {
     $("collisions").parentElement.hidden = true;
     lobby.rocks = "on";
@@ -1709,6 +1711,14 @@ function updateActions() {
     else if (!lobby.game) status(`${source.game.title} is picked: host a room, join an open game, or join a friend's by its code.`);
     else if (soloRoom()) { $("fly").textContent = "Fly"; status(needsPeers ? `Leave this room and host a room for at least ${minSeats()} players.` : `Room ${lobby.game.code} is yours alone: press Fly.`); }
     else if (isHost()) { $("fly").textContent = "Fly (starts everyone)"; status(`You host room ${lobby.game.code}.`); }
+    else if (comeAndGo()) {
+      // (an open room -- Raptor's, Terminal Velocity's, Privateer's: perhaps a one-game page's -- nobody waits for a host:
+      // who flies is joined)
+      const f = lobby.game.players.find((p) => p.occupied && p.id !== lobby.game.selfId && lobby.flying.has(p.id));
+      $("fly").textContent = "Fly";
+      status(f ? `${lobby.names.get(f.id) || `Pilot ${f.id + 1}`} is flying in room ${lobby.game.code}: press Fly to join the flight.`
+        : `You are in room ${lobby.game.code}: press Fly; whoever comes joins you.`);
+    }
     else { $("fly").textContent = "Fly"; status(lobby.flying.has(0) ? "The host is already flying: press Fly to join the mission."
                                                 : "Fly opens once the host flies. To fly alone, leave the room and make your own with Players at 1."); }
   }
@@ -2233,7 +2243,8 @@ async function joinFromLobby(code) {
   await joinRoom({ create: false });
   if (lobby.game) {
     autoCode = code;
-    tell(`You are in room ${code} (step 2): the host presses Fly when everyone is in.`);
+    tell(comeAndGo() ? `You are in room ${code} (step 2), an open room: press Fly to join whoever is flying; anyone may come and go.`
+      : `You are in room ${code} (step 2): the host presses Fly when everyone is in.`);
     $("setup").scrollIntoView({ block: "nearest", behavior: "smooth" });
   } else {
     const why = $("status").textContent;
@@ -2358,6 +2369,7 @@ async function joinOpenGame({ series = false, only = "" } = {}) {
         if (lobby.game || running) return;
       }
       $("room").value = r.code;
+      log(`open game: trying room ${r.code} (${r.game}, ${r.free} free)`);
       await joinRoom({ create: false, game: r.game });
       if (lobby.game) {
         autoCode = r.code;
@@ -2783,6 +2795,18 @@ for (const id of ["tvCraftHost", "tvCraftGuest"]) {
   try { const v = localStorage.getItem(key); if (v && [...$(id).options].some((o) => o.value === v)) $(id).value = v; } catch (e) { /* the first */ }
   $(id).addEventListener("change", () => { try { localStorage.setItem(key, $(id).value); } catch (e) { /* not kept */ } });
 }
+// Raptor's rule for a pilot shot down (src/cpu/wcnet_rap_session.cpp, WCRAPOUT): "one" (the default: the user,
+// 2026-12-05, "It defaults to just the person who crashed is out") or "all"; remembered in this browser.  A one-game
+// page's own menu (#qOut) is the same choice.
+const RAP_OUT_KEY = "wc:rapOut";
+try { const v = localStorage.getItem(RAP_OUT_KEY); if (v === "one" || v === "all") $("rapOut").value = v; } catch (e) { /* the first */ }
+function rapOutSet(v) {
+  if (v !== "one" && v !== "all") return;
+  $("rapOut").value = v;
+  if ($("qOut")) $("qOut").value = v;
+  try { localStorage.setItem(RAP_OUT_KEY, v); } catch (e) { /* not kept */ }
+}
+$("rapOut").addEventListener("change", () => rapOutSet($("rapOut").value));
 const FULL_START_KEY = "wc:fullStart";
 try { if (sessionStorage.getItem(FULL_START_KEY) === "off") $("fullStart").checked = false; } catch (e) { /* ticked */ }
 $("fullStart").addEventListener("change", () => { try { sessionStorage.setItem(FULL_START_KEY, $("fullStart").checked ? "on" : "off"); } catch (e) { /* not kept */ } });
@@ -3072,6 +3096,7 @@ async function start(fromGesture) {
     if (isPriv() && together) env.WCPRIVFF = $("privFF").value;
     if (privCrewRoom() && together) env.WCPRIVCREW = "1";
     // (an open room's craft are its lowest seat's word: every pilot's page gives its own menus')
+    if (isRap() && together) env.WCRAPOUT = $("rapOut").value;
     if (isTv() && together && (isHost() || comeAndGo())) env.WCTVLOOKS = `${$("tvCraftHost").value},${$("tvCraftGuest").value}`;
     if (cfg.lastname && !solo) env.WCLASTNAME = cfg.lastname;
     if (cfg.firstname && !solo) env.WCFIRSTNAME = cfg.firstname;
@@ -3566,7 +3591,13 @@ const controls = initControls({
 //     lower code (the other host, asking the same, stays).
 //   * The games whose registry says `quickStart` (Raptor, Terminal Velocity) are started with WCQUICK=1: past their
 //     menus, into the first level under the call sign (start).
-const quick = { want: false, busy: false, goAt: 0, mergeAt: 0, merging: false, said: "" };
+const quick = { want: false, busy: false, goAt: 0, mergeAt: 0, merging: false, said: "", step: "", stepAt: 0, pressedAt: 0, warned: false };
+// (Play's step under way, logged with its time since the press: a Play that seems to do nothing says where it is --
+// scripts/web-quick-stress.sh)
+function quickStep(what) {
+  quick.step = what; quick.stepAt = Date.now();
+  log(`quick: ${what} (${((Date.now() - quick.pressedAt) / 1000).toFixed(1)} s after Play)`);
+}
 const QUICK_MERGE_MS = 15000, QUICK_SETTLE_MS = 2000;
 function quickName() { return ($("qCallsign").value.trim() || given.name).slice(0, 11); }
 // The others in the room; one of them flying (its seat, or -1); are we its lowest seat (who starts the game when two
@@ -3612,7 +3643,7 @@ async function quickPlay() {
   log(`quick: Play pressed${quick.busy ? " (busy)" : ""}${running ? " (running)" : ""}${lobby.game ? ` (in room ${lobby.game.code})` : ""}${$("join").disabled ? " (a join under way)" : ""}`);
   if (quick.busy || running || lobby.game) return;
   unlockAudio(true);
-  quick.busy = true; quick.want = true; quick.said = "";
+  quick.busy = true; quick.want = true; quick.said = ""; quick.pressedAt = Date.now(); quick.warned = false;
   $("callsign").value = $("qCallsign").value.trim().slice(0, 11);
   keepName("callsign");
   hall.announce();
@@ -3620,6 +3651,7 @@ async function quickPlay() {
   try {
     if (!source || !runs(source, QUICK)) {
       const h = holderOf(QUICK);
+      quickStep(h ? `the game: ${h}` : "the game: fetching the free one");
       if (h) switchTo(h, QUICK);
       else if (demoOf(QUICK)) await getGame(demoOf(QUICK));
     }
@@ -3627,10 +3659,14 @@ async function quickPlay() {
     if (source.game.id !== QUICK && runs(source, QUICK)) setSource(source, QUICK);
     $("private").checked = false; showPassword();
     // (?quickhost=1: no room looked for, one hosted at once: the page tests' two lone hosts, scripts/web-quick.mjs RACE)
-    if (!lobby.game && query.get("quickhost") !== "1") await joinOpenGame({ only: QUICK });
+    if (!lobby.game && query.get("quickhost") !== "1") {
+      quickStep(`looking for an open room (the lobby: ${hall.inside() ? "in it" : "not in it"}${seeking ? ", a search under way" : ""}${$("join").disabled ? ", a join under way" : ""})`);
+      await joinOpenGame({ only: QUICK });
+    }
     if (!lobby.game && !running) {
       $("room").value = "";
       $("seats").value = String(maxSeats()); seatsSet = true;
+      quickStep(`hosting a room${$("join").disabled ? " (a join under way)" : ""}`);
       await hostRoom();
     }
     if (!lobby.game && !running) quick.said = $("status").textContent || "No room could be had just now: press Play again.";
@@ -3639,7 +3675,7 @@ async function quickPlay() {
     quick.said = `Something went wrong: ${e && e.message ? e.message : e}. Press Play again.`;
     log(`quick: Play failed: ${e && e.stack ? e.stack : e}`);
   } finally {
-    quick.busy = false;
+    quick.busy = false; quick.step = "";
     quickRender();
   }
 }
@@ -3672,6 +3708,11 @@ async function quickMerge() {
 }
 function quickTick() {
   if (!QUICK) return;
+  // (Play busy a long while: said, with the step it is at)
+  if (quick.busy && !quick.warned && Date.now() - quick.pressedAt > 45000) {
+    quick.warned = true;
+    log(`quick: Play still busy after ${((Date.now() - quick.pressedAt) / 1000).toFixed(0)} s, at "${quick.step}" for ${((Date.now() - quick.stepAt) / 1000).toFixed(0)} s (status: ${$("status").textContent})`);
+  }
   quickRender();
   if (running || !lobby.game || soloRoom() || !quick.want) { quick.goAt = 0; return; }
   const others = quickOthers();
@@ -3700,6 +3741,7 @@ if (QUICK) {
   $("qNow").addEventListener("click", () => { unlockAudio(true); quick.want = true; fly(PHONE); });
   $("qFull").addEventListener("click", () => goFullscreen());
   if ($("qChoose")) $("qChoose").addEventListener("click", () => $("gamefile").click());
+  if ($("qOut")) { $("qOut").value = $("rapOut").value; $("qOut").addEventListener("change", () => rapOutSet($("qOut").value)); }
   const qd = $("qDrop");
   if (qd) {
     for (const ev of ["dragenter", "dragover"]) qd.addEventListener(ev, (e) => { e.preventDefault(); qd.classList.add("over"); });

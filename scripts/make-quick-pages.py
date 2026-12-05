@@ -29,7 +29,8 @@ PAGES = [
         "credit": 'Free shareware by Cygnus Studios, published by Apogee (1994): <a href="demos/1rap12.zip">1rap12.zip</a>, exactly as released.',
         "full": 'Have the full game? <a href="https://store.steampowered.com/app/358360/" target="_blank" rel="noopener">Raptor, 1994 Classic Edition</a> on Steam: <b>Manage &rsaquo; Browse local files</b>, zip that folder and drop the zip here.',
         "keys": "<b>Keys:</b> arrows fly, <kbd>Ctrl</kbd> fires, <kbd>Alt</kbd> special weapon, <kbd>Space</kbd> next special, right <kbd>Shift</kbd> mega bomb, <kbd>P</kbd> pause. A gamepad works too. On a phone: the pad steers, Fire shoots.",
-        "how": "Press Play: you join the pilots who are flying (your game catches up with them in a moment), or wait for one yourself; the wave starts as soon as two of you are in, under your call sign, or start now and the others join you. Anyone can leave: the others fly on. Shot down, all of you are: you start again together.",
+        "how": "Press Play: you join the pilots who are flying (your game catches up with them in a moment), or wait for one yourself; the wave starts as soon as two of you are in, under your call sign, or start now and the others join you. Anyone can leave: the others fly on.",
+        "options": '<label id="qOutLabel" title="A pilot shot down is out alone (the others fly on, and the pilot joins them again at the next launch, caught up), or the wave ends for everybody flying it. The word of the room\'s lowest seat counts">Shot down: <select id="qOut"><option value="one">only that pilot is out</option><option value="all">the wave ends for everybody</option></select></label>',
     },
     {
         "dir": "tv", "game": "tv", "title": "Terminal Velocity", "short": "Terminal Velocity",
@@ -81,13 +82,15 @@ STYLE = """
   #qDrop.over { border-color: var(--amber); color: var(--amber); }
   #qDrop button { font-size: 12px; padding: 3px 10px; }
   #qSource { font-size: 12px; color: var(--muted); }
+  #qOptions select { font: inherit; font-size: 12px; padding: 2px 4px; }
   #qSource[data-state="error"] { color: var(--red); }
-  body.quick.flying #qPlayRow label, body.quick.flying #qPlay, body.quick.flying #qHow, body.quick.flying #qDrop, body.quick.flying #qCredit { display: none; }
+  body.quick.flying #qPlayRow label, body.quick.flying #qPlay, body.quick.flying #qHow, body.quick.flying #qDrop, body.quick.flying #qCredit, body.quick.flying #qOptions { display: none; }
   @media (max-width: 600px) { #qMore { margin-left: 0; } #qPlay { flex: 1 1 100%; } #qCallsign { flex: 1; } #qPlayRow label { flex: 1 1 100%; } }
 """
 
 
 def panel(p):
+    options = f'\n    <p class="hint" id="qOptions">{p["options"]}</p>' if p.get("options") else ""
     drop = ""
     if p["full"]:
         drop = f"""
@@ -111,7 +114,7 @@ def panel(p):
     <div id="qState" role="status">Loading&hellip;</div>
     <div id="qPilots"></div>
     <p class="hint" id="qHow">{p['how']}</p>
-    <p class="hint" id="qKeys">{p['keys']}</p>{drop}
+    <p class="hint" id="qKeys">{p['keys']}</p>{options}{drop}
     <p class="hint" id="qCredit">{p['credit']} <span id="qSource"></span></p>
   </section>
 """

@@ -353,11 +353,18 @@ code later if it has free slots".
 * **Damage.**  The others' damage to an enemy not here yet (a laggard's) is kept for the wave (a map by index, at most
   8192), not 4 s.  Every pilot keeps the run's hits (`g_runHits`, its own and the others'); a pilot come into the run
   is sent them all by the run's lowest seat present (RapHits.catchup = 1 + its seat: the others ignore it).
-* Death is as before: a pilot shot down ends the wave for everybody in its run (the user's first rule); the quick
-  start then makes each a new pilot and the next launch starts together.
+* **Shot down: the room's rule** (the user, 2026-12-05: "a room toggle if one ship out is everyone of just one.  It
+  defaults to just the person who crashed is out").  WCRAPOUT (the page's "Shot down" menu, in /dosbox/'s room panel
+  and on the one-game page; remembered in the browser): `one` (the default) or `all`.  The room's rule is its lowest
+  seat present's word (RapHello.all_out; ours if no lower seat is here), decided by the pilot shot down and told in
+  RapDead.all.  `one`: only that pilot is out; the others are told ("... was shot down: the others fly on") and fly on;
+  the pilot's next launch (the quick start makes a new pilot) joins the farthest wave again, caught up.  `all`: as it
+  was (the user's first rule), everybody in its run blown up with it.
 * The quick start's first-launch wait (WCQUICKPILOTS) is gone: nobody waits; a pilot starting a moment later catches
   up in a few frames.
 * Rigs: `QUICK=1 QUICK_PILOTS=1 GUEST_LATE=40 scripts/rapnet-duo.sh 75 "1:!rapgod=1,2:!rapshot=1300:h1300"
   "1:!rapgod=1,2:!rapshot=1300:g1300"` (TCP: the guest joins 900 frames late, the two pictures at frame 1300 alike);
   `DROPIN=1 scripts/web-quick.sh` (three pages: the second joins 30 s late, the first's page closed, the third joins
   the second's room: QUICK PAGE OK).  The per-second report says "fast-forwarded N at frame F".
+  `SHOTDOWN=one|all scripts/web-quick.sh` (two pages, the first blown up mid-wave: `one`, the second flies on and the first
+  comes back into its wave caught up; `all`, both blown up).

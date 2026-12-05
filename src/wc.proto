@@ -1052,6 +1052,7 @@ message RapHello {
     optional uint32 player = 2;
     optional uint32 seats = 3;
     optional bool mesh = 4;             // an open room's: `player` the sender's own seat (everybody linked to everybody)
+    optional bool all_out = 5;          // the sender's word (WCRAPOUT=all): one pilot shot down ends the wave for everybody
 }
 
 // A pilot's state: every frame of a wave, else ten times a second.  The launch: a pilot at the ship computer's
@@ -1091,6 +1092,7 @@ message RapHits {
 message RapDead {
     optional uint32 player = 1;
     optional uint32 run = 2;
+    optional bool all = 3;              // the room's rule (its lowest seat's all_out): everybody in the run blown up too
 }
 
 // The TIE Fighter demo (docs/tiedemo.md).  A pilot says hello; the host answers with its seat.

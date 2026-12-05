@@ -37,6 +37,12 @@ and: "the overall dosbox/ game page must stay the same".
 * In flight: the picture as large as the window allows, Full screen, the room and its pilots, the keys.  On a phone
   the touch controls are the game's own (Raptor: Fire Ctrl, Special Alt, Next special Space, Mega bomb the right
   Shift, the pad its arrow keys; the Wing Commander buttons it has no use for not shown).
+* Raptor's page has the room's rule for a pilot shot down ("Shot down: only that pilot is out", the default, or "the
+  wave ends for everybody"; /dosbox/'s room panel has the same menu): docs/raptor.md section 11.
+* A room started here is /dosbox/'s lobby's too (one lobby, WC-LOBBY): its lowest seat tells a pilot coming into the
+  lobby of it (its code a link in the chat), and Join open game there finds it; /dosbox/'s page then says who is
+  flying and to press Fly (a /dosbox/ pilot flies the game's own menus, then joins the wave: Raptor's caught up with,
+  Terminal Velocity's level as it stands).
 * A dropped file of another game is refused: "This page plays Raptor only: the other games are on the page More DOS
   games here links".
 
@@ -72,4 +78,11 @@ and: "the overall dosbox/ game page must stay the same".
   joins, both start by themselves, the call signs are the pilots', the first wave flown together, each draws the
   other's ship.  `RACE=1`: two lone hosts merge.  `PHONE=1`: the second is a phone (Pixel 7): Raptor's touch
   buttons, the pad flies the ship, Fire fires.  `GAME=tv|rv`: the other pages.
-* /dosbox/ is the same page as before: its index.html is not changed (the build's copy compared with the site's).
+* `DROPIN=1`: three pages come and go (docs/raptor.md section 11).  `SHOTDOWN=one|all`: a pilot shot down.  `DOSBOX=1`: the
+  one-game page flies, a /dosbox/ page is told of its room in the lobby's chat, clicks it, flies, and is in its wave.
+* `scripts/web-quick-stress.sh` (the user, 2026-12-05: "a stress test for the nothing-for-2-minutes"): pilots come one
+  after another and press Play (ARRIVALS, two at once every fifth), the oldest of more than LIVE pages leaves -- closed,
+  crashed or frozen as a phone's background tab -- and each Play is timed to a room and to flying; one with no room,
+  no game and no word after PLAY_LIMIT_S s is STUCK, dumped (its log, the others', a picture) to OUT/stuck-<n>.*.
+  `LIVE_SITE=1`: the live /raptor/ against the public server, in a lobby of the test's own.  Ends "QUICK STRESS OK".
+* /dosbox/ is the same page as before, with Raptor's "Shot down" menu in its room panel (Raptor rooms only).
