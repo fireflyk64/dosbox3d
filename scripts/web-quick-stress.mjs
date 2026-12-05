@@ -7,7 +7,8 @@
 // kept open but nobody answering), closed a minute later.  Two arrivals may press Play at the same moment (every
 // fifth).
 //
-// Each Play is timed: to a room (or the game started), and to flying when somebody else is there.  A Play that has
+// Every other pilot presses Play while its page is still getting the game's files ("Getting Raptor..."): such a press
+// was lost (Play is off for that moment), the bug this test found.  Each Play is timed: to a room (or the game started), and to flying when somebody else is there.  A Play that has
 // neither a room, nor its game, nor a word on why after PLAY_LIMIT_S seconds is STUCK: its page's whole log, what it
 // shows and a picture go to OUT/stuck-<n>.*, and the test fails.  Ends "QUICK STRESS OK" with a table of the times.
 //
@@ -56,16 +57,27 @@ async function arrive(n) {
   u.searchParams.set("env.WCNET_KEYSCRIPT_FROM", "boot");
   if (process.env.HALL) u.searchParams.set("hall", process.env.HALL);
   pilots.push(p);
+  // (every other pilot presses Play while the page is still getting the game's files -- "Getting Raptor..." -- as one
+  // who presses at once does: the press then must wait for them, not be lost)
+  p.early = n % 2 === 1;
   await page.goto(u.toString(), { timeout: 60000 }).catch((e) => p.logs.push(`goto: ${e.message}`));
-  await page.waitForFunction(() => !document.getElementById("qPlay").disabled, null, { timeout: 90000 }).catch(() => {});
-  await page.fill("#qCallsign", name).catch(() => {});
+  if (p.early) {
+    await page.waitForFunction(() => /^Getting/.test(document.getElementById("qState").textContent), null, { timeout: 20000, polling: 20 })
+      .catch(() => { p.early = false; p.logs.push("(the files were there before a press could come while they were fetched)"); });
+  }
+  if (!p.early) {
+    await page.waitForFunction(() => !document.getElementById("qPlay").disabled, null, { timeout: 90000 }).catch(() => {});
+    await page.fill("#qCallsign", name).catch(() => {});
+  }
   return p;
 }
 
 async function play(p) {
   p.playAt = Date.now();
-  console.log(`${stamp()} ${p.name}: Play (${pilots.filter((q) => !q.gone && q !== p).length} other pages open)`);
-  await p.page.click("#qPlay", { timeout: 10000 }).catch((e) => p.logs.push(`click: ${e.message}`));
+  console.log(`${stamp()} ${p.name}: Play${p.early ? " while the game's files are fetched" : ""} (${pilots.filter((q) => !q.gone && q !== p).length} other pages open)`);
+  // (early: the button pressed as a finger does, whatever state it is in -- a press on a disabled one is lost)
+  if (p.early) await p.page.evaluate((name) => { document.getElementById("qCallsign").value = name; document.getElementById("qPlay").click(); }, p.name).catch((e) => p.logs.push(`click: ${e.message}`));
+  else await p.page.click("#qPlay", { timeout: 10000 }).catch((e) => p.logs.push(`click: ${e.message}`));
 }
 
 // what the page shows and has: a room, its game, its word
@@ -141,7 +153,7 @@ await Promise.race([Promise.all(watchers), sleep((PLAY_LIMIT_S + 60) * 1000)]);
 console.log("\n  #  pilot      to room   to flight  room         outcome / left");
 for (const p of pilots) {
   const t = (at) => (at ? ((at - p.playAt) / 1000).toFixed(1).padStart(7) + " s" : "        -");
-  console.log(`${String(p.n).padStart(3)}  ${p.name.padEnd(9)} ${t(p.roomAt)}  ${t(p.flyAt)}  ${(p.room || "").padEnd(11)}  ${p.outcome}${p.gone ? ` (left: ${p.gone})` : ""}`);
+  console.log(`${String(p.n).padStart(3)}  ${p.name.padEnd(9)} ${t(p.roomAt)}  ${t(p.flyAt)}  ${(p.room || "").padEnd(11)}  ${p.early ? "pressed while fetching; " : ""}${p.outcome}${p.gone ? ` (left: ${p.gone})` : ""}`);
 }
 const rooms = pilots.filter((p) => p.roomAt).map((p) => (p.roomAt - p.playAt) / 1000).sort((a, b) => a - b);
 if (rooms.length) console.log(`\nto a room: median ${rooms[Math.floor(rooms.length / 2)].toFixed(1)} s, slowest ${rooms[rooms.length - 1].toFixed(1)} s, ${rooms.length} of ${pilots.length}`);

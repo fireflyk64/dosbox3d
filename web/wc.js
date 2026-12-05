@@ -3616,7 +3616,10 @@ function quickRender() {
   const mine = !!source && runs(source, QUICK);
   document.body.classList.toggle("flying", running);
   const others = quickOthers().length;
-  $("qPlay").disabled = running || quick.busy || !!lobby.game || (!mine && !demoOf(QUICK) && !holderOf(QUICK)) || fetching.size > 0;
+  // (Not off while the game's files are fetched: a press then waits for them, quickPlay's getGame.  Play went off and on
+  // again as the page fetched the free copy it had just offered, and a press in between was lost: "Play did nothing",
+  // scripts/web-quick-stress.sh, 2026-12-05)
+  $("qPlay").disabled = running || quick.busy || !!lobby.game || (!mine && !demoOf(QUICK) && !holderOf(QUICK));
   $("qPlay").textContent = lobby.game && !running ? "Waiting…" : "Play";
   $("qNow").hidden = running || !lobby.game || others > 0 || $("fly").disabled;
   $("qFull").hidden = !running || !($("screen").requestFullscreen || $("screen").webkitRequestFullscreen);
