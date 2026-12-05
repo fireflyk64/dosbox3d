@@ -13,8 +13,9 @@ two() {  # name from to first-label=dir second-label=dir: both layouts (the tall
   py "$T/clips.py" video "$D/$1-wide.mp4" wide $2 $3 "$4" "$5"
   py "$T/clips.py" video "$D/$1-tall.mp4" tall $2 $3 "$4" "$5" --scale 0.75
 }
-# the wingmen over the base (each bracketed on the other's screen at times); the bunker blown on both screens
-two hero 87.5 94 "HOST'S SCREEN=$DH" "GUEST'S SCREEN=$DG"
+# the wingmen over the base (each bracketed on the other's screen at times; hero stops a second before the host meets the
+# tower at 93.15 s); the bunker blown on both screens
+two hero 87.5 92.15 "HOST'S SCREEN=$DH" "GUEST'S SCREEN=$DG"
 two bunker 72.5 79 "HOST'S SCREEN=$DH" "GUEST'S SCREEN=$DG"
 # the tunnel: the guest's screen first (the host ahead, diving into the mouth, inside)
 two tunnel 123 134 "GUEST'S SCREEN=$TG" "HOST'S SCREEN=$TH"
