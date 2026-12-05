@@ -86,6 +86,16 @@ function signalingUrl(server) {
   return u.toString();
 }
 const fail = (code, message) => Object.assign(new Error(message), { code });
+// The lobby server's "joined", checked as the lobbylink client checks it: whole numbers for the seats, ours one of
+// them, and the players the room's.
+const validJoined = (j) =>
+  Number.isInteger(j.maxPlayers) && j.maxPlayers >= 1 && j.maxPlayers <= 65535 &&
+  Number.isInteger(j.selfId) && j.selfId >= 0 && j.selfId < j.maxPlayers &&
+  (j.code === undefined || typeof j.code === "string") && (j.resumeToken === undefined || typeof j.resumeToken === "string") &&
+  (j.players === undefined || (Array.isArray(j.players) && j.players.length <= j.maxPlayers &&
+    j.players.every((p) => typeof p === "object" && p !== null && Number.isInteger(p.id) && p.id >= 0 && p.id < j.maxPlayers))) &&
+  (j.iceServers === undefined || (Array.isArray(j.iceServers) && j.iceServers.every((s) => typeof s === "object" && s !== null)));
+
 // The lobby server did not answer (these are the lobbylink client's codes
 // too), and what a pilot is told then: no page depends on that one server.
 export const serverDown = (code) => ["connection-failed", "connection-closed", "connection-lost", "connect-timeout", "invalid-server-url"].includes(code);
@@ -182,7 +192,8 @@ class HallNet {
           let r = this.token ? await seatIn(this.code, this.token) : full;
           // ... or the first of the row with a seat.
           for (let n = 0; n < this.lobbies && r.type !== "joined" && r.code === "room-full"; n++) r = await seatIn(lobbyCode(n, this.base), "");
-          if (r.type === "joined") done(null, r);
+          if (r.type === "joined" && validJoined(r)) done(null, r);
+          else if (r.type === "joined") done(fail("invalid-message", "the lobby server's answer was not one"));
           else done(fail(r.code || "error", r.code === "room-full" ? "every lobby is full" : r.message || "the lobby server refused"));
         } catch (e) { done(fail("connection-failed", String(e && e.message ? e.message : e))); }
       };

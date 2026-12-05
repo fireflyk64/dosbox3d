@@ -8,8 +8,14 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <algorithm>
 #include <deque>
+#include <map>
 #include <vector>
+#include <google/protobuf/descriptor.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/message.h>
+#include <google/protobuf/wire_format_lite.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/select.h>
@@ -58,6 +64,106 @@ const char *message_type_name(const NetworkMessage &msg) {
 
 // ---------------------------------------------------------------------------
 // Connection: protobuf (de)serialization and per-category queues
+
+// What a message may take in memory once parsed, and what the messages parked unread on a link may take together: the
+// game's own are a few kilobytes.
+enum { kParsedMost = 64 << 20, kNestingMost = 8, kBlockCost = 16 };
+
+// A parsed message of that type on its own, with the pointer to it and what malloc keeps beside it.
+static size_t object_cost(const google::protobuf::Descriptor *type) {
+    static std::map<const google::protobuf::Descriptor *, size_t> known;
+    std::map<const google::protobuf::Descriptor *, size_t>::iterator it = known.find(type);
+    if (it != known.end()) {
+        return it->second;
+    }
+    const google::protobuf::Message *proto = google::protobuf::MessageFactory::generated_factory()->GetPrototype(type);
+    size_t cost = (proto ? proto->SpaceUsedLong() : 1024) + sizeof(void *) + kBlockCost;
+    known[type] = cost;
+    return cost;
+}
+
+// What parsing a message would take in memory, worked out from its bytes before any of it is parsed: an entry of a
+// repeated message is two bytes on the wire and a whole object here, so a megabyte could ask for hundreds.  false when
+// the bytes do not parse.
+static bool wire_cost(google::protobuf::io::CodedInputStream &in, const google::protobuf::Descriptor *type, int depth,
+                      size_t *cost) {
+    using google::protobuf::FieldDescriptor;
+    using google::protobuf::internal::WireFormatLite;
+    if (depth > kNestingMost) {
+        return false;
+    }
+    for (;;) {
+        const uint32_t tag = in.ReadTag();
+        if (tag == 0) {
+            return in.ConsumedEntireMessage();
+        }
+        const FieldDescriptor *field = type->FindFieldByNumber(WireFormatLite::GetTagFieldNumber(tag));
+        uint64_t value64;
+        uint32_t value32;
+        switch (WireFormatLite::GetTagWireType(tag)) {
+        case WireFormatLite::WIRETYPE_VARINT:
+            if (!in.ReadVarint64(&value64)) {
+                return false;
+            }
+            *cost += field ? 8 : 32;   // (an unknown field is kept, in a list of its own)
+            break;
+        case WireFormatLite::WIRETYPE_FIXED32:
+            if (!in.ReadLittleEndian32(&value32)) {
+                return false;
+            }
+            *cost += field ? 8 : 32;
+            break;
+        case WireFormatLite::WIRETYPE_FIXED64:
+            if (!in.ReadLittleEndian64(&value64)) {
+                return false;
+            }
+            *cost += field ? 8 : 32;
+            break;
+        case WireFormatLite::WIRETYPE_LENGTH_DELIMITED: {
+            if (!in.ReadVarint32(&value32) || value32 > (uint32_t)kParsedMost) {
+                return false;
+            }
+            if (field && field->type() == FieldDescriptor::TYPE_MESSAGE) {
+                *cost += object_cost(field->message_type());
+                google::protobuf::io::CodedInputStream::Limit limit = in.PushLimit((int)value32);
+                const bool ok = wire_cost(in, field->message_type(), depth + 1, cost);
+                in.PopLimit(limit);
+                if (!ok) {
+                    return false;
+                }
+            } else {
+                // A string, bytes, a packed array (an entry is a byte at least, and 8 at most here) or an unknown field.
+                *cost += (size_t)value32 * (field && field->is_packable() ? 8 : 1) + sizeof(std::string) + kBlockCost;
+                if (!in.Skip((int)value32)) {
+                    return false;
+                }
+            }
+            break;
+        }
+        default:
+            return false;   // (groups: wc.proto has none)
+        }
+        if (*cost > (size_t)kParsedMost) {
+            return false;
+        }
+    }
+}
+
+// A message off the wire, weighed and then parsed: false (and the link is the caller's to close) when it does not
+// parse or would take more memory than kParsedMost.
+static bool parse_weighed(const std::string &data, NetworkMessage &msg, const char *what) {
+    google::protobuf::io::CodedInputStream in((const uint8_t *)data.data(), (int)data.size());
+    size_t cost = object_cost(NetworkMessage::descriptor());
+    if (data.size() > (size_t)kParsedMost || !wire_cost(in, NetworkMessage::descriptor(), 0, &cost)) {
+        wclog(0, "%s: a message that does not parse, or would take more than %d MiB parsed", what, (int)(kParsedMost >> 20));
+        return false;
+    }
+    if (!msg.ParseFromArray(data.data(), (int)data.size())) {
+        wclog(0, "%s: protobuf parse failed", what);
+        return false;
+    }
+    return true;
+}
 
 Connection::Connection() : stream_(NULL) {}
 Connection::~Connection() { close(); }
@@ -407,9 +513,9 @@ RecvStatus Connection::poll_best_effort(NetworkMessage &msg) {
     if (!st.ok()) {
         return st;
     }
-    if (!msg.ParseFromArray(data.data(), (int)data.size())) {
-        wclog(0, "protobuf parse failed (best effort)");
-        return RecvStatus::STATUS_NO_DATA;
+    if (!parse_weighed(data, msg, "best effort")) {
+        close();
+        return RecvStatus::STATUS_FAIL;
     }
     // (nothing is taken from a link before its password, and that comes the reliable way)
     if (!authSeen_ || msg.has_auth()) {
@@ -428,8 +534,8 @@ RecvStatus Connection::read_one(NetworkMessage &msg, bool blocking) {
         if (!st.ok()) {
             return st;
         }
-        if (!msg.ParseFromArray(data.data(), (int)data.size())) {
-            wclog(0, "protobuf parse failed");
+        if (!parse_weighed(data, msg, describe().c_str())) {
+            close();
             return RecvStatus::STATUS_FAIL;
         }
         if (!take_auth(msg)) {
@@ -450,15 +556,15 @@ RecvStatus Connection::read_one(NetworkMessage &msg, bool blocking) {
 // with no chat of its own; a guest not yet let in) would keep every one a peer sends, so the wait has an end: the chat
 // kind (chat, presence) loses its oldest, which nobody misses; the game's cannot lose one, and the link goes.
 bool Connection::park(MessageCategory cat, const NetworkMessage &msg) {
-    enum { kParkedMost = 65536, kParkedBytes = 64 << 20 };
-    const size_t size = (size_t)msg.ByteSizeLong();
+    enum { kParkedMost = 65536, kParkedBytes = kParsedMost };
+    const size_t size = (size_t)msg.SpaceUsedLong();
     while (!queues_[cat].empty() && (queues_[cat].size() >= kParkedMost || parkedBytes_[cat] + size > kParkedBytes)) {
         if (cat != CAT_CHAT) {
             wclog(0, "%s: more of the game's messages than are kept, with nobody taking them: closing", describe().c_str());
             close();
             return false;
         }
-        parkedBytes_[cat] -= (size_t)queues_[cat].front().ByteSizeLong();
+        parkedBytes_[cat] -= std::min(parkedBytes_[cat], (size_t)queues_[cat].front().SpaceUsedLong());
         queues_[cat].pop_front();
     }
     parkedBytes_[cat] += size;
@@ -473,7 +579,7 @@ bool Connection::unpark(MessageCategory cat, NetworkMessage &msg) {
     }
     msg = queues_[cat].front();
     queues_[cat].pop_front();
-    const size_t size = (size_t)msg.ByteSizeLong();
+    const size_t size = (size_t)msg.SpaceUsedLong();
     parkedBytes_[cat] -= size < parkedBytes_[cat] ? size : parkedBytes_[cat];
     return true;
 }

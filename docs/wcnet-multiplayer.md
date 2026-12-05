@@ -472,10 +472,14 @@ trip gave 12 frames a second with the host's emulator at 85% of real time
   `Frame.ack`, the number of the last server frame the client had applied;
   only when a client is more than `kWindow` (6) frames behind does the
   server wait for it (`ClientLagJob`), so a client that has stopped still
-  stops the game instead of being left behind -- however long: a client
+  stops the game instead of being left behind -- for a good while: a client
   in flight that is in a scene of its own (a comm answer, a mission's
   cutscene) comes back, and a host that ran ahead would part the games (a
-  time limit was considered and refused on 2026-10-14).  What the server
+  time limit was considered and refused on 2026-10-14).  A client that has
+  held the game two minutes longer than it has let it run is let go
+  (`held_too_long`, 2026-12-04, from the second review of wc1-re#56; the
+  user: "2 minutes seems fine"): a slow link's short waits never add up,
+  and a game frozen for good no longer freezes the host's.  What the server
   waits for is a client *in the flight loop*: a client whose loop has
   returned (a landing, a death, the debriefing, the barracks, the DOS
   prompt) says so at once on the reliable channel (`Frame.flying` =
@@ -488,7 +492,9 @@ trip gave 12 frames a second with the host's emulator at 85% of real time
   game landed and went on to the debriefing while the host waited.
 * **A wingman whose host is lost in flight flies on alone** (2026-10-15).
   A wingman's game that loses the server in the middle of a mission (the
-  link failed, the host's game went away) closes the session (`drop`) and
+  link failed, the host's game went away, or, since 2026-12-04, the host
+  has sent nothing for five minutes in flight or at the launch with its
+  link still up: `host_gone_quiet`) closes the session (`drop`) and
   flies the rest of the mission by itself: its own copy of the game has the
   other ships and their AI.  No connection is sought until that flight is
   over (`g_aloneThisFlight` in wcnet_hooks.cpp, cleared when the flight

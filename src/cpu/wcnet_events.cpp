@@ -177,11 +177,16 @@ static bool gun_in_table(int ship, int gun) {
     return ds::known(ds::gunTable) && ship >= 0 && ship <= kMaxShipSlot && gun >= 0 && gun < guns_in_table();
 }
 
-// A shot off the wire, before the game fires it: the gun is one of the table's and of the count the shot brings, and
-// in Wing Commander 1 its record names a weapon (types 24 to 33: the guns, the turret, the missiles, the mine -- the
-// game makes an object of that type) at one of the game's 56 hardpoints (it indexes their offsets with the word).
+// A shot off the wire, before the game fires it: its shooter is a ship (a missile's shot is owned by the missile, and
+// should it take the slot of the missile's own shooter, each owns the other: the game's walk up the owners goes round
+// for ever), the gun is one of the table's and of the count the shot brings, which may be below the ship's own count
+// but not above it (the AI fires every gun under the count, and past the ship's own the records are empty: type 0, a
+// ship, made where a bolt goes), and in Wing Commander 1 its record names a weapon (types 24 to 33: the guns, the
+// turret, the missiles, the mine -- the game makes an object of that type) at one of the game's 56 hardpoints (it
+// indexes their offsets with the word).
 static bool remote_fire_valid(const WeaponFire &fire, int ship) {
-    if (!is_ship_slot(ship) || fire.gun_id() >= (Bit32u)guns_in_table()) {
+    if (!is_ship_slot(ship) || (entity_type(ship) != ET_SHIP && entity_type(ship) != ET_CAPSHIP) ||
+        fire.gun_id() >= (Bit32u)guns_in_table()) {
         return false;
     }
     if (!fire.has_gun()) {
@@ -190,7 +195,8 @@ static bool remote_fire_valid(const WeaponFire &fire, int ship) {
     if ((int)fire.gun().size() != g_params.gunSize) {
         return false;
     }
-    if (fire.has_guns() && (fire.guns() > (Bit32u)guns_in_table() || fire.gun_id() >= fire.guns())) {
+    if (fire.has_guns() && (fire.guns() > (Bit32u)guns_in_table() || fire.gun_id() >= fire.guns() ||
+                            (ds::known(ds::gunTable) && fire.guns() > rd8(gun_table(ship))))) {
         return false;
     }
     if (is_wc1()) {
@@ -704,10 +710,11 @@ public:
         bool finish = ape_.has_finish_camera() && ape_.finish_camera();
         wclog(2, "replay autopilot %s (%d, %d, %d)", finish ? "finish" : "camera",
               ape_.cam_ship_type(), ape_.cam_mode(), ape_.duration());
-        // (the camera's view, the slot it looks from and the frames it runs are the game's arguments: Wing Commander 1
-        // has views 0 to 15 and reads the slot's tables; the game's own fly-by is 120 frames)
-        enum { kViews = 16, kMostFrames = 240 };
-        if (!finish && (ape_.cam_mode() >= (Bit32u)g_params.slots || (is_wc1() && (ape_.cam_ship_type() >= kViews || !slot_in_use((int)ape_.cam_mode()))) ||
+        // (the camera's view, the slot it looks from and the frames it runs are the game's arguments: Wing Commander 1's
+        // autopilot asks for view 12, its fly-by, and the others read tables a mission may not have; the game's own
+        // fly-by is 120 frames)
+        enum { kFlybyView = 12, kMostFrames = 240 };
+        if (!finish && (ape_.cam_mode() >= (Bit32u)g_params.slots || (is_wc1() && (ape_.cam_ship_type() != kFlybyView || !slot_in_use((int)ape_.cam_mode()))) ||
                         ape_.cam_ship_type() > 0xff)) {
             wclog(1, "dropped a fly-by: view %u of slot %u", ape_.cam_ship_type(), ape_.cam_mode());
             return false;
@@ -779,7 +786,15 @@ void leader_name_tick() {
     if (!s || !s->is_client() || !g_entityMap || (frames++ % 20) != 0 || !g_entityMap->is_mapped(0)) {
         return;
     }
-    std::string want = leader_callsign();
+    // (printable, and no '$': the game's comm lines expand $C, $N and the like in what they print, this name too)
+    std::string want;
+    const std::string callsign = leader_callsign();
+    for (size_t i = 0; i < callsign.size(); i++) {
+        const unsigned char c = (unsigned char)callsign[i];
+        if (c >= 0x20 && c < 0x7f && c != '$') {
+            want.push_back((char)c);
+        }
+    }
     int slot = g_entityMap->net_to_local(0);
     if (want.empty() || slot <= 0 || slot > kMaxShipSlot || !slot_in_use(slot)) {
         return;
