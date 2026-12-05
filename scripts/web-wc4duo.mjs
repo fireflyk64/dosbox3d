@@ -2,8 +2,9 @@
 // profile that already keeps the game (scripts/web-wc4.mjs with USER_DATA made it: the movies and TRE files in the
 // profile's own file storage), the room's code in each page's address.  Both key scripts go through the opening (Esc
 // through the movies, Up and Enter at their choices, 1 to Maniac's first question): the guest's choices are the
-// host's.  In the first flight the host fires a missile at one pirate and blows the other up, the guest fires one at
-// that other (alive till then: the host's missile may end the first before a later one is fired);
+// host's.  In the first flight the guest fires a missile at one pirate, the host fires one at the other, then blows
+// the first up (well after the guest's shot: a slower page's game runs late, 8 s in 150 s seen on a loaded machine;
+// the host's missile may end its pirate before a later one is fired);
 // the host ends the flight (the guest lands), then clicks "Take shuttle to Confed HQ" in the hangar: the guest follows.
 // Checked: the guest joined; its scenes' choices the host's; each flies the other as Maniac's ship (positions from
 // reports); each one's missile launched on the other's game at the same pirate; the host's kill made on the guest's;
@@ -44,10 +45,10 @@ const PICK = process.env.PICK === "1";
 const pickRoute = "6:esc,7:up,8:enter,9:esc,10:up,11:enter,12:esc,13:up,14:enter,15:esc";
 const spaces = (shift) => { const s = []; for (let t = 100; t <= 300; t += 10) s.push(`${t + shift}:space`); return s.join(","); };
 const hostScript = PICK ? sorted([pickRoute, "45:a,45.2:-a", process.env.HOST_EXTRA || ""]) : DEATH ? sorted([opening.join(","), spaces(0.5), process.env.HOST_EXTRA || ""]) : sorted([opening.join(","), process.env.HOST_EXTRA ||
-  "150:!w3launch=genpir1#0,160:!w3kill=genpir2#0,180:!w3status=2,196:!mouse=0.15:0.5,197:!button=0:1,197.2:!button=0:0",
+  "150:!w3launch=genpir1#0,172:!w3kill=genpir2#0,180:!w3status=2,196:!mouse=0.15:0.5,197:!button=0:1,197.2:!button=0:0",
   after(206, 280, 0).join(",")]);
 const guestScript = PICK ? sorted([pickRoute, "30:space,40:space,50:space", process.env.GUEST_EXTRA || ""]) : DEATH ? sorted([opening.join(","), spaces(0.7), process.env.GUEST_EXTRA || "140:!w3poke=4bd1f0:1"])
-  : sorted([opening.join(","), process.env.GUEST_EXTRA || "153:!w3launch=genpir2#0",
+  : sorted([opening.join(","), process.env.GUEST_EXTRA || "140:!w3launch=genpir2#0",
   after(186, 280, 1).join(",")]);
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
