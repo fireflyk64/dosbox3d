@@ -151,6 +151,10 @@ check(has(guest, /WC3: following the host: gump 5's code/), "guest: took the win
 check(has(guest, /WC3: following the host: gump 19's code/), "guest: followed the host to the flight deck");
 check(has(host, /wc3: launched/) && has(guest, /wc3: launched/), "both launched");
 check(has(guest, /HOSTCHEAT launched: launching/), "guest: launched when the host did");
+// (the session's notes are the page's, in the room's chat: over the game only the pilots' chat and what holds one up)
+const guestChat = await guest.page.evaluate(() => (document.getElementById("chatLog") || {}).textContent || "").catch(() => "");
+check(has(guest, /WC3 note: HOSTCHEAT launched: launching/) && guestChat.includes("HOSTCHEAT launched: launching"),
+  "guest: the session's notes in the room's chat, not over the game");
 // (every autopilot of the host's counted, the bay's launch through it too: the guest's made as many, no more)
 const most = (p, re) => p.logs.reduce((m, l) => { const x = re.exec(l); return x ? Math.max(m, Number(x[1])) : m; }, 0);
 const hostAutos = most(host, /WC3: autopilot (\d+): told/), guestAutos = most(guest, /WC3: our autopilot \((\d+) of/);
