@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""The site's one-game pages: fireflyk64.github.io/raptor, /tv and /vega (docs/quickplay.md).
+
+    scripts/make-quick-pages.py web/index.html OUT_DIR BASE
+
+The user, 2026-12-05: "users are saying it's too hard to navigate this very complex interface. I want those to use
+roughly the same code as the dosbox url but be tuned to the specific games: the only game you can drag in is raptor (or
+TV) respectively...the box is small and it's mostly demo ... there's just a play button which tries to find a game to
+join and if none is available hosts one. as soon as there are 2 players or more the game auto launches ... These sub
+pages should have prominent links to 'More dos games here'"; and "the overall dosbox/ game page must stay the same".
+
+Each page is the multiplayer page itself (web/index.html, its scripts unchanged and served from /dosbox/: a <base>
+points every address there), with `data-quick` on its body and a panel of its own over it: the game's name, a call
+sign, Play, what is happening, the pilots, the picture, a small box for the full game's files, the link to every other
+game.  The rest of the page is in the document as before but not shown (body.quick in the style below): web/wc.js's
+"one-game page" section drives it.  /dosbox/ never has data-quick, and nothing of this is in its copy.
+
+OUT_DIR/<name>/index.html is written for each page, its <base> BASE ("../dosbox/" on the site, where the page is a
+sibling of /dosbox/; "../../" for web/dist/quick/<name>/, served beside the build).
+"""
+import html, os, re, sys
+
+MORE = "More DOS games here"
+
+PAGES = [
+    {
+        "dir": "raptor", "game": "rap", "title": "Raptor: Call of the Shadows", "short": "Raptor",
+        "sub": "Call of the Shadows &middot; co-op in your browser, up to 4 pilots",
+        "credit": 'Free shareware by Cygnus Studios, published by Apogee (1994): <a href="demos/1rap12.zip">1rap12.zip</a>, exactly as released.',
+        "full": 'Have the full game? <a href="https://store.steampowered.com/app/358360/" target="_blank" rel="noopener">Raptor, 1994 Classic Edition</a> on Steam: <b>Manage &rsaquo; Browse local files</b>, zip that folder and drop the zip here.',
+        "keys": "<b>Keys:</b> arrows fly, <kbd>Ctrl</kbd> fires, <kbd>Alt</kbd> special weapon, <kbd>Space</kbd> next special, right <kbd>Shift</kbd> mega bomb, <kbd>P</kbd> pause. A gamepad works too. On a phone: the pad steers, Fire shoots.",
+        "how": "Press Play: you join a pilot who is waiting, or wait for one yourself. The wave starts as soon as two of you are in, under your call sign; or start now and the others join at the next wave. Shot down, you both are: you start again in the next wave together.",
+    },
+    {
+        "dir": "tv", "game": "tv", "title": "Terminal Velocity", "short": "Terminal Velocity",
+        "sub": "co-op in your browser, up to 4 pilots",
+        "credit": 'Free shareware by Terminal Reality, published by 3D Realms (Apogee) (1995): <a href="demos/3dtv12.zip">3dtv12.zip</a>, exactly as released.',
+        "full": 'Have the full game? <a href="https://www.gog.com/en/game/terminal_velocity_boosted_edition" target="_blank" rel="noopener">Terminal Velocity</a> on GOG: drop its &ldquo;Legacy&rdquo; installer (<b>setup_terminal_velocity_1.2_&hellip;.exe</b>) here.',
+        "keys": "<b>Keys:</b> arrows steer, <kbd>A</kbd>/<kbd>Z</kbd> speed, <kbd>Space</kbd> fires, <kbd>1</kbd>&ndash;<kbd>7</kbd> weapons, <kbd>Alt</kbd> afterburner, keypad <kbd>7</kbd>/<kbd>9</kbd> roll, <kbd>0</kbd> talk. On a phone: the pad steers, Fire shoots.",
+        "how": "Press Play: you join a pilot who is flying or waiting, or wait for one yourself. The game starts as soon as two of you are in: the host picks New Game, and everybody flies the host's level; or start now and the others join your level as it stands.",
+    },
+    {
+        "dir": "vega", "game": "rv", "title": "RetroVega", "short": "RetroVega",
+        "sub": "a new DOS space-combat game &middot; co-op in your browser",
+        "credit": "Free: our own game, built into this site (open data from the Vega Strike universe).",
+        "full": "",
+        "keys": "<b>Keys:</b> mouse or arrows steer, <kbd>Space</kbd> or the left button fires, <kbd>Enter</kbd> missile, <kbd>Tab</kbd> afterburner, <kbd>+</kbd>/<kbd>-</kbd> speed, <kbd>T</kbd> target, <kbd>N</kbd> nav, <kbd>A</kbd> autopilot, <kbd>C</kbd> comms, <kbd>0</kbd> talk. On a phone: the pad steers, Fire shoots.",
+        "how": "Press Play: you join a pilot who is flying or waiting, or wait for one yourself. The first mission's flight starts as soon as two of you are in, under your call sign; or start now and fly it alone.",
+    },
+]
+
+STYLE = """
+  /* The one-game page (scripts/make-quick-pages.py): only its panel and the picture are shown. */
+  body.quick main > :not(#quick):not(#flight) { display: none !important; }
+  body.quick #flight { border: 0; padding: 0; margin-top: 8px; background: none; }
+  body.quick #flight > :not(#stage) { display: none !important; }
+  body.quick #flight::before, body.quick #flight::after { display: none !important; }
+  body.quick #stage { display: block; }
+  body.quick #log { display: none; }
+  body.quick:not(.flying) #flight { display: none; }
+  body.quick #screen { width: min(calc(100vw - 24px), calc((100vh - 120px) * var(--screen-w, 640) / var(--screen-h, 400)), 960px); margin: 0 auto; }
+  body.quick main { max-width: 980px; }
+  #quick { display: grid; gap: 10px; }
+  #qTop { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; border-bottom: 1px solid var(--line2); padding: 4px 2px 8px; }
+  #qTop h1 { margin: 0; color: var(--amber); font: italic 800 26px/1 Eurostile, "Bank Gothic", "Segoe UI", system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; }
+  #qTop .sub { color: var(--muted); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+  #qMore { margin-left: auto; font-weight: 700; color: #1c1300; background: var(--amber); border: 1px solid var(--amber2); padding: 6px 12px; text-decoration: none; white-space: nowrap; }
+  #qMore:hover, #qMore:focus-visible { background: #ffe07a; }
+  #qPlayRow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  #qPlayRow label { display: flex; align-items: center; gap: 8px; color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: .1em; }
+  #qCallsign { width: 12em; font: inherit; font-size: 16px; padding: 8px 10px; }
+  #qPlay { font-size: 20px; font-weight: 800; letter-spacing: .2em; padding: 10px 34px; text-transform: uppercase; }
+  #qNow, #qFull { font-size: 13px; padding: 8px 14px; }
+  #qState { min-height: 1.5em; color: var(--green); font-size: 14px; }
+  #qState[data-state="error"] { color: var(--red); }
+  #qPilots { color: var(--text); font-size: 13px; }
+  #qPilots:empty { display: none; }
+  #qPilots b { color: var(--amber); font-weight: 700; }
+  #quick .hint { margin: 0; color: var(--muted); font-size: 12px; }
+  #qDrop { border: 1px dashed var(--line); padding: 6px 10px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+  #qDrop.over { border-color: var(--amber); color: var(--amber); }
+  #qDrop button { font-size: 12px; padding: 3px 10px; }
+  #qSource { font-size: 12px; color: var(--muted); }
+  #qSource[data-state="error"] { color: var(--red); }
+  body.quick.flying #qPlayRow label, body.quick.flying #qPlay, body.quick.flying #qHow, body.quick.flying #qDrop, body.quick.flying #qCredit { display: none; }
+  @media (max-width: 600px) { #qMore { margin-left: 0; } #qPlay { flex: 1 1 100%; } #qCallsign { flex: 1; } #qPlayRow label { flex: 1 1 100%; } }
+"""
+
+
+def panel(p):
+    drop = ""
+    if p["full"]:
+        drop = f"""
+    <div id="qDrop" title="Only {html.escape(p['short'])}'s files: nothing is uploaded, the files stay in this browser">
+      <span>{p['full']}</span>
+      <button type="button" class="secondary" id="qChoose">Choose file&hellip;</button>
+    </div>"""
+    return f"""
+  <section id="quick">
+    <header id="qTop">
+      <h1>{p['short']}</h1>
+      <span class="sub">{p['sub']}</span>
+      <a id="qMore" href="./">{MORE} &rarr;</a>
+    </header>
+    <div id="qPlayRow">
+      <label for="qCallsign">Call sign <input type="text" id="qCallsign" maxlength="11" autocomplete="nickname" autocapitalize="characters" spellcheck="false"></label>
+      <button type="button" id="qPlay" disabled>Play</button>
+      <button type="button" class="secondary" id="qNow" hidden title="Start the game now; whoever comes joins you">Start now</button>
+      <button type="button" class="secondary" id="qFull" hidden>Full screen</button>
+    </div>
+    <div id="qState" role="status">Loading&hellip;</div>
+    <div id="qPilots"></div>
+    <p class="hint" id="qHow">{p['how']}</p>
+    <p class="hint" id="qKeys">{p['keys']}</p>{drop}
+    <p class="hint" id="qCredit">{p['credit']} <span id="qSource"></span></p>
+  </section>
+"""
+
+
+def make(src, p, base):
+    s = src
+    # (every address the page and its scripts use is /dosbox/'s: a <base>, which its policy then has to allow)
+    s, n = re.subn(r"base-uri 'none'", "base-uri 'self'", s)
+    assert n == 1, "the page's policy changed: base-uri"
+    s, n = re.subn(r'(<meta charset="utf-8">)', r'\1\n<base href="%s">' % base, s, count=1)
+    assert n == 1
+    s, n = re.subn(r"<title>[^<]*</title>", f"<title>{html.escape(p['title'])}, co-op in the browser</title>", s, count=1)
+    assert n == 1
+    s, n = re.subn(r"</style>", STYLE + "</style>", s, count=1)
+    assert n == 1
+    s, n = re.subn(r"<body>", f'<body class="quick" data-quick="{p["game"]}">', s, count=1)
+    assert n == 1
+    s, n = re.subn(r"<main>\n", "<main>\n" + panel(p), s, count=1)
+    assert n == 1
+    return s
+
+
+def main():
+    src = open(sys.argv[1], encoding="utf-8").read()
+    out, base = sys.argv[2], sys.argv[3]
+    for p in PAGES:
+        d = os.path.join(out, p["dir"])
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "index.html"), "w", encoding="utf-8") as f:
+            f.write(make(src, p, base))
+        print(f"{p['dir']}/index.html ({p['game']})")
+
+
+if __name__ == "__main__":
+    main()

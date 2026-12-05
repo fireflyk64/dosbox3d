@@ -295,3 +295,31 @@ ship is.  By the seat:
 begun together on all four, each drawing the 3 others every frame (72 ships a second at 24 frames); the four screens
 captured at the same wave frame show the same four ships in the same places, red, green, blue and purple, on every
 one; the host blown up (`!rapenergy=0`): all four blown up, "HOST was shot down" on the three guests.
+
+## 10. The quick start (the site's one-game page)
+
+The user, 2026-12-05: "ideally in this version of the game for at least raptor and tv we can sidestep the menu screens
+and go right into flight for the first level with the callsign set to whatever was typed in the webpage instead of
+making the player go through things".  `WCQUICK=1` (the page /raptor sets it: docs/quickplay.md) does it, in
+`wcnet_rap.cpp` (`quick_*`):
+
+* The credits and the intro are not shown: main's calls of INTRO_Credits (0x125AC) and INTRO_PlayMain (0x125CE) are
+  stepped over.
+* At main's call of WIN_MainMenu (0x12645) a pilot is made as WIN_Register makes one, and the menu is not called: the
+  pilot record (`plr`, 88 bytes, 40 before `plr.sweapon`) cleared, its name and call sign `WCCALLSIGN` (capitals,
+  digits, a space, - and ., 11 at most; PILOT if nothing is left), the difficulty `WCQUICKDIFF` (Rookie, 1, unless
+  given), cur_game and game_wave 0; then the game's own functions, each called from that call's place and returning
+  to it (Watcom register calls, the program flat): OBJS_Init, RAP_SetPlayerDiff, OBJS_Add (the forward guns),
+  OBJS_Add (energy) three times, the money 10,000, OBJS_GetNext.
+* Then the hangar's choice (WIN_Hangar's call, 0x25794) is Fly Mission (2) and the ship computer's (WIN_ShipComp,
+  0x257D8) Bravo's first wave: the launch next, as ever.
+* A pilot shot down (its energy gone at the wave's end) gets a new pilot at the next main menu, as the game would have
+  the player make one; an Esc to the main menu from the hangar is the game's own menu.
+* The places: new windows `main_loop`, `hangar_call`, `fintrain`, `setdiff`, `getnext` (scripts/rapsig.py, both
+  builds); the functions are their calls' targets.  The wave is reached 4 s after RAP.EXE starts (the route through
+  the menus: 64 s).
+* The others' games start a moment after the host's on the page (from the host's "start"), so the host's first
+  launch waits for them: `WCQUICKPILOTS=N` (the pilots in the room when the host's game started) holds it until N - 1
+  others are in the room's session and at the launch, at most 30 s (wcnet_rap_session.cpp `quick_waits`); Esc flies
+  alone as ever.  A pilot who comes later starts at the launch and waits there for the host's next wave.
+* Rig: `QUICK=1 scripts/rapnet-duo.sh` (no route; `GUEST_LATE=6`: the host's launch waited for the guest, run 1).

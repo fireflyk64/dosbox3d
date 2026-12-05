@@ -192,6 +192,10 @@ mkdir -p "$OUT/so3" && cp "$ROOT/web/so3/so3.json" "$ROOT/web/so3/so3.enc" "$OUT
 # the shareware the page offers to play at once, the archives exactly as their publishers released them (their own
 # VENDOR.DOC lets anyone pass them around unchanged, free of charge): docs/raptor.md, docs/terminalvelocity.md
 mkdir -p "$OUT/demos" && cp "$ROOT"/web/demos/*.zip "$OUT/demos/"
+# the site's one-game pages (/raptor, /tv, /vega: docs/quickplay.md), this page with a panel of its own: quick/<name>/ to
+# try beside the build (served with it), site/<name>/ for the site, where they are /dosbox/'s siblings
+python3 "$ROOT/scripts/make-quick-pages.py" "$ROOT/web/index.html" "$OUT/quick" "../../" > /dev/null
+python3 "$ROOT/scripts/make-quick-pages.py" "$ROOT/web/index.html" "$OUT/site" "../dosbox/" > /dev/null
 if [ -f "$DEPS/inno-build/innoextract.js" ]; then
     cp "$DEPS/inno-build/innoextract.js" "$DEPS/inno-build/innoextract.wasm" "$OUT/"
 else

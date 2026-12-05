@@ -79,7 +79,7 @@ check(await game(a) === "rv" && ["tiedemo", "tv", "rap"].every((id) => menu.incl
   `a fresh page: RetroVega picked, the free games in the menu, the games that need files greyed`);
 check(await roomCode(a) === "" && /^Host RetroVega$/i.test(await hostLabel(a)), `the code box empty, the button "${await hostLabel(a)}"`);
 const names = await a.page.$$eval("#gameList button", (bs) => bs.map((b) => `${b.dataset.game}${b.disabled ? "-" : ""}${b.classList.contains("on") ? "*" : ""}`));
-check(names.join(" ") === "rv* tv rap tiedemo wc1- wc2- tf- priv-", `every game named beside the menu, the one picked lit, those that need files dim (${names.join(" ")})`);
+check(names.join(" ") === "rv* tv rap tiedemo wc1- wc2- tf- wc3- wc4- armada- priv- xwing-", `every game named beside the menu, the one picked lit, those that need files dim (${names.join(" ")})`);
 
 // -- a free game picked: fetched; Host with no code: a room named after the game
 await a.page.click("#gameList button[data-game=tiedemo]");
