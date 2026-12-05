@@ -1882,6 +1882,40 @@ void wc3_land() {
 void wc3_allow_autopilot() {
     g_autoAllowUntil = PIC_FullIndex() + 3000;
 }
+
+// (a guest's) the host's ship that many seconds away from ours at an afterburner's speed (1200 kps: 288,000 units a
+// second); -1 when either is not out in space or the host's reports have stopped
+double wc3_host_seconds_away() {
+    if (wc3_session_host() || !wc3_flying() || !g_launched || !pilot_fresh(0) || !g_pilots[0].s.launched) return -1;
+    const Bit32u me = wc3_r32(kPlayerShip);
+    if (!me || ship_dying(me)) return -1;
+    Wc3Ship mine;
+    read_ship(me, &mine);
+    double d2 = 0;
+    for (int k = 0; k < 3; k++) {
+        const double d = (double)g_pilots[0].s.pos[k] - (double)mine.pos[k];
+        d2 += d * d;
+    }
+    return sqrt(d2) / (1200.0 * 240.0);
+}
+
+// A guest's own autopilot (A) with the host far away -- lost on a chase, gone its own way, a nav point the game skipped
+// -- the user's "non-host players should be able to auto to the host if they end up far away for any reason": our ship
+// put 20,000 units behind the host's (a wingman's distance; at launch the wingman flies 125,000 off) and 10,000 to its
+// right, its heading and speed. The game's own autopilot rules stand: this runs where its autopilot would (no enemy
+// near). A follow of the host's autopilot (the session's A) is the game's own jump, not this.
+bool catch_up() {
+    const double away = wc3_host_seconds_away();
+    if (away < kWc3CatchUpSeconds) return false;
+    const Bit32u me = wc3_r32(kPlayerShip);
+    Wc3Ship w = g_pilots[0].s;
+    for (int k = 0; k < 3; k++)
+        w.pos[k] += (Bit32s)((10000.0 * w.mat[k] - 20000.0 * w.mat[3 + k]) / 256.0);
+    write_ship(me, w);
+    wclog(1, "WC3: our autopilot to the host, %.0f s away at an afterburner's speed: put by its ship", away);
+    wc3_session_caught_up(away);
+    return true;
+}
 void wc3_shot_counts(unsigned *sent, unsigned *made) { *sent = g_shotsSent; *made = g_shotsMade; }
 
 // A stick's position as the reading the page's JOY0.DAT calibrates: the centre for none, else n of the 16 steps
@@ -2202,7 +2236,7 @@ void wc3_check_hooks(Bit32u eip) {
             // (the bay's launch: the game's own, not counted)
         } else if (PIC_FullIndex() > g_autoAllowUntil) {
             skip_function(eip, 0);       // (the host leads the autopilot)
-            wc3_session_notice_autopilot();
+            if (!catch_up()) wc3_session_notice_autopilot();
         } else {
             g_autoAllowUntil = -1e9;
             wc3_session_autopilot_made();

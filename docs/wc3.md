@@ -165,7 +165,11 @@ and on (2026-12-04, the gate's three pages: 60 times in 90 s), each flicker coun
 guests never made the host's) and dropping a kill or a shot that came in meanwhile; at 1 frame a second an autopilot's
 jump loads for more than 2 s, and the flight began again (its catalogue and pilots forgotten).  A landing, an ejection,
 a death (the status leaves 1) and a room's frame end a flight at once.  `!cycles=<n>` slows a native rig's game the
-same way (2500: 1.2 frames a second; checked: no flicker, one flight each, the host's autopilot made once).
+same way (2500: 1.2 frames a second; checked: no flicker, one flight each, the host's autopilot made once).  A guest far from the host -- more than
+2.5 minutes at full afterburner (1200 kps: 43 million units; the user's "more than 2-3 minutes to fly at afterburner"),
+lost on a chase or gone its own way -- is told so every 30 s, and its own autopilot (A, where the game allows one: no
+enemy near) puts its ship 20,000 units behind the host's and 10,000 to its right, the host's heading and speed
+(`catch_up`; the user: "non-host players should be able to auto to the host if they end up far away for any reason").
 The flight's status 0xE4638 (1
 flying, 2 landed: the landing's scene 0x24D44 sets it; 4 the player blown up): the host's leaving 1 ends the guests'
 flights as landed (Wc3Event 2).  A guest's flight over: its reports stop and the host's wingman flies on as the AI.

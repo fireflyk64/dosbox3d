@@ -918,6 +918,19 @@ void flight_tick(double now) {
             g_replayKey = 0;
         }
     }
+    // (a guest far from the host -- more than 2.5 minutes at full afterburner -- told every 30 s that its own autopilot
+    // takes it there: wc3_host_seconds_away, catch_up)
+    if (!g_net->host && !dead) {
+        static double farAt = -1e9;
+        const double away = wc3_host_seconds_away();
+        if (away >= kWc3CatchUpSeconds && now - farAt > 30000) {
+            farAt = now;
+            char m[32];
+            snprintf(m, sizeof(m), "%.0f", away / 60.0);
+            notice(g_net->remotes[0].callsign + " is " + m + " minutes away at full afterburner: your autopilot (A) takes you there");
+            wclog(1, "WC3: the host %.0f s away at an afterburner's speed: told", away);
+        }
+    }
     // the host's flight over (landed, ejected; not a death: everybody replays then): the guests land
     if (g_net->host && !g_endSent && g_lastStatus == 1 && status != 1 && !dead && status != 4) {
         g_endSent = true;
@@ -1133,6 +1146,13 @@ void wc3_session_flight_begins() {
 void wc3_session_autopilot_made() {
     g_autoDone++;
     wclog(1, "WC3: our autopilot (%d of the host's %d)", g_autoDone, g_autoWanted);
+}
+
+void wc3_session_caught_up(double seconds) {
+    if (!g_net) return;
+    char m[32];
+    snprintf(m, sizeof(m), "%.0f", seconds / 60.0 < 1 ? 1.0 : seconds / 60.0);
+    notice("Autopilot: to " + g_net->remotes[0].callsign + " (" + m + " minutes away at full afterburner)");
 }
 
 void wc3_session_notice_autopilot() {

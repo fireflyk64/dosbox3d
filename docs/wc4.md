@@ -123,6 +123,8 @@ WC4's entries (all checked natively with `scripts/wc4net-duo.sh`, two machines o
 - The autopilot: the A key's command 0x404FA0(0) (stdcall; the camera AUTOPILT; at the last nav point with the
   mission done it ends the flight, [0x4B39C4] = 2): the host's told, a guest's made after it.  Both machines went
   through the same mid-flight scene (the Seether at the jump buoy) into the flight's next part together.
+  A guest more than 2.5 minutes from the host at full afterburner (WC3's units here too) is told so, and its own A
+  puts its ship by the host's (WC3's `catch_up`, docs/wc3.md 5.2).
 - The flight's end: [0x4B39C4] (WC3's status: 1 flying, 2 landed, 3 ejected, 4 blown up; 8 PLAY_MOVIE and others
   WC4's own): the host's leaving 1 lands the guests.
 - The story: a room's code (a CODE chunk loaded at index 0, FACE0032 <room id>, the ids negative: the hangar -12) run

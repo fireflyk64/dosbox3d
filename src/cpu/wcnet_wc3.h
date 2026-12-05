@@ -150,6 +150,12 @@ void wc3_session_dead(const std::string &name, int ordinal);       // an AI ship
 void wc3_session_chat(const std::string &text);                     // a line typed at the 0 key's prompt, to the room
 void wc3_session_event(int kind, int status);                       // 1 autopilot, 2 the flight ended
 void wc3_session_notice_autopilot();                                // (a guest's own autopilot held)
+// (a guest's) far from the host: its ship more than kWc3CatchUpSeconds away at an afterburner's speed (1200 kps, 240
+// units a second at 1 kps in WC3 and WC4 alike: 2.5 minutes is 43 million units; the user's "more than 2-3 minutes to
+// fly at afterburner"): our own autopilot (A) puts our ship by the host's
+enum { kWc3CatchUpSeconds = 150 };
+double wc3_host_seconds_away();                                     // (a guest's) -1: not known (no flight, no report)
+void wc3_session_caught_up(double seconds);                         // (a guest's) our ship put by the host's
 void wc3_session_autopilot_made();                                  // (a guest's) ours made after the host's
 void wc3_session_flight_begins();                                   // (the flight's first frame: its autopilots counted
                                                                     // from none, before any A of that flight)
