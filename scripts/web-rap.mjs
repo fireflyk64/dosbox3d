@@ -49,7 +49,7 @@ async function openPage(who, script, callsign, pad = false, makeRoom = 0) {
     logs.push(t);
     const f = /Raptor: ([0-9.]+)s: (\d+) frames, in a wave/.exec(t);
     if (f && / run [1-9]/.test(t)) frames.push([Date.now(), Number(f[1]), Number(f[2])]);
-    if (/Raptor: (HOST|GUEST|In |Room|.*joined|.*gone|Waiting|everybody|the host's wave|the wave begins|our wave|.*shot down|our ship|the program)|Raptor's settings|lobby: (joined|player)|could not|Aborted|RuntimeError|not a build/.test(t)) {
+    if (/Raptor: (HOST|GUEST|OPEN|In |Room|.*joined|.*is in the room|.*gone|Waiting|everybody|Joining|.*one run|.*behind|level with|the wave begins|our wave|our own run|.*shot down|our ship|the program)|Raptor's settings|lobby: (joined|player)|could not|Aborted|RuntimeError|not a build/.test(t)) {
       console.log(`${stamp()} [${who}] ${t.slice(0, 190)}`);
     }
   });
@@ -144,9 +144,11 @@ for (let t = 20; t <= seconds; t += 20) {
 check(all(host, /Raptor's settings: (SETUP\.INI|the music|the effects)/).length > 0, "host: the settings written (SETUP.INI made, or its cards made the Sound Blaster)");
 check(all(host, /Raptor: the program's code at/).length > 0, "host: the hooks found the program");
 check(all(guest, /Raptor: the program's code at/).length > 0, "guest: the hooks found the program");
-check(all(host, /joined as pilot 2/).length > 0, "host: the guest joined the game's room");
-check(all(guest, /Raptor: the host's wave/).length > 0, "guest: given the host's wave at the launch");
-check(all(host, /the wave begins together/).length > 0 && all(guest, /the wave begins together/).length > 0, "both: the wave begun together");
+// (open rooms, docs/raptor.md section 11: everybody linked to everybody; a pilot launching joins the wave flown, or two
+// launched at once become one run)
+check(all(host, /joined as pilot 2|is in the room as pilot 2/).length > 0, "host: the guest joined the game's room");
+check(all(guest, /Joining .*'s wave|flies this wave too .* one run, theirs/).length + all(host, /flies this wave too .* one run, theirs/).length > 0, "both: one run of the wave (joined, or two made one)");
+check(all(host, /the wave begins/).length > 0 && all(guest, /the wave begins/).length > 0, "both: the wave begun");
 const sum = (p, re) => all(p, /Raptor: [0-9.]+s: .* run [1-9]/).reduce((s, l) => s + Number((re.exec(l) || [0, 0])[1]), 0);
 const hd = sum(host, /ships drawn (\d+)/), gd = sum(guest, /ships drawn (\d+)/);
 const told = sum(host, /damage told (\d+)/) + sum(guest, /damage told (\d+)/);
@@ -154,7 +156,7 @@ const taken = sum(host, /taken (\d+)/) + sum(guest, /taken (\d+)/);
 console.log(`${stamp()} the other's ship drawn: host ${hd} frames, guest ${gd}; damage told ${told}, taken ${taken}`);
 check(hd > 100 && gd > 100, "both pages drew the other's ship");
 for (const p of pilots.slice(2)) {
-  check(all(p, /Raptor: the host's wave/).length > 0 && all(p, /the wave begins together/).length > 0, `${p.who}: the host's wave, begun together`);
+  check(all(p, /the wave begins/).length > 0, `${p.who}: in the wave`);
 }
 if (PILOTS > 2) {
   // (every page draws every other pilot's ship each frame: PILOTS - 1 a frame at its best)
