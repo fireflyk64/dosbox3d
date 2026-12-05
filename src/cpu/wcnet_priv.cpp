@@ -126,6 +126,8 @@ enum {
     kStub360 = 0x6C4C,              // stub360's paragraph: the comm menu (ovr360; see comm_menu_check)
     kCommMenuUpdate = 0x002A,       // stub360:002A -> ovr360:003E(menu): its contacts and its message list kept up
     kCommMenuDraw = 0x002F,         // stub360:002F -> ovr360:0249(menu, ...): drawn (its lines laid out by ovr362:017F)
+    kKeptRelease = 0x00AD,          // seg083:00AD(list near, object): an object's death -- every kept pointer to it zeroed
+    kKeptForget = 0x0121,           // seg083:0121(list near, field far): one kept pointer zeroed and forgotten
     kWeaponsUpdate = 0x0158,        // seg125:0158(weapons far, scene, control record far): a ship's guns (and launcher) as its record says
     kScene = 0x66C6,                // the scene (its object list at +8, ds:66CE)
     kPodVtable = 0x1584,            // a cargo pod (CDBRTYPE, made by seg036:0C90 as cargo is expelled or a ship dies)
@@ -1506,6 +1508,39 @@ static void tap_step();
 // not (no contacts, no list: the record at 0000:0000) is not made.
 enum { kMemHandlers = 0x687C };
 static unsigned g_commMenuDropped;
+// The comm menus seen (their objects, near): the death of a menu's chosen contact drops its message list with it
+// (the user, 2026-12-05: "can we hook the part of the system that invalidates it and have that also invalidate the
+// list no matter if it looks valid or not").  The contacts are kept pointers (ovr362:04BC registers each slot, +0xC +
+// 2k, by seg083:01AF), so the game itself zeroes the slot of a contact that goes (seg083:00AD) -- the list beside it is
+// dropped there and then, whatever its bytes; and so when the slot is forgotten (seg083:0121) or set to another
+// object (seg083:01AF).
+static Bit16u g_commMenus[4];
+static unsigned g_commMenusDropped;
+static void comm_menu_seen(Bit16u menu) {
+    for (int i = 0; i < 4; i++) if (g_commMenus[i] == menu) return;
+    for (int i = 0; i < 4; i++) if (!g_commMenus[i]) { g_commMenus[i] = menu; return; }
+}
+static void comm_menu_contact_goes(Bit16u field, Bit16u newObj, const char *how) {
+    for (int i = 0; i < 4; i++) {
+        const Bit16u menu = g_commMenus[i];
+        if (!menu) continue;
+        const int chosen = (Bit16s)priv_r16((Bit16u)(menu + 0x1A));
+        if (chosen < 0 || chosen > 3) continue;
+        const Bit16u slot = (Bit16u)(menu + 0xC + 2 * chosen);
+        if (field && field != slot) continue;
+        const Bit16u contact = priv_r16(slot);
+        if (!field && contact != newObj) continue;          // (a death: the dying object is the chosen contact)
+        if (field && contact == newObj) continue;           // (a slot set to the object it holds: no change)
+        const Bit16u off = priv_r16((Bit16u)(menu + 0x14)), seg = priv_r16((Bit16u)(menu + 0x16));
+        if (!off && !seg) continue;
+        priv_w16((Bit16u)(menu + 0x14), 0);
+        priv_w16((Bit16u)(menu + 0x16), 0);
+        if (++g_commMenusDropped <= 50 || g_commMenusDropped % 100 == 0) {
+            wclog(1, "Privateer: the comm menu ds:%04X: its chosen contact ds:%04X %s: its message list %04X:%04X dropped with it (%u so far)", menu,
+                  contact, how, seg, off, g_commMenusDropped);
+        }
+    }
+}
 static bool comm_record_ok(Bit16u off, Bit16u seg, int *count, Bit32u *handle, int *handler) {
     const PhysPt r = ((PhysPt)seg << 4) + off;
     Bit16u c = 0, h0 = 0, h1 = 0;
@@ -1517,6 +1552,7 @@ static bool comm_record_ok(Bit16u off, Bit16u seg, int *count, Bit32u *handle, i
 static bool comm_menu_check(bool draw) {
     const PhysPt sp = SegPhys(ss) + reg_sp;
     const Bit16u menu = mem_readw(sp + 4);
+    comm_menu_seen(menu);
     const Bit16u off = priv_r16((Bit16u)(menu + 0x14)), seg = priv_r16((Bit16u)(menu + 0x16));
     const int contacts = (Bit16s)priv_r16((Bit16u)(menu + 0x18));
     int count = -1, handler = -1;
@@ -1531,8 +1567,10 @@ static bool comm_menu_check(bool draw) {
     if (bad || (skip && ++g_commMenuDropped % 200 == 1)) {
         if (bad) g_commMenuDropped++;
         if (g_commMenuDropped <= 50 || g_commMenuDropped % 100 == 0) {
+            // (a list no longer one, its contact's going not seen: an ALARM -- a way the contact went that is not hooked)
             wclog(1, "Privateer: the comm menu ds:%04X (%s): %s (its list %04X:%04X: %d strings, handle %08X, handler %d; %d contacts: %04X %04X %04X %04X, "
-                  "chosen %d)%s; %u so far", menu, draw ? "drawn" : "kept up", bad ? "its message list is no longer one: dropped" : "no message list to draw",
+                  "chosen %d)%s; %u so far", menu, draw ? "drawn" : "kept up",
+                  bad ? "ALARM: its message list is no longer one, its contact's going not seen: dropped" : "no message list to draw",
                   seg, off, count, handle, handler, contacts, priv_r16((Bit16u)(menu + 0xC)), priv_r16((Bit16u)(menu + 0xE)), priv_r16((Bit16u)(menu + 0x10)),
                   priv_r16((Bit16u)(menu + 0x12)), (Bit16s)priv_r16((Bit16u)(menu + 0x1A)), skip ? ", not drawn this frame" : "", g_commMenuDropped);
         }
@@ -2340,6 +2378,17 @@ bool priv_check_hooks(Bit32u ip) {
         run_calls();
         return true;
     }
+    if ((ip == kKeptRelease || ip == kKeptForget || ip == kPointerSet) && codeSeg == (Bit16u)(g_privLoadSeg + kSeg083) && g_commMenus[0]) {
+        const PhysPt sp = SegPhys(ss) + reg_sp;
+        if (ip == kKeptRelease) {
+            comm_menu_contact_goes(0, mem_readw(sp + 6), "goes (its death: the game zeroes its kept pointers)");
+        } else if (ip == kKeptForget) {
+            if (mem_readw(sp + 8) == g_ds) comm_menu_contact_goes(mem_readw(sp + 6), 0, "is forgotten (its slot zeroed)");
+        } else {
+            comm_menu_contact_goes(mem_readw(sp + 4), mem_readw(sp + 6), "is replaced (its slot set to another object)");
+        }
+        return true;
+    }
     if ((ip == kCommMenuUpdate || ip == kCommMenuDraw) && codeSeg == (Bit16u)(g_privLoadSeg + kStub360)) {
         comm_menu_check(ip == kCommMenuDraw);
         return true;
@@ -2554,6 +2603,9 @@ void priv_watch_list(void (*watch)(Bit16u ip)) {
     watch(kShipLoad);
     watch(kCommMenuUpdate);
     watch(kCommMenuDraw);
+    watch(kKeptRelease);
+    watch(kKeptForget);
+    watch(kPointerSet);
     watch(kTableSeek);
     watch(kShipsRecordLoad); watch(kShipsRecordStored); watch(kShipsHoldSet);
     watch(kShipsHoldPlain); watch(kShipsHoldMore); watch(kShipsHoldRead); watch(kShipsHoldSize); watch(kShipsHoldPlainEnd); watch(kShipsHoldMoreEnd);
