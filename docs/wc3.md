@@ -206,7 +206,10 @@ save its game in slot 99 ("MULTIPLAYER": the description put on the stack by the
 (Wc3Save); the guest writes them to its C: (DOS's directory cache emptied) and loads slot 99.  A follow carries the
 host's flags as the click found them: a guest at another point of the story drops its follows and takes the campaign
 instead.  So a guest joining with a new game, or with its own saved game, or after a mission whose outcome differed,
-ends up where the host is.  The page keeps `*.WSG` as WC3's saved games.
+ends up where the host is (at most every 20 s, and at most twice for the same flags of the host's: the gate's
+late-guest test, both games long in the wingman's room on a loaded machine, sent 24 saves 27 s apart, the guest's flags
+after each load still not the host's and its game started over each time).  The page keeps `*.WSG` as WC3's saved
+games.
 
 Verified natively: a guest started 60 s after the host (the host had had its briefing and chosen Hobbes) took the
 host's campaign in the hangar, landed in Flight Control with the host's flags, followed the host to the flight deck,

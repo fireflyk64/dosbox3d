@@ -65,8 +65,10 @@ struct Remote {
     bool idle, inFlight, following;
     Bit32u flagsHash;
     double unlikeSince, savedAt;    // (the host's) its flags other than ours since; our last save sent for it
+    Bit32u savedFor;                // (the host's) our flags when we sent it our save last
+    int savesFor;                   // (the host's) saves sent it for those flags of ours (at most kSavesForFlags)
     Remote() : known(false), at(-1e9), room(-1), act(-1), scene(-1), idle(false), inFlight(false), following(false),
-               flagsHash(0), unlikeSince(-1), savedAt(-1e9) {}
+               flagsHash(0), unlikeSince(-1), savedAt(-1e9), savedFor(0), savesFor(0) {}
 };
 
 struct Net {
@@ -650,7 +652,10 @@ void campaign_saved(bool ok, const std::string &save, const std::string &index) 
 }
 
 // (the host's) a guest idle in a room with other story flags than ours, for 3 s, and nothing of ours left for it to
-// follow: our game saved and sent (at most every 20 s for it)
+// follow: our game saved and sent (at most every 20 s for it, at most twice for the same flags of ours: the gate's
+// late-guest test, both games long in the wingman's room on a loaded machine, sent it 24 saves 27 s apart, its flags
+// after each load still not ours -- each load its game started over there)
+enum { kSavesForFlags = 2 };
 void campaign_think(double now) {
     if (!g_net->host || g_saveRunning || !wc3_room_idle() || wc3_in_call()) return;
     const Bit32u mine = wc3_flags_hash();
@@ -660,6 +665,16 @@ void campaign_think(double now) {
         if (!unlike) { r.unlikeSince = -1; continue; }
         if (r.unlikeSince < 0) r.unlikeSince = now;
         if (now - r.unlikeSince < 3000 || now - r.savedAt < 20000) continue;
+        if (r.savedFor != mine) { r.savedFor = mine; r.savesFor = 0; }
+        if (r.savesFor >= kSavesForFlags) {
+            if (r.savesFor == kSavesForFlags) {
+                r.savesFor++;
+                wclog(1, "WC3: %s's story still not ours after %d of our saves (flags %08x, ours %08x): left so until ours "
+                      "change", r.callsign.c_str(), (int)kSavesForFlags, (unsigned)r.flagsHash, (unsigned)mine);
+            }
+            continue;
+        }
+        r.savesFor++;
         r.savedAt = now;
         g_saveRunning = true;
         wclog(1, "WC3: %s's story is not ours (flags %08x, ours %08x): our campaign saved for it", r.callsign.c_str(),
