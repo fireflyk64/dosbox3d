@@ -893,6 +893,10 @@ struct RemoteClient {
     Location lastLoc;
     double driftWorst = 0, driftWorstKm = 0, driftWindowAt = 0;
     int driftUpdates = 0;
+    int eventsLeft = 0;          // of its events, how many more this frame of ours replays (kGuestEventsMost)
+    // How long it has held the flight, less the time it has let it run (real ms), and when that was last looked at.
+    double heldMs = 0, heldCheckedAt = -1;
+    bool holding = false;
 
     explicit RemoteClient(int n)
         : net(n), seat(SEAT_WINGMAN), mannedTurret(-1), acked(0), lastFrame(0), lastFrameAt(0), fps(-1),
@@ -2019,6 +2023,9 @@ private:
             return false;
         }
         game->set_assigned_player_id(c->net);
+        c->heldMs = 0;
+        c->heldCheckedAt = -1;
+        c->holding = false;
         if (is_wc1()) {
             game->set_protocol(kProtocol);
         }
@@ -2265,6 +2272,44 @@ private:
         }
     }
 
+    // What a frame of ours replays of each guest's shots and hits: a pilot's frames have a few, and a guest catching up
+    // sends a few dozen of them at once; the rest of a flood is dropped, and our frame, which carries each one on to
+    // the others, keeps within what every one of them takes in.
+    enum { kGuestEventsMost = 1024 };
+    bool take_event(RemoteClient *c) {
+        if (c->eventsLeft > 0) {
+            c->eventsLeft--;
+            return true;
+        }
+        if (c->eventsLeft == 0) {
+            wclog(1, "player %d: more than %d shots and hits in a frame of ours: the rest dropped", c->net, (int)kGuestEventsMost);
+            c->eventsLeft = -1;
+        }
+        return false;
+    }
+
+    // A guest that has held the flight two minutes longer than it has let it run is left behind (the user,
+    // 2026-12-04: "2 minutes seems fine"): a slow link's short waits never add up, one long stop does.  We look at
+    // least once a frame while we fly: a longer gap between two looks is our own stop (a scene, the machine asleep).
+    enum { kHeldMostMs = 120000, kHeldGapMs = 1000 };
+    bool held_too_long(RemoteClient *c, bool holding, double now) {
+        if (c->heldCheckedAt >= 0 && now - c->heldCheckedAt < kHeldGapMs) {
+            c->heldMs += c->holding ? now - c->heldCheckedAt : c->heldCheckedAt - now;
+            if (c->heldMs < 0) {
+                c->heldMs = 0;
+            }
+        }
+        c->heldCheckedAt = now;
+        c->holding = holding;
+        if (c->heldMs <= kHeldMostMs) {
+            return false;
+        }
+        show_notice((c->callsign.empty() ? std::string("A wingman") : c->callsign) + " held the game too long");
+        wclog(0, "player %d held the game too long: flying on without it", c->net);
+        c->disconnect();
+        return true;
+    }
+
     void merge_client_frame(RemoteClient *c, const Frame &frame, Bit64u frameNo) {
         if (c->seat != SEAT_WINGMAN) {
             // A drone or a gunner has no ship of its own here: its ending
@@ -2281,13 +2326,13 @@ private:
             }
             if (c->seat == SEAT_GUNNER) {
                 c->mannedTurret = frame.has_manned_turret() ? (int)frame.manned_turret() - 1 : -1;
-                for (int i = 0; i < frame.event_size() && i < kEventsMost; i++) {
+                for (int i = 0; i < frame.event_size() && i < kEventsMost && take_event(c); i++) {
                     if (frame.event(i).has_turret()) {
                         enqueue_turret_fire(frame.event(i).turret());
                     }
                 }
             } else {
-                for (int i = 0; i < frame.event_size() && i < kEventsMost; i++) {
+                for (int i = 0; i < frame.event_size() && i < kEventsMost && take_event(c); i++) {
                     if (frame.event(i).has_copilot()) {
                         apply_copilot(c, frame.event(i).copilot().action());
                     }
@@ -2364,13 +2409,15 @@ private:
             }
         }
         // (a frame's events are a job each for the game: a pilot's frame has a few shots and hits, never kEventsMost)
-        for (int i = 0; i < frame.event_size() && i < kEventsMost; i++) {
+        for (int i = 0; i < frame.event_size() && i < kEventsMost && take_event(c); i++) {
             const Event &ev = frame.event(i);
             if (ev.has_fire()) {
                 Event copy;
                 *copy.mutable_fire() = ev.fire();
                 copy.mutable_fire()->set_shooter(c->net);
                 enqueue_remote_event(copy);
+            } else if (ev.has_damage() && ev.damage().quantity() == 0) {
+                // (a hit of nothing: its game never reports one)
             } else if (ev.has_damage()) {
                 // One of that player's own rocks or mines hit a ship of ours, or its guns did: the shooter is that
                 // player, whatever the report says.
@@ -2605,11 +2652,13 @@ private:
             }
         }
         resolve_seat_spawn();
+        const double now = perf_now_ms();
         for (size_t i = 0; i < clients_.size(); i++) {
             RemoteClient *c = clients_[i];
             if (!c->connected()) {
                 continue;
             }
+            c->eventsLeft = kGuestEventsMost;
             if (c->needsMissionStartState) {
                 c->needsMissionStartState = false;
                 if (!send_start_state(c)) {
@@ -2622,6 +2671,9 @@ private:
             if (!drain_client(c, !serverOnlyFlush)) {
                 wclog(1, "player %d disconnected", c->net);
                 c->disconnect();
+                continue;
+            }
+            if (!serverOnlyFlush && held_too_long(c, behind(c), now)) {
                 continue;
             }
             if (!serverOnlyFlush) {
@@ -2675,6 +2727,7 @@ public:
     // start state went, its pilot still on the deck; *launching says which it is)
     bool clients_behind(std::string *who = NULL, bool *launching = NULL) {
         bool waiting = false;
+        const double now = perf_now_ms();
         for (size_t i = 0; i < clients_.size(); i++) {
             RemoteClient *c = clients_[i];
             if (!c->connected() || !c->inMission) {
@@ -2683,12 +2736,14 @@ public:
             if (!drain_client(c, true)) {
                 wclog(1, "player %d disconnected", c->net);
                 c->disconnect();
+            } else if (held_too_long(c, behind(c), now)) {
+                // (left behind: see held_too_long)
             } else if (behind(c)) {
-                // However long: a wingman in flight that is in a scene of
-                // its own comes back, and running ahead would part the
-                // games.  One out of the flight loop says so (Frame.flying)
-                // and is not waited for; one whose game is gone closes its
-                // link (on_program_ended).
+                // A while: a wingman in flight that is in a scene of its own
+                // comes back, and running ahead would part the games.  One
+                // out of the flight loop says so (Frame.flying) and is not
+                // waited for; one whose game is gone closes its link
+                // (on_program_ended); one stopped for good is left behind.
                 if (!waiting && who) {
                     std::string name = c->callsign.empty() ? std::string("the other player") : c->callsign;
                     *who = c->lastFrameAt < c->startSentAt ? "Waiting for " + name + " to launch..."
@@ -2815,12 +2870,13 @@ class ClientSession;
 // had frozen the picture at the launch while the host's pilot was still on the deck).
 class StartStateJob : public VmJob {
 public:
-    explicit StartStateJob(ClientSession *client, double began = -1)
-        : client_(client), began_(began < 0 ? PIC_FullIndex() : began), done_(false) {}
+    explicit StartStateJob(ClientSession *client, double began = -1, double waitBegan = -1)
+        : client_(client), began_(began < 0 ? PIC_FullIndex() : began), waitBegan_(waitBegan < 0 ? perf_now_ms() : waitBegan),
+          done_(false) {}
     virtual bool start();
     virtual void finish() {
         if (!done_) {
-            g_trampoline.enqueue_front(new StartStateJob(client_, began_));
+            g_trampoline.enqueue_front(new StartStateJob(client_, began_, waitBegan_));
         }
     }
     virtual const char *describe() const { return "mission start state"; }
@@ -2828,17 +2884,19 @@ public:
 private:
     ClientSession *client_;
     double began_;
+    double waitBegan_;  // (real ms)
     bool done_;
 };
 
 class ServerFrameJob : public VmJob {
 public:
-    explicit ServerFrameJob(ClientSession *client, double began = -1)
-        : client_(client), began_(began < 0 ? PIC_FullIndex() : began), done_(false) {}
+    explicit ServerFrameJob(ClientSession *client, double began = -1, double waitBegan = -1)
+        : client_(client), began_(began < 0 ? PIC_FullIndex() : began), waitBegan_(waitBegan < 0 ? perf_now_ms() : waitBegan),
+          done_(false) {}
     virtual bool start();
     virtual void finish() {
         if (!done_) {
-            g_trampoline.enqueue_front(new ServerFrameJob(client_, began_));
+            g_trampoline.enqueue_front(new ServerFrameJob(client_, began_, waitBegan_));
         }
     }
     virtual const char *describe() const { return "server frame"; }
@@ -2846,6 +2904,7 @@ public:
 private:
     ClientSession *client_;
     double began_;
+    double waitBegan_;  // (real ms)
     bool done_;
 };
 
@@ -3174,6 +3233,19 @@ public:
         return true;
     }
     bool is_dead() const { return dead_; }
+
+    // A host that has sent nothing for five minutes, in flight or at the launch, has stopped with its link up (its
+    // machine asleep, its game frozen): we fly on alone.  (The wait at the briefing has no end: a host may sit in the
+    // barracks as long as it likes.)
+    enum { kHostQuietMostMs = 300000 };
+    bool host_gone_quiet(double waitBegan) {
+        if (dead_ || perf_now_ms() - std::max(waitBegan, lastServerFrameAt_) <= kHostQuietMostMs) {
+            return false;
+        }
+        show_notice("The host has sent nothing for five minutes: flying on alone");
+        drop("the host has sent nothing for five minutes: flying on alone");
+        return true;
+    }
 
     // How long the server may be silent in the high-latency mode before we
     // wait for it: the round trip plus a second, at least a second and a half.
@@ -3754,8 +3826,21 @@ private:
                 pendingHealth_.push_back(su);
             }
         }
+        // (one fly-by a frame: the host's game starts one at a time, and each holds the picture for its frames)
+        bool flyby = false;
         for (int i = 0; i < frame.event_size() && i < kEventsMost; i++) {
-            enqueue_remote_event(frame.event(i));
+            const Event &ev = frame.event(i);
+            if (ev.has_autopiloting() && !ev.autopiloting().finish_camera()) {
+                if (flyby) {
+                    wclog(1, "dropped a fly-by: another came in the same frame");
+                    Event rest = ev;
+                    rest.clear_autopiloting();
+                    enqueue_remote_event(rest);
+                    continue;
+                }
+                flyby = true;
+            }
+            enqueue_remote_event(ev);
         }
     }
 
@@ -3819,7 +3904,7 @@ bool ClientLagJob::start() {
 }
 
 bool StartStateJob::start() {
-    if (g_session != client_ || client_->is_dead() || !client_->start_state_waiting()) {
+    if (g_session != client_ || client_->is_dead() || !client_->start_state_waiting() || client_->host_gone_quiet(waitBegan_)) {
         done_ = true;
         set_wait_note("");
         perf_idle_wait(PIC_FullIndex() - began_);
@@ -3840,7 +3925,7 @@ bool ServerFrameJob::start() {
         return false;
     }
     bool due = client_->scene_due();  // (consumed whether or not a frame came)
-    if (client_->take_server_frame() || due) {
+    if (client_->take_server_frame() || due || client_->host_gone_quiet(waitBegan_)) {
         done_ = true;
         perf_idle_wait(PIC_FullIndex() - began_);
         return false;
