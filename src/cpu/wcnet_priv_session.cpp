@@ -287,6 +287,7 @@ struct PrivNet {
     std::string gunsSent;       // our guns as last told (PrivGuns), and when
     double gunsAt;
     int friendlyFire;           // the room's rule (the host's): 0 between two pilots targeting each other, 1 always, 2 never
+    bool easy;                  // the room's waves (the host's, an open room's lowest seat's): no co-op extras (extras_for)
     bool crew;                  // a crew's room (the host's choice, WCPRIVCREW=1): the host flies, the guests man its turrets
     unsigned crewShipSent;      // (the pilot's) the launch whose ship the gunners were last told
     double turretAt;            // (a gunner's) our turret last told
@@ -294,7 +295,7 @@ struct PrivNet {
     std::vector<std::pair<Bit32u, std::string> > crewLines;   // (a crew member's) id, line: the pilot's comm's lines to show
     std::string commSaid;       // (the pilot's) the comm's line last told to the crew
     unsigned copiesFired, copiesSkipped;
-    PrivNet() : gunsAt(-1e9), crew(false), crewShipSent(0), turretAt(-1e9), ownShotAt(-1e9), friendlyFire(0), copiesFired(0), copiesSkipped(0), navSince(-1e9), wingWaitNav(-1), wingWaitSince(-1e9), extrasNav(-1), extrasFlight(0), extrasMade(0), host(false), mesh(false), ffSeat(kMaxSeats), linkedAt(-1e9), startedAt(-1e9), ownersHeardAt(-1e9), listenSince(-1e9), deciderSeat(-1), deciderSince(-1e9), sentX(0), sentY(0), sentZ(0), sentFlying(false), self(-1), seats(2), listener(NULL), ownersAt(-1e9), decidedAt(-1e9), sceneAt(-1e9), sceneFrame(0), nav(-1),
+    PrivNet() : gunsAt(-1e9), crew(false), crewShipSent(0), turretAt(-1e9), ownShotAt(-1e9), friendlyFire(0), easy(false), copiesFired(0), copiesSkipped(0), navSince(-1e9), wingWaitNav(-1), wingWaitSince(-1e9), extrasNav(-1), extrasFlight(0), extrasMade(0), host(false), mesh(false), ffSeat(kMaxSeats), linkedAt(-1e9), startedAt(-1e9), ownersHeardAt(-1e9), listenSince(-1e9), deciderSeat(-1), deciderSince(-1e9), sentX(0), sentY(0), sentZ(0), sentFlying(false), self(-1), seats(2), listener(NULL), ownersAt(-1e9), decidedAt(-1e9), sceneAt(-1e9), sceneFrame(0), nav(-1),
                 sentAt(-1e9), stateAt(-1e9), frame(0), flightShip(0), lastX(0), lastY(0), lastZ(0), lastAt(-1e9), vx(0), vy(0), vz(0) {}
     ~PrivNet() {
         for (size_t i = 0; i < peers.size(); i++) {
@@ -349,6 +350,17 @@ int ff_from_env() {
     if (env && strcmp(env, "never") == 0) return 2;
     return 0;
 }
+// The room's waves, the host's choice (the page's Easy box, WCPRIVEASY=1; the user, 2026-12-06: "an option for
+// privateer on the webpage that is easy mode whereupon the wave count is *not* incremented by the player count and the
+// mission wave numbers are used as the source of truth"): no co-op extras, every wing as the game makes it alone
+bool easy_from_env() {
+    const char *env = getenv("WCPRIVEASY");
+    return env && env[0] == '1';
+}
+const char *easy_name(bool easy) {
+    return easy ? "easy (every wing as the mission makes it)" : "co-op (more enemies for more pilots)";
+}
+
 const char *ff_name(int rule) {
     return rule == 1 ? "always" : rule == 2 ? "never" : "only between two pilots targeting each other";
 }
@@ -408,6 +420,7 @@ bool start() {
     net_config.reset_from_env();
     PrivNet *n = new PrivNet();
     n->friendlyFire = ff_from_env();     // (a guest's is the host's, from its hello)
+    n->easy = easy_from_env();          // (likewise)
     n->callsign = own_callsign();
     n->crew = crew_from_env();          // (a guest's is the host's, from its hello)
     n->seats = net_config.lobby_players > 0 ? net_config.lobby_players : 2;
@@ -510,6 +523,7 @@ bool start() {
     g_net = n;
     wclog(1, "Privateer: %s at %s, %d seats, callsign %s", n->mesh ? "OPEN ROOM" : n->host ? "HOST" : "GUEST", where.c_str(), n->seats, n->callsign.c_str());
     if (n->host || n->mesh) wclog(1, "Privateer: friendly fire in this room: %s%s", ff_name(n->friendlyFire), n->mesh ? " (ours until a lower seat's is heard)" : "");
+    if (n->host || n->mesh) wclog(1, "Privateer: waves in this room: %s%s", easy_name(n->easy), n->mesh ? " (ours until a lower seat's is heard)" : "");
     // (the room's greeting is the log's alone: over the game it annoyed the players -- the user, 2026-11-30: "the helpful
     // "Fly anywhere" message annoys players")
     if (n->mesh) {
@@ -600,6 +614,7 @@ void send_hello(Peer *p) {
     h->set_player((Bit32u)p->player);
     h->set_seats((Bit32u)g_net->seats);
     h->set_friendly_fire((Bit32u)g_net->friendlyFire);
+    h->set_easy(g_net->easy ? 1 : 0);
     h->set_crew(0);
     h->set_mesh(true);
     p->conn.send(msg);
@@ -1089,6 +1104,10 @@ void take_mesh_hello(Peer *p, const PrivHello &h) {
             g_net->friendlyFire = (int)h.friendly_fire();
             wclog(1, "Privateer: friendly fire in this room (pilot %d's rule, the lowest seat's): %s", seat + 1, ff_name(g_net->friendlyFire));
         }
+        if (g_net->easy != (h.easy() == 1)) {      // (an older page's hello has none: co-op, as it plays)
+            g_net->easy = h.easy() == 1;
+            wclog(1, "Privateer: waves in this room (pilot %d's rule, the lowest seat's): %s", seat + 1, easy_name(g_net->easy));
+        }
     }
     send_hello(p);
     // where we are, to the newcomer (everybody else has it)
@@ -1136,6 +1155,7 @@ void handle(Peer *p, NetworkMessage &msg) {
             reply.mutable_priv_hello()->set_seats((Bit32u)g_net->seats);
             reply.mutable_priv_hello()->set_face(own_face());
             reply.mutable_priv_hello()->set_friendly_fire((Bit32u)g_net->friendlyFire);
+            reply.mutable_priv_hello()->set_easy(g_net->easy ? 1 : 0);
             reply.mutable_priv_hello()->set_crew(g_net->crew ? 1 : 0);
             p->conn.send(reply);
             if (g_net->crew) {
@@ -1190,6 +1210,8 @@ void handle(Peer *p, NetworkMessage &msg) {
                 g_net->friendlyFire = (int)h.friendly_fire();
                 wclog(1, "Privateer: friendly fire in this room (the host's rule): %s", ff_name(g_net->friendlyFire));
             }
+            g_net->easy = h.easy() == 1;
+            wclog(1, "Privateer: waves in this room (the host's rule): %s", easy_name(g_net->easy));
             g_net->crew = h.crew() == 1;
             priv_crew_role(g_net->crew ? 2 : 0, g_net->self);
             g_pendingWhy = WHY_HELLO;
@@ -3586,6 +3608,7 @@ bool hostile_cast(const std::string &cast) {
 }
 
 int extras_for(int pilots) {
+    if (g_net && g_net->easy) return 0;     // (the room's Easy: the mission's numbers alone)
     return pilots <= 1 ? 0 : (pilots / 2 < kExtrasMax ? pilots / 2 : kExtrasMax);
 }
 

@@ -2366,3 +2366,16 @@ scene's palette; each is a file the ship's owner reads in the place of the game'
 - The Demon costs 350,000, more than the Stiletto's new 300,000 (the user's earlier "350,000 less than stiletto"): theirs to rule.
 - The Demon's sale's conversation names nothing by voice; the new ship's lack of armour is the game's way but a surprise
   at a base with pirates about.
+
+## 43. Easy waves: the mission's own numbers (2026-12-06)
+
+The user, 2026-12-06: "an option for privateer on the webpage that is easy mode whereupon the wave count is *not*
+incremented by the player count and the mission wave numbers are used as the source of truth".
+
+The page's **Easy** box (beside Friendly fire; shown for Privateer in a room of more than one, remembered in this
+browser as `wc:privEasy`) gives the game `WCPRIVEASY=1`.  It is the room's rule as Friendly fire is: the host's in a
+star room (sent in its hello's reply, `PrivHello.easy`), the lowest seat's heard in an open room (with the friendly
+fire rule, in the mesh hello); an older page's hello has none and counts as co-op.  With it, `extras_for` gives 0:
+the co-op extras of section 16 (a hostile wing +1 for 2-3 pilots present, +2 for 4-5, +3 for 6 or more) are not made,
+and every wing -- an encounter's, a mission's -- comes with the count the game's data gives it, as in a game of one.
+The log says the rule at the start ("waves in this room: easy ...") and when another's is taken.

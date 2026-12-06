@@ -616,6 +616,9 @@ message PrivHello {
                                         // (docs/privateer.md section 30)
     optional bool mesh = 7;             // an open room's hello (section 37): every pilot linked to every other, its seat the
                                         // room's; `player` is then the seat of the one it is said to (an older guest's own)
+    optional uint32 easy = 8;           // the room's waves (the host's, an open room's lowest seat's): 1 easy -- every wing as
+                                        // the mission or encounter makes it, none added for more pilots; 0 (an older page's
+                                        // too) the co-op extras (docs/privateer.md sections 16, 43)
 }
 // Where a pilot is (Privateer): flying or not, its system (the name the game shows), its place in the system (the
 // game's world units: 256 to the game's metre), and why it was sent now (PrivWhy).  Sent on those occasions and every
