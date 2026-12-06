@@ -299,6 +299,10 @@ struct GunBot {
     double skipUntil[4];
     double burstUntil, nextBurst, nextT;  // (random bursts while searching; T pressed every 3-6 s)
     unsigned rng;
+    // =steady, for pictures (as !privturn's steady pilot): the target's speed for the lead smoothed (0.3 s), the stick
+    // let go within 1.5 degrees of the lead and eased (0.12 s) rather than set anew each frame
+    bool steady;
+    double vel[3], frameAt;
 } g_bot;
 unsigned bot_rand() {
     g_bot.rng = g_bot.rng * 1103515245u + 12345u;
@@ -535,15 +539,16 @@ bool priv_crew_script_item(const std::string &item, double t) {
         return true;
     }
     if (item.compare(0, 15, "!privsoakgunner") == 0 && priv_found()) {
-        // !privsoakgunner[=off]: the soak's gunner (see soak_gunner_frame)
+        // !privsoakgunner[=off|=steady]: the soak's gunner (see soak_gunner_frame; =steady for pictures)
         const bool on = item.compare(15, 4, "=off") != 0;
         if (!on) bot_trigger(false);
         g_bot = GunBot();
         g_bot.on = on;
+        g_bot.steady = item.compare(15, 7, "=steady") == 0;
         g_bot.stuckSince = -1;
         g_bot.rng = 0x5A17u ^ (unsigned)(PIC_FullIndex() * 1000.0);
         g_bot.spinSince = PIC_FullIndex();
-        wclog(1, "key script %.1fs: the soak's gunner %s", t, on ? "on" : "off");
+        wclog(1, "key script %.1fs: the soak's gunner %s", t, on ? (g_bot.steady ? "on (steady)" : "on") : "off");
         return true;
     }
     if (item.compare(0, 12, "!privdsdump=") == 0 && priv_found()) {
@@ -1463,7 +1468,13 @@ void soak_gunner_frame(double now) {
         double aim[3] = { (double)pickP[0], (double)pickP[1], (double)pickP[2] };
         if (now > b.lastAt && now - b.lastAt < 500) {
             const double tdt = (now - b.lastAt) / 1000.0, tof = pickD / (1400.0 * 256);
-            for (int k = 0; k < 3; k++) aim[k] += (pickP[k] - b.last[k]) / tdt * tof;
+            const double a = b.steady ? 1 - exp(-tdt / 0.3) : 1.0;
+            for (int k = 0; k < 3; k++) {
+                b.vel[k] += ((pickP[k] - b.last[k]) / tdt - b.vel[k]) * a;
+                aim[k] += b.vel[k] * tof;
+            }
+        } else {
+            for (int k = 0; k < 3; k++) b.vel[k] = 0;
         }
         for (int k = 0; k < 3; k++) b.last[k] = pickP[k];
         b.lastAt = now;
@@ -1475,6 +1486,7 @@ void soak_gunner_frame(double now) {
         off = sqrt(h * h + v * v);
         sx = h / 0.17;          // (full stick at 10 degrees off)
         sy = v / 0.17;
+        if (b.steady && off < 0.026) sx = sy = 0;      // (let go within 1.5 degrees)
         bot_trigger(armed && off < 0.052 && pickD < 256.0 * 8000);
         if (off < 0.35) {
             b.stuckSince = -1;
@@ -1494,6 +1506,12 @@ void soak_gunner_frame(double now) {
     }
     sx = sx < -1 ? -1 : sx > 1 ? 1 : sx;
     sy = sy < -1 ? -1 : sy > 1 ? 1 : sy;
+    if (b.steady && now > b.frameAt && now - b.frameAt < 250) {
+        const double a = 1 - exp(-(now - b.frameAt) / 120.0);
+        sx = b.sx + (sx - b.sx) * a;
+        sy = b.sy + (sy - b.sy) * a;
+    }
+    b.frameAt = now;
     b.sx = sx;
     b.sy = sy;
     priv_controls_stick(sx, sy);

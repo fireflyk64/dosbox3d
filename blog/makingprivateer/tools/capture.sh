@@ -20,6 +20,9 @@ OUT=$(realpath -m "${1:?usage: capture.sh OUT [hello|duo|fight|crew|hires|land|s
 ROOT=$(cd "$(dirname "$0")" && git rev-parse --show-toplevel)
 export DOSBOX=${DOSBOX:-$ROOT/build-native/src/dosbox}
 want() { [ "$WHAT" = all ] || [ "$WHAT" = "$1" ]; }
+# the rig's pilot in the clips' takes (duo, fight, crew): the steady one (eased turns, the stick let go near the aim, its
+# aim and lead smoothed: wcnet_priv.cpp steady_turn); STEADY= for the plain one (the snap turn the tests fly)
+STEADY=${STEADY-:steady}; GUNNER=${GUNNER-=steady}
 click() { awk -v t="$1" -v x="$2" -v y="$3" 'BEGIN { printf "%g:!mouse=%s:%s,%g:!button=0:1,%g:!button=0:0", t, x, y, t + 1, t + 1.3 }'; }
 # a new pilot: the opening skipped, NEW, "joe" / "ace"
 NEWPILOT="4:esc,8:!mouse=0.14:0.94,8.3:!button=0:1,8.6:!button=0:0,10:j,10.3:o,10.6:e,11:enter,11.5:a,11.8:c,12.1:e,12.5:enter"
@@ -40,14 +43,14 @@ if want duo; then
   for i in 0 1 2 3 4 5 6; do H="$H,$(click $((35 + i)) 0.43 0.80)"; done
   H="$H,$(click 43 0.18 0.72),$(click 45 0.04 0.29),$(click 48 0.39 0.08),$(click 51 0.15 0.45),$(click 55 0.45 0.60)"
   # in flight ~61: stopped, the tractor beam picked; turned to the guest; a line; then to the guest's pod, holding Enter
-  H="$H,63:backspace,66:!privturn=ship:60:6,74:!say=WELCOME_TO_TROY_HUNTER,79.5:w,80:!privturn=pod:40:24"
+  H="$H,63:backspace,66:!privturn=ship:60:6$STEADY,74:!say=WELCOME_TO_TROY_HUNTER,79.5:w,80:!privturn=pod:40:24$STEADY"
   H="$H,81:equals,81.3:equals,81.6:equals,82:+enter,104:-enter"
   # the guest: the Commodity Exchange, three iron bought, the pad (later, to launch with the host)
   G="$NEWPILOT,$(click 15 0.93 0.50),$(click 19 0.90 0.50),$(click 23 0.25 0.40),$(click 25 0.18 0.22)"
   G="$G,27.8:!button=0:1,28.1:!button=0:0,28.8:!button=0:1,29.1:!button=0:0,$(click 30 0.50 0.96)"
   G="$G,$(click 48 0.15 0.45),$(click 53 0.45 0.60)"
   # in flight ~59: stopped, put 400 m from the host, turned to it; a line; the hold ejected
-  G="$G,61:backspace,62:!privgopilot=0:400,62.3:!privturn=ship:60:6,68:!say=HELLO_THERE_HOST,78:x"
+  G="$G,61:backspace,62:!privgopilot=0:400,62.3:!privturn=ship:60:6$STEADY,68:!say=HELLO_THERE_HOST,78:x"
   R=$OUT/duo; rm -rf "$R"; mkdir -p "$R/host/lab" "$R/guest1/lab"
   OUT=$R NOROUTE=1 PORT=${PORT:-13561} GUEST_LAG=2 LINES_EACH=0 \
     HOSTENV="WCLAB=$R/host/lab WCPRIVHIRES=1 WCPRIVFACE=CON_SA:33 WCNET_BOOTCLOCK=12:00:00" \
@@ -64,7 +67,7 @@ if want fight; then
   mk() {
     local d=$(( LAG * $1 ))
     at() { echo $(( $1 - d )); }
-    echo "$(at $((T0 - 8))):!privgonav=$NAV:$(( 13500 + 150 * $1 )),$(at $T0):!privgonav=$NAV:$(( 11000 + 150 * $1 )),$(at $((T0 + 2))):!privgonav=$NAV:$(( 900 + 300 * $1 )),$(at $((T0 + 3))):!privturn=hunt:90:60"
+    echo "$(at $((T0 - 8))):!privgonav=$NAV:$(( 13500 + 150 * $1 )),$(at $T0):!privgonav=$NAV:$(( 11000 + 150 * $1 )),$(at $((T0 + 2))):!privgonav=$NAV:$(( 900 + 300 * $1 )),$(at $((T0 + 3))):!privturn=hunt:90:60$STEADY"
   }
   R=$OUT/fight; rm -rf "$R"; mkdir -p "$R/host/lab" "$R/guest1/lab"
   OUT=$R PLAYERS=3 PORT=${PORT2:-13571} GUEST_LAG=$LAG LINES_EACH=0 GUEST2X="$(mk 2)" \
@@ -100,8 +103,8 @@ if want crew; then
   R=$OUT/crew; L=$OUT/crewlab; rm -rf "$R" "$L"; mkdir -p "$L/host" "$L/guest1"   # (crew.sh empties R itself)
   HX="58:!privgonav=0:4000,61:!privspawn=TALNWIMP:TALPIR:PIR_DA:-150000:-500000:30000"
   HX="$HX,61.5:!privspawn=TALNWIMP:TALPIR:PIR_DA:200000:-650000:-20000,62:!privspawn=TALNTYPE:TALPIR:PIR_DA:0:700000:80000"
-  HX="$HX,64:!privturn=hunt:90:70"
-  OUT=$R PLAYERS=2 SAVE=$ROOT/privsaves/GALAXY01.SAV HOSTX="$HX" GUESTX="20:!privsoakgunner" \
+  HX="$HX,64:!privturn=hunt:90:70$STEADY"
+  OUT=$R PLAYERS=2 SAVE=$ROOT/privsaves/GALAXY01.SAV HOSTX="$HX" GUESTX="20:!privsoakgunner$GUNNER" \
     HOSTENV="WCLAB=$L/host WCPRIVHIRES=1 WCPRIVFACE=CON_SA:33" GUESTENV="WCLAB=$L/guest1 WCPRIVHIRES=1 WCPRIVFACE=BOU_AA:-1" \
     "$ROOT/scripts/privtests/crew.sh" ${CREW_DUR:-150}
 fi

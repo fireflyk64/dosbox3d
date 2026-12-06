@@ -1756,9 +1756,132 @@ static bool hostile_cast_name(const std::string &c) {
            c.compare(0, 3, "COM") == 0;       // (COM_AF, COM_DF, COM_SF: Retros -- "This attitude not possible" but hostile)
 }
 
-struct { bool pod; double rate, until; bool pirate, hunt, stalk, ram; } g_turn = { true, 0, -1e9, false, false, false, false };
+struct { bool pod; double rate, until; bool pirate, hunt, stalk, ram, steady; } g_turn = { true, 0, -1e9, false, false, false, false, false };
 // (the hunt mode's state: the target's last place, for its lead; the trigger held; the last missile)
 struct { Bit16u obj; double x, y, z, at; bool firing; double missileAt; bool burning; } g_hunt = { 0, 0, 0, 0, 0, false, -1e9, false };
+
+// The steady pilot (!privturn=...:steady, for pictures -- the user, 2026-12-06, of the clips: "waaaay too wobbly ...
+// maybe by letting go of the keys when the target is roughly near the cursor"): the plain turn snaps the nose a
+// frame's worth toward the target every frame, and the hunt's lead (the target's speed from one frame to the next)
+// jumps about, so the picture shakes.  This one flies as a pilot's hands do: the aim followed smoothly (0.2 s), the
+// target's speed for the lead smoothed (0.3 s), the stick let go once the aim is within kSteadyLetGoDeg of the nose
+// and taken again only past kSteadyTakeHoldDeg, the turn eased in and out (full rate in a third of a second, as the game's keys are ramped here; never faster
+// than it can stop at the edge of the let-go circle).  No roll: the turn is always about an axis across the nose.
+// Measured on the post's clips (blog/makingprivateer): the host's view in the cargo-pod take reversed its pan 24
+// times a second with the plain turn, about 2 with this one.
+const double kSteadyLetGoDeg = 1.5, kSteadyTakeHoldDeg = 4.0, kSteadyAimS = 0.2, kSteadySpeedS = 0.3, kSteadyGain = 4.0;
+// (mat: our own attitude kept exactly between frames -- the game's is in 1/256ths, so a slow turn's frame, under 0.2
+// degrees, rounded back to the same matrix and the nose stopped short -- while the game's is what we last wrote)
+struct { bool have, holding, matOk; double at, aim[3], w[3], v[3], mat[9]; Bit32s wrote[9]; int rereads; } g_steady =
+    { false, false, false, 0, { 0, 0, 1 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0 }, { 0 }, 0 };
+
+// (the steady pilot's measure: once a second, the turn's mean rate, how sharply it changed (the mean angular
+// acceleration), how often it reversed, and how far the aim was off the nose)
+struct { double at, prev[3], rate, accel, off; int frames, reversals; } g_turnStat = { -1e9, { 0, 0, 0 }, 0, 0, 0, 0, 0 };
+static void turn_stat(const double w[3], double dt, double offRad, double now) {
+    const double dw[3] = { w[0] - g_turnStat.prev[0], w[1] - g_turnStat.prev[1], w[2] - g_turnStat.prev[2] };
+    const double wl = sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+    const double pl = sqrt(g_turnStat.prev[0] * g_turnStat.prev[0] + g_turnStat.prev[1] * g_turnStat.prev[1] + g_turnStat.prev[2] * g_turnStat.prev[2]);
+    const double minRate = 2.0 * 3.14159265 / 180;
+    if (wl > minRate && pl > minRate && w[0] * g_turnStat.prev[0] + w[1] * g_turnStat.prev[1] + w[2] * g_turnStat.prev[2] < 0) g_turnStat.reversals++;
+    g_turnStat.rate += wl;
+    g_turnStat.accel += sqrt(dw[0] * dw[0] + dw[1] * dw[1] + dw[2] * dw[2]) / dt;
+    g_turnStat.off += offRad;
+    g_turnStat.frames++;
+    for (int k = 0; k < 3; k++) g_turnStat.prev[k] = w[k];
+    if (now - g_turnStat.at >= 1000.0) {
+        if (g_turnStat.frames > 0 && g_turnStat.at > 0) {
+            const double f = 57.2958 / g_turnStat.frames;
+            wclog(1, "Privateer: turn (%s): %d frames, rate %.1f deg/s, angular acceleration %.0f deg/s/s, %d reversals, aim %.1f deg off%s",
+                  g_turn.steady ? "steady" : "plain", g_turnStat.frames, g_turnStat.rate * f, g_turnStat.accel * f, g_turnStat.reversals, g_turnStat.off * f,
+                  g_turn.steady ? (", the game's attitude taken " + std::to_string(g_steady.rereads) + " times").c_str() : "");
+            g_steady.rereads = 0;
+        }
+        g_turnStat.at = now;
+        g_turnStat.rate = g_turnStat.accel = g_turnStat.off = 0;
+        g_turnStat.frames = g_turnStat.reversals = 0;
+    }
+}
+
+// one frame of the steady pilot toward the unit direction tgt (the lead's, for a hunt); returns how far the nose is off
+// the smoothed aim (radians)
+static double steady_turn(Bit16u own, const Bit32s pos[3], const double tgt[3], double now) {
+    double dt = (now - g_steady.at) / 1000.0;
+    if (!g_steady.have || dt <= 0 || dt > 0.25) {
+        // (a new turn, or one after a pause: the aim starts where the target is, the stick at rest)
+        for (int k = 0; k < 3; k++) { g_steady.aim[k] = tgt[k]; g_steady.w[k] = 0; }
+        g_steady.have = true;
+        g_steady.holding = false;
+        g_steady.matOk = false;
+        dt = 0.035;
+    }
+    g_steady.at = now;
+    const double a = 1 - exp(-dt / kSteadyAimS);
+    double al = 0;
+    for (int k = 0; k < 3; k++) { g_steady.aim[k] += (tgt[k] - g_steady.aim[k]) * a; al += g_steady.aim[k] * g_steady.aim[k]; }
+    al = sqrt(al);
+    if (al > 1e-9) for (int k = 0; k < 3; k++) g_steady.aim[k] /= al;
+    Bit32s m[9];
+    priv_player_matrix(m);
+    bool same = g_steady.matOk;
+    for (int k = 0; k < 9 && same; k++) same = m[k] == g_steady.wrote[k];
+    double *M = g_steady.mat;
+    if (!same) { for (int k = 0; k < 9; k++) M[k] = m[k] / 256.0; g_steady.rereads++; }
+    // (kept orthonormal: forward, then right across it, up from the two)
+    double *R = M, *F = M + 3, *U = M + 6;
+    double fl = sqrt(F[0] * F[0] + F[1] * F[1] + F[2] * F[2]);
+    for (int k = 0; k < 3; k++) F[k] /= fl;
+    const double rf = R[0] * F[0] + R[1] * F[1] + R[2] * F[2];
+    for (int k = 0; k < 3; k++) R[k] -= rf * F[k];
+    const double rl = sqrt(R[0] * R[0] + R[1] * R[1] + R[2] * R[2]);
+    for (int k = 0; k < 3; k++) R[k] /= rl;
+    const double un[3] = { R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0] };
+    const double us = un[0] * U[0] + un[1] * U[1] + un[2] * U[2] < 0 ? -1.0 : 1.0;     // (the game's handedness kept)
+    for (int k = 0; k < 3; k++) U[k] = un[k] * us;
+    const double *f = F, *aim = g_steady.aim;
+    const double dot = f[0] * aim[0] + f[1] * aim[1] + f[2] * aim[2];
+    const double ang = acos(dot > 1 ? 1 : dot < -1 ? -1 : dot);
+    double e[3] = { f[1] * aim[2] - f[2] * aim[1], f[2] * aim[0] - f[0] * aim[2], f[0] * aim[1] - f[1] * aim[0] };
+    const double el = sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
+    if (el > 1e-9) for (int k = 0; k < 3; k++) e[k] /= el;
+    else if (ang > 1.0) for (int k = 0; k < 3; k++) e[k] = U[k];       // (straight behind: about our up)
+    const double deg = 3.14159265 / 180, maxRate = g_turn.rate, acc = 3.0 * g_turn.rate;
+    // (a pod is held dead ahead -- the tractor beam reaches only along the nose: let 1.7 degrees off, it missed until
+    // the ship ran into the pod -- and it does not move, so there is nothing to shake)
+    const double letGo = g_turn.pod ? 0.3 : kSteadyLetGoDeg, takeHold = g_turn.pod ? 1.0 : kSteadyTakeHoldDeg, easeTo = g_turn.pod ? 0.0 : 1.0;
+    if (g_steady.holding ? ang > takeHold * deg : ang < letGo * deg) g_steady.holding = !g_steady.holding;
+    double want = 0;
+    if (!g_steady.holding) {
+        const double x = ang - easeTo * deg;    // (eased toward a degree off, a pod's dead ahead: let go on the way)
+        if (x > 0) want = std::min(maxRate, std::min(kSteadyGain * x, sqrt(2.0 * acc * x)));
+    }
+    double *w = g_steady.w;
+    const double wf = w[0] * f[0] + w[1] * f[1] + w[2] * f[2];      // (no roll)
+    for (int k = 0; k < 3; k++) w[k] -= wf * f[k];
+    double dw[3], dl = 0;
+    for (int k = 0; k < 3; k++) { dw[k] = e[k] * want - w[k]; dl += dw[k] * dw[k]; }
+    dl = sqrt(dl);
+    const double most = acc * dt;
+    for (int k = 0; k < 3; k++) w[k] += dl > most ? dw[k] * most / dl : dw[k];
+    const double wl = sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+    turn_stat(w, dt, ang, now);
+    if (wl * dt > 1e-7) {
+        const double axis[3] = { w[0] / wl, w[1] / wl, w[2] / wl }, th = wl * dt, c = cos(th), sn = sin(th);
+        for (int i = 0; i < 3; i++) {
+            double *v = M + 3 * i;
+            const double ad = axis[0] * v[0] + axis[1] * v[1] + axis[2] * v[2];
+            const double cr[3] = { axis[1] * v[2] - axis[2] * v[1], axis[2] * v[0] - axis[0] * v[2], axis[0] * v[1] - axis[1] * v[0] };
+            double o[3];
+            for (int k = 0; k < 3; k++) o[k] = v[k] * c + cr[k] * sn + axis[k] * ad * (1 - c);
+            for (int k = 0; k < 3; k++) v[k] = o[k];
+        }
+    }
+    for (int k = 0; k < 9; k++) m[k] = (Bit32s)(M[k] * 256.0 + (M[k] < 0 ? -0.5 : 0.5));
+    for (int k = 0; k < 9; k++) g_steady.wrote[k] = m[k];
+    g_steady.matOk = true;
+    priv_ship_set(own, pos, m);
+    return ang;
+}
 
 // (a test aid: "!privfollow=<cast>:<metres>:<seconds>[:<sphere>]" keeps our ship that far beside the ship of that cast --
 // an escort flown at its charge's side, at its pace -- every frame, until the time is up, a hostile ship comes within
@@ -1853,6 +1976,19 @@ static void turn_step() {
     double best = 1e18, tgt[3] = { 0, 0, 0 };
     Bit16u bestObj = 0;
     Bit32s bestP[3] = { 0, 0, 0 };
+    double keptD = 1e18, keptTgt[3] = { 0, 0, 0 };      // (the steady pilot's target so far, if still there)
+    Bit32s keptP[3] = { 0, 0, 0 };
+    // (the steady pilot's hunt takes the pirate it is the nearest pilot to, before any other: the hunters all after the
+    // one nearest pirate flew in a line, each one's screen filled by the ship ahead; so a pirate another pilot is nearer
+    // to scores as if 100 km further off)
+    const bool claim = g_turn.steady && g_turn.hunt;
+    Bit32s others[32][3];
+    int nOthers = 0;
+    for (int seat = 0; claim && seat < 32; seat++) {
+        const Bit16u o = priv_session_pilot_ship(seat);
+        if (o && o != own) priv_ship_pos(o, others[nOthers++]);
+    }
+    double bestScore = 1e18, keptScore = 1e18;
     for (int i = 0; i < n; i++) {
         if (objs[i] == own || (g_turn.pirate && !hostile_cast_name(priv_ship_cast_name(objs[i])))) continue;
         if (g_turn.pirate && !priv_ship_is_alive(objs[i])) continue;
@@ -1861,9 +1997,27 @@ static void turn_step() {
         priv_ship_pos(objs[i], p);
         const double d = sqrt((double)(p[0] - pos[0]) * (p[0] - pos[0]) + (double)(p[1] - pos[1]) * (p[1] - pos[1]) + (double)(p[2] - pos[2]) * (p[2] - pos[2]));
         if (d > 256.0 * 100000) continue;       // (a parked one, far off)
-        if (d < best) { best = d; bestObj = objs[i]; for (int k = 0; k < 3; k++) { tgt[k] = (p[k] - pos[k]) / d; bestP[k] = p[k]; } }
+        double score = d;
+        for (int k = 0; k < nOthers; k++) {
+            const double ox = (double)p[0] - others[k][0], oy = (double)p[1] - others[k][1], oz = (double)p[2] - others[k][2];
+            if (sqrt(ox * ox + oy * oy + oz * oz) < d) { score = d + 256.0 * 100000; break; }
+        }
+        if (score < bestScore) { bestScore = score; best = d; bestObj = objs[i]; for (int k = 0; k < 3; k++) { tgt[k] = (p[k] - pos[k]) / d; bestP[k] = p[k]; } }
+        if (objs[i] == g_hunt.obj && d > 1) { keptD = d; keptScore = score; for (int k = 0; k < 3; k++) { keptTgt[k] = (p[k] - pos[k]) / d; keptP[k] = p[k]; } }
     }
-    if (best > 1e17) { if (g_hunt.firing) hunt_trigger(false); if (g_hunt.burning) hunt_burner(false); return; }
+    if (best > 1e17) {
+        if (g_hunt.firing) hunt_trigger(false);
+        if (g_hunt.burning) hunt_burner(false);
+        g_steady.have = false;
+        return;
+    }
+    if (g_turn.steady && keptD < 1e17 && keptScore < bestScore * 1.5) {
+        // (the steady pilot stays on its target until another is half as near again: the nearest of two at much the
+        // same range changed from frame to frame, and the nose with it)
+        best = keptD;
+        bestObj = g_hunt.obj;
+        for (int k = 0; k < 3; k++) { tgt[k] = keptTgt[k]; bestP[k] = keptP[k]; }
+    }
     if (g_turn.ram) {
         // ram (a test of a ram's damage): once in 2 s our ship put 40 m ahead of the nearest hostile, nose to nose
         static double placedAt = -1e9;
@@ -1907,9 +2061,15 @@ static void turn_step() {
         double aim[3] = { (double)bestP[0], (double)bestP[1], (double)bestP[2] };
         if (bestObj == g_hunt.obj && now > g_hunt.at && now - g_hunt.at < 500) {
             const double dt = (now - g_hunt.at) / 1000.0, tof = best / (1500.0 * 256);
-            aim[0] += (bestP[0] - g_hunt.x) / dt * tof;
-            aim[1] += (bestP[1] - g_hunt.y) / dt * tof;
-            aim[2] += (bestP[2] - g_hunt.z) / dt * tof;
+            const double v[3] = { (bestP[0] - g_hunt.x) / dt, (bestP[1] - g_hunt.y) / dt, (bestP[2] - g_hunt.z) / dt };
+            if (g_turn.steady) {
+                const double a = 1 - exp(-dt / kSteadySpeedS);
+                for (int k = 0; k < 3; k++) { g_steady.v[k] += (v[k] - g_steady.v[k]) * a; aim[k] += g_steady.v[k] * tof; }
+            } else {
+                for (int k = 0; k < 3; k++) aim[k] += v[k] * tof;
+            }
+        } else {
+            for (int k = 0; k < 3; k++) g_steady.v[k] = 0;
         }
         g_hunt.obj = bestObj; g_hunt.x = bestP[0]; g_hunt.y = bestP[1]; g_hunt.z = bestP[2]; g_hunt.at = now;
         const double ax = aim[0] - pos[0], ay = aim[1] - pos[1], az = aim[2] - pos[2], ad = sqrt(ax * ax + ay * ay + az * az);
@@ -1939,13 +2099,20 @@ static void turn_step() {
             const double c = (f[0] * dx + f[1] * dy + f[2] * dz) / d;
             if (c > cos(8.0 * 3.14159265 / 180)) clear = false;
         }
-        hunt_trigger(clear && ang < 3.0 * 3.14159265 / 180 && best < 2000.0 * 256);
+        // (the steady pilot lets go within kSteadyLetGoDeg of its smoothed aim: the trigger's cone is as much wider)
+        const double cone = (g_turn.steady ? 3.0 + kSteadyLetGoDeg : 3.0) * 3.14159265 / 180;
+        hunt_trigger(clear && ang < cone && best < 2000.0 * 256);
         hunt_burner(best > 1500.0 * 256 && ang < 30.0 * 3.14159265 / 180);
         if (clear && ang < 6.0 * 3.14159265 / 180 && best < 4000.0 * 256 && now - g_hunt.missileAt > 4000) {
             KEYBOARD_AddKey(KBD_enter, true);
             KEYBOARD_AddKey(KBD_enter, false);
             g_hunt.missileAt = now;
         }
+    }
+    if (g_turn.steady) {
+        if (!g_turn.hunt) g_hunt.obj = bestObj;         // (kept, as a hunt's is)
+        steady_turn(own, pos, tgt, now);
+        return;
     }
     if (ang < 0.002) return;
     double axis[3] = { f[1] * tgt[2] - f[2] * tgt[1], f[2] * tgt[0] - f[0] * tgt[2], f[0] * tgt[1] - f[1] * tgt[0] };
@@ -2928,7 +3095,7 @@ bool priv_script_item(const std::string &item, double t) {
         return true;
     }
     if (item.compare(0, 10, "!privturn=") == 0 && g_found) {
-        // !privturn=<pod|ship|pirate|hunt>:<degrees a second>:<seconds>: our ship turned steadily toward the nearest pod
+        // !privturn=<pod|ship|pirate|hunt>:<degrees a second>:<seconds>[:steady]: our ship turned steadily toward the nearest pod
         // (or other ship, or hostile ship) for that long, a video aid (the matrix's second row is "forward"); hunt: the
         // nearest hostile led by its speed, the guns held and missiles fired when lined up (a rig's fighter pilot)
         char what[12] = "pod";
@@ -2943,7 +3110,10 @@ bool priv_script_item(const std::string &item, double t) {
                                                                                        // fired at; stalk: behind it)
         g_turn.rate = degs * 3.14159265 / 180.0;
         g_turn.until = PIC_FullIndex() + 1000.0 * secs;
-        wclog(1, "key script %.1fs: turning toward the nearest %s at %d degrees a second for %d s", t, g_turn.pod ? "pod" : "ship", degs, secs);
+        g_turn.steady = item.find(":steady") != std::string::npos;    // (...:steady: the steady pilot, for pictures)
+        g_steady.have = false;
+        wclog(1, "key script %.1fs: turning toward the nearest %s at %d degrees a second for %d s%s", t, g_turn.pod ? "pod" : "ship", degs, secs,
+              g_turn.steady ? ", the steady pilot" : "");
         return true;
     }
     if (item.compare(0, 12, "!privrelease") == 0 && g_found) {
