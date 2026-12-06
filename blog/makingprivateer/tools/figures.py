@@ -190,8 +190,8 @@ def rings():
 # ---------------------------------------------------------------------------------------------------------------- 04
 @fig
 def wing():
-    s = Svg(720, 250, 'A pirate wing about to spawn in the owner\'s game: its list of two ships replaced by a list of '
-                      'four from the game\'s own allocator; the game then makes all four as its own', minw=600)
+    s = Svg(720, 250, 'A pirate wing about to spawn in the owner\'s game with three pilots present: its list of two ships '
+                      'replaced by a list of three from the game\'s own allocator; the game then makes all three as its own', minw=600)
     def wingbox(x, title, n, extra):
         s.text(x, 26, title, 'th')
         s.box(x, 40, 280, 190, 'bx')
@@ -206,7 +206,7 @@ def wing():
     wingbox(30, 'as the game has it', 2, 0)
     s.line(318, 140, 392, 140, 'lna', True)
     s.text(355, 128, 'more pilots', 'tsm', 'middle')
-    wingbox(400, 'three pilots present', 4, 2)
+    wingbox(400, 'three pilots present', 3, 1)
     return s.render()
 
 
