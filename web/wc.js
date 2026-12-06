@@ -1238,8 +1238,8 @@ function renderMission() {
   $("wcHiresLabel").hidden = !wcHiresGame();
   $("privFFLabel").hidden = !isPriv() || one || privCrewRoom();     // (one ship: nobody to hit)
   $("privFF").disabled = !isHost();       // (the host's counts, as Collide's)
-  $("privEasyLabel").hidden = !isPriv() || one;     // (alone: the game's own waves anyway)
-  $("privEasy").disabled = !isHost();
+  $("privWavesLabel").hidden = !isPriv() || one;     // (alone: the game's own waves anyway)
+  $("privWaves").disabled = !isHost();
   // (Terminal Velocity: the craft each pilot flies as in the others' games, the host's choice)
   $("tvCraftLabel").hidden = $("tvCraftGuestLabel").hidden = !isTvRoom() || one;
   $("tvCraftHost").disabled = $("tvCraftGuest").disabled = !isHost() || running;
@@ -2771,10 +2771,16 @@ $("wcHires").addEventListener("change", () => {
 const PRIV_FF_KEY = "wc:privFF";
 try { const v = localStorage.getItem(PRIV_FF_KEY); if (["targeted", "always", "never"].includes(v)) $("privFF").value = v; } catch (e) { /* the first */ }
 $("privFF").addEventListener("change", () => { try { localStorage.setItem(PRIV_FF_KEY, $("privFF").value); } catch (e) { /* not kept */ } });
-// (Privateer's easy waves: no enemies added for more pilots, the host's counts: wcnet_priv_session.cpp, easy_from_env)
-const PRIV_EASY_KEY = "wc:privEasy";
-try { $("privEasy").checked = localStorage.getItem(PRIV_EASY_KEY) === "1"; } catch (e) { /* off */ }
-$("privEasy").addEventListener("change", () => { try { localStorage.setItem(PRIV_EASY_KEY, $("privEasy").checked ? "1" : "0"); } catch (e) { /* not kept */ } });
+// (Privateer's waves, the host's counts: wcnet_priv_session.cpp, waves_from_env; medium the default; a ticked Easy box
+// of the day before, wc:privEasy, taken for easy)
+const PRIV_WAVES_KEY = "wc:privWaves";
+$("privWaves").value = "medium";
+try {
+  const v = localStorage.getItem(PRIV_WAVES_KEY);
+  if (["easy", "medium", "hard"].includes(v)) $("privWaves").value = v;
+  else if (localStorage.getItem("wc:privEasy") === "1") $("privWaves").value = "easy";
+} catch (e) { /* medium */ }
+$("privWaves").addEventListener("change", () => { try { localStorage.setItem(PRIV_WAVES_KEY, $("privWaves").value); } catch (e) { /* not kept */ } });
 // Terminal Velocity's craft menus: the registered game's craft of its other planets (the models in its CDROM.POD, the
 // names its briefings'; src/cpu/wcnet_tv_session.cpp's table) after the shareware's, offered while the game here is
 // the registered one (tvCraftOffer); remembered in this browser
@@ -3100,7 +3106,7 @@ async function start(fromGesture) {
     if (wcHiresGame() && wcHiresLevel()) env.WCHIRES = "1";
     if (isPriv() && PRIV_CLASSIC) env.WCPRIVCLASSIC = "1";
     if (isPriv() && together) env.WCPRIVFF = $("privFF").value;
-    if (isPriv() && together) env.WCPRIVEASY = $("privEasy").checked ? "1" : "0";
+    if (isPriv() && together) env.WCPRIVWAVES = $("privWaves").value;
     if (privCrewRoom() && together) env.WCPRIVCREW = "1";
     // (an open room's craft are its lowest seat's word: every pilot's page gives its own menus')
     if (isRap() && together) env.WCRAPOUT = $("rapOut").value;

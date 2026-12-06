@@ -215,7 +215,10 @@ int priv_near_heap_low_take();                                      // the lowes
 void priv_session_counts(int &pilots, int &npcs, int &pods);        // our puppets made in this flight
 void priv_calls_flush(const char *why);                            // every queued call of ours dropped (the flight is over)
 void priv_session_our_death();
-int priv_session_wing_extras(int sphereId, const char *cast, int count);   // a wing about to spawn: how many more ships it gets
+// A wing about to spawn: how many more ships it gets in our game; *share set when other pilots' games are to make
+// their shares (priv_session_wing_shares, at a frame once the wing's first ship is made: its names sent)
+int priv_session_wing_extras(int sphereId, const char *cast, int count, bool *share);
+void priv_session_wing_shares(int sphereId, Bit16u firstShip);
 void priv_session_wing_extended(int sphereId, int extras);
 void priv_wings_flight_changed();                                    // (our ship was destroyed: the others are told)
 Bit16u priv_session_pilot_ship(int seat);                          // a pilot's ship in our game (ours or its puppet), 0 none

@@ -616,9 +616,11 @@ message PrivHello {
                                         // (docs/privateer.md section 30)
     optional bool mesh = 7;             // an open room's hello (section 37): every pilot linked to every other, its seat the
                                         // room's; `player` is then the seat of the one it is said to (an older guest's own)
-    optional uint32 easy = 8;           // the room's waves (the host's, an open room's lowest seat's): 1 easy -- every wing as
-                                        // the mission or encounter makes it, none added for more pilots; 0 (an older page's
-                                        // too) the co-op extras (docs/privateer.md sections 16, 43)
+    optional uint32 waves = 8;          // the room's waves (the host's, an open room's lowest seat's; docs/privateer.md
+                                        // sections 43-44): 0 medium -- more enemies for more pilots, each other pilot's share
+                                        // made by its own game; 1 easy -- every wing as the mission or encounter makes it;
+                                        // 2 hard -- the wing doubled, all of it the nav point's owner's.  (The field was
+                                        // `easy` for a day: 0 or 1, the same meanings)
 }
 // Where a pilot is (Privateer): flying or not, its system (the name the game shows), its place in the system (the
 // game's world units: 256 to the game's metre), and why it was sent now (PrivWhy).  Sent on those occasions and every
@@ -642,6 +644,8 @@ message PrivPresence {
     optional uint32 base = 13;
     optional uint32 base_system = 14;
     repeated uint32 path = 15 [packed = true];
+    optional bool own_extras = 16;  // the pilot's game makes its own share of the co-op extras (PrivExtras); an older
+                                    // page's has none: the nav point's owner adds that share to its own wing, as before
 }
 // A nav point's owner (the host's word, docs/privateer.md section 9): of the pilots present at it, the one whose game
 // runs its encounter for everybody.  Sent reliably when it changes and every few seconds.
@@ -689,6 +693,20 @@ message PrivScene {
 }
 // A hit decided on one machine on a ship another machine flies (a pilot's own ship, or an encounter ship its owner
 // runs): the owner applies it (reliable; the host relays).  id 0: the owner's own ship.
+// The co-op extras shared out (docs/privateer.md section 44): the nav point's owner, its game spawning a hostile wing
+// while other pilots are there, tells each of them how many more of the wing's ships its own game is to make -- they
+// fly in that pilot's game, after that pilot, lag-free; the owner's wing is as the game made it.  Sent once, to `to`
+// (a star's hub relays it).
+message PrivExtras {
+    optional uint32 player = 1;     // the sender
+    optional uint32 to = 2;         // the seat to make them
+    optional string system = 3;
+    optional sint32 nav = 4;        // the nav sphere
+    optional string type = 5;       // the wing's ships: type, appearance and cast names (8 letters at most)
+    optional string appearance = 6;
+    optional string cast = 7;
+    optional uint32 count = 8;
+}
 message PrivHit {
     optional uint32 player = 1;     // the sender
     optional uint32 owner = 2;      // the seat whose ship it is
@@ -856,6 +874,7 @@ message NetworkMessage {
     optional PrivCrewComm priv_crew_comm = 51;
     optional PrivCrewLine priv_crew_line = 52;
     optional PrivGuns priv_guns = 53;
+    optional PrivExtras priv_extras = 54;
     // Terminal Velocity's (from 60: docs/terminalvelocity.md)
     optional TvHello tv_hello = 60;
     optional TvState tv_state = 61;

@@ -2367,15 +2367,54 @@ scene's palette; each is a file the ship's owner reads in the place of the game'
 - The Demon's sale's conversation names nothing by voice; the new ship's lack of armour is the game's way but a surprise
   at a base with pirates about.
 
-## 43. Easy waves: the mission's own numbers (2026-12-06)
+## 43. Waves: easy, medium, hard (2026-12-06)
 
 The user, 2026-12-06: "an option for privateer on the webpage that is easy mode whereupon the wave count is *not*
-incremented by the player count and the mission wave numbers are used as the source of truth".
+incremented by the player count and the mission wave numbers are used as the source of truth"; then "can this be the
+default (medium) then we have have hard the way it was before where all ships spawn with the mission ship's owner as it
+was...and easy as it was with no extra ships...that way 3 options"; "maybe hard should double the number of ships in a
+wave instead of just adding one".
 
-The page's **Easy** box (beside Friendly fire; shown for Privateer in a room of more than one, remembered in this
-browser as `wc:privEasy`) gives the game `WCPRIVEASY=1`.  It is the room's rule as Friendly fire is: the host's in a
-star room (sent in its hello's reply, `PrivHello.easy`), the lowest seat's heard in an open room (with the friendly
-fire rule, in the mesh hello); an older page's hello has none and counts as co-op.  With it, `extras_for` gives 0:
-the co-op extras of section 16 (a hostile wing +1 for 2-3 pilots present, +2 for 4-5, +3 for 6 or more) are not made,
-and every wing -- an encounter's, a mission's -- comes with the count the game's data gives it, as in a game of one.
-The log says the rule at the start ("waves in this room: easy ...") and when another's is taken.
+The page's **Waves** menu (beside Friendly fire; Privateer in a room of more than one; remembered as `wc:privWaves`, a
+ticked Easy box of the first day's page, `wc:privEasy`, taken for easy) gives the game `WCPRIVWAVES=easy|medium|hard`.
+It is the room's rule as Friendly fire is: the host's in a star room (its hello's reply), the lowest seat's heard in an
+open room; `PrivHello.waves` (field 8, `easy` for a day with the same 0/1 meanings), an older page's none = medium.
+- **Easy:** `extras_for` gives 0: every wing -- an encounter's, a mission's -- with the count the game's data gives it.
+- **Medium** (the default): the co-op extras of section 16 (+1 for 2-3 pilots present or coming, +2 for 4-5, +3 for 6
+  or more, at most that many a nav point a flight), each made by the game of the pilot it goes after (section 44).
+- **Hard:** every hostile wing doubled -- at least the medium's extras, as many as the wing's own -- each wing its own
+  (no per-nav cap but the game's memory: the owner's heap over the create floor, 1,200 bytes a ship; 8 a wing), all of
+  it in the nav point owner's wing as the extras were before section 44.
+Measured (3 pilots, `WCPRIVEXTRASANY=1`): easy -- none added; hard -- Troy Nav 3's wing of 2 merchants got 2 more of
+its own in the owner's game.  A launch's encounter is never extended (the larger arrays are taken from the game's heap
+at a flight's frames, after it: "not extended: no array ready"), as before; its shares (medium) are made.
+
+## 44. The co-op extras made by the pilots they go after (2026-12-06)
+
+The user: "set extra ships to target the allies but the original mission ships behavior should be unchanged"; then "I
+wonder if it could assign ownership of those extras to the associated player so they get lag free experiences they
+can easily taunt for those extra wingmen"; an extra may go after the owner "if no other option exists in the sphere".
+
+**Re-aiming tried first, measured, dropped.**  The owner's extras' brains set on another pilot's ship by the game's
+setter (seg083:01AF, as a provoked ship's), again every 2 s: in 15 dumps over 90 s neither was ever found on the
+helper -- the brain picks anew at every think (merchants, militia, the owner).
+
+**Built: the shares.**  As a hostile wing is about to spawn in the nav owner's game (medium), its extras are dealt to
+the other pilots present or coming (`priv_session_wing_extras`: the lowest seat first, in turn) whose presence says
+`own_extras` (an older page's does not: its turn stays in the owner's wing, extended as before); none there: the
+owner's wing, as before.  The owner's wing is not extended for the shares.  Once the wing's first ship is made (the
+next frames, `shares_frame` in wcnet_priv.cpp), its type, appearance and cast names go to each pilot in `PrivExtras`
+(the hub relays it in a star room).  That pilot's game (`take_extras`: flying in that system, a hostile cast, 1-3, six
+waiting at most, within 20 s) makes them one at a time as its memory allows (`room_for_a_ship`, 1,200 bytes), 5 km
+ahead of its ship and 400 m apart, facing it, by the game's own place, and angers them at its player
+(`priv_ship_anger`).  They are that game's ships: its AI goes after its own player as the game's does (no re-aiming),
+its hits and the pilot's taunts are local, and every other game shows them as its encounter ships (section 16's
+sharing).  Kill and objectives: they are not in the owner's wing, so a mission's own ships are its objectives alone.
+Pilots coming are counted by their presence too (sent every 15 s and on a move): a pilot flying while we were at a
+base has sent us no states; and at a launch the spheres are not read yet, so our place stands for the base sphere's
+centre (17,000 m).
+Measured (3 pilots, open room and star room alike; the guests waiting 25 km out from Achilles, the host launching):
+"3 pilots at nav 1; the wing's (2 MER_DP) 1 more made by the others' games (pilot 2 1)"; pilot 2's game made the
+Drayman 5 km ahead, its brain after pilot 2's ship in every dump (`B14A(MER_DP)->B91C(PLAYER)`), pilot 2's shields
+hit; the host and pilot 3 showed it as pilot 2's ship.  Test knob (env only): `WCPRIVEXTRASANY=1` takes any wing for a
+hostile one (the rigs' launch encounters are a merchant's and the militia's).

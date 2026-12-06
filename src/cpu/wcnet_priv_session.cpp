@@ -42,6 +42,8 @@ extern std::string incoming_text;   // the line the emulator draws over the pict
 namespace wc {
 
 void release_obj(Bit16u obj);       // (below: a puppet given back)
+void take_extras(const PrivExtras &e, int from);    // (below: another's wing's extras for our game to make)
+void extras_make_frame(double now);
 
 // Far off, each object at its own spot (by its address: 4 km apart): objects piled at one point cost the game's
 // collision handling some 8 KB at once (measured: 16 puppets parked together as their owner died)
@@ -155,7 +157,8 @@ struct Pilot {
     int faceId;                 // the head wanted: 0x21 and over the cast's other head (a woman), else its first (a man)
     std::vector<std::string> guns;  // its guns as its game has them (PrivGuns), and a count of their changes
     unsigned gunsSerial;
-    Pilot() : gunsSerial(0), known(false), flying(false), x(0), y(0), z(0), at(-1e9), nav(-1), missions(0), cast("MER_DP"), faceId(-1) {}
+    bool ownExtras;             // its game makes its own share of the co-op extras (its presence says; an older page's not)
+    Pilot() : gunsSerial(0), ownExtras(false), known(false), flying(false), x(0), y(0), z(0), at(-1e9), nav(-1), missions(0), cast("MER_DP"), faceId(-1) {}
 };
 
 // A nav point and who runs it (the host decides; everybody keeps the host's word).
@@ -269,6 +272,16 @@ struct PrivNet {
     int extrasNav;
     Bit16u extrasFlight;
     int extrasMade;
+    // (the owner's) the shares of the wing about to spawn: (seat, count), sent once its first ship is made
+    std::vector<std::pair<int, int> > sharesPending;
+    std::string sharesSystem;
+    int sharesNav;
+    // (a helper's) the ships another's wing gives our game to make, one at a time as memory allows
+    struct ExtraToMake { std::string type, appearance, cast; int from, nav, k; double at; };
+    std::vector<ExtraToMake> extrasToMake;
+    bool extraSpawning;
+    double extraSpawnAt;
+    int extrasOwn;                                      // made this flight (a count, for the log)
     // our ships sent in the scene lately (id, its names, its last place, when): one gone from our scene is told dead for
     // 2 s -- a ship's death took it out of the scene before a report said so, and the others kept its puppet alive
     struct SentShip { Bit32u id; std::string type, appearance, cast; Bit32s x, y, z; double at; bool died; };
@@ -287,7 +300,7 @@ struct PrivNet {
     std::string gunsSent;       // our guns as last told (PrivGuns), and when
     double gunsAt;
     int friendlyFire;           // the room's rule (the host's): 0 between two pilots targeting each other, 1 always, 2 never
-    bool easy;                  // the room's waves (the host's, an open room's lowest seat's): no co-op extras (extras_for)
+    int waves;                  // the room's waves (the host's, an open room's lowest seat's): kWavesMedium, kWavesEasy, kWavesHard
     bool crew;                  // a crew's room (the host's choice, WCPRIVCREW=1): the host flies, the guests man its turrets
     unsigned crewShipSent;      // (the pilot's) the launch whose ship the gunners were last told
     double turretAt;            // (a gunner's) our turret last told
@@ -295,7 +308,7 @@ struct PrivNet {
     std::vector<std::pair<Bit32u, std::string> > crewLines;   // (a crew member's) id, line: the pilot's comm's lines to show
     std::string commSaid;       // (the pilot's) the comm's line last told to the crew
     unsigned copiesFired, copiesSkipped;
-    PrivNet() : gunsAt(-1e9), crew(false), crewShipSent(0), turretAt(-1e9), ownShotAt(-1e9), friendlyFire(0), easy(false), copiesFired(0), copiesSkipped(0), navSince(-1e9), wingWaitNav(-1), wingWaitSince(-1e9), extrasNav(-1), extrasFlight(0), extrasMade(0), host(false), mesh(false), ffSeat(kMaxSeats), linkedAt(-1e9), startedAt(-1e9), ownersHeardAt(-1e9), listenSince(-1e9), deciderSeat(-1), deciderSince(-1e9), sentX(0), sentY(0), sentZ(0), sentFlying(false), self(-1), seats(2), listener(NULL), ownersAt(-1e9), decidedAt(-1e9), sceneAt(-1e9), sceneFrame(0), nav(-1),
+    PrivNet() : gunsAt(-1e9), crew(false), crewShipSent(0), turretAt(-1e9), ownShotAt(-1e9), friendlyFire(0), waves(0), copiesFired(0), copiesSkipped(0), navSince(-1e9), wingWaitNav(-1), wingWaitSince(-1e9), extrasNav(-1), extrasFlight(0), extrasMade(0), sharesNav(-1), extraSpawning(false), extraSpawnAt(-1e9), extrasOwn(0), host(false), mesh(false), ffSeat(kMaxSeats), linkedAt(-1e9), startedAt(-1e9), ownersHeardAt(-1e9), listenSince(-1e9), deciderSeat(-1), deciderSince(-1e9), sentX(0), sentY(0), sentZ(0), sentFlying(false), self(-1), seats(2), listener(NULL), ownersAt(-1e9), decidedAt(-1e9), sceneAt(-1e9), sceneFrame(0), nav(-1),
                 sentAt(-1e9), stateAt(-1e9), frame(0), flightShip(0), lastX(0), lastY(0), lastZ(0), lastAt(-1e9), vx(0), vy(0), vz(0) {}
     ~PrivNet() {
         for (size_t i = 0; i < peers.size(); i++) {
@@ -350,15 +363,24 @@ int ff_from_env() {
     if (env && strcmp(env, "never") == 0) return 2;
     return 0;
 }
-// The room's waves, the host's choice (the page's Easy box, WCPRIVEASY=1; the user, 2026-12-06: "an option for
-// privateer on the webpage that is easy mode whereupon the wave count is *not* incremented by the player count and the
-// mission wave numbers are used as the source of truth"): no co-op extras, every wing as the game makes it alone
-bool easy_from_env() {
-    const char *env = getenv("WCPRIVEASY");
-    return env && env[0] == '1';
+// The room's waves, the host's choice (the page's Waves menu, WCPRIVWAVES=easy|medium|hard).  The user, 2026-12-06:
+// "an option for privateer on the webpage that is easy mode whereupon the wave count is *not* incremented by the player
+// count and the mission wave numbers are used as the source of truth"; then "can this be the default (medium) then we
+// have hard the way it was before where all ships spawn with the mission ship's owner ... and easy as it was with no
+// extra ships ... that way 3 options"; "maybe hard should double the number of ships in a wave instead of just adding
+// one".  Medium: the co-op extras (+1 for 2-3 pilots ...), each other pilot's share made by its own game (section 44);
+// easy: none; hard: a hostile wing doubled (at least the co-op extras), all of it in the nav point owner's game.
+enum { kWavesMedium = 0, kWavesEasy = 1, kWavesHard = 2 };
+int waves_from_env() {
+    const char *env = getenv("WCPRIVWAVES");
+    if (env && strcmp(env, "easy") == 0) return kWavesEasy;
+    if (env && strcmp(env, "hard") == 0) return kWavesHard;
+    return kWavesMedium;
 }
-const char *easy_name(bool easy) {
-    return easy ? "easy (every wing as the mission makes it)" : "co-op (more enemies for more pilots)";
+const char *waves_name(int waves) {
+    return waves == kWavesEasy ? "easy (every wing as the mission makes it)"
+         : waves == kWavesHard ? "hard (every hostile wing doubled, all of it the nav point owner's)"
+                               : "medium (more enemies for more pilots, each one's made by its own game)";
 }
 
 const char *ff_name(int rule) {
@@ -420,7 +442,7 @@ bool start() {
     net_config.reset_from_env();
     PrivNet *n = new PrivNet();
     n->friendlyFire = ff_from_env();     // (a guest's is the host's, from its hello)
-    n->easy = easy_from_env();          // (likewise)
+    n->waves = waves_from_env();        // (likewise)
     n->callsign = own_callsign();
     n->crew = crew_from_env();          // (a guest's is the host's, from its hello)
     n->seats = net_config.lobby_players > 0 ? net_config.lobby_players : 2;
@@ -523,7 +545,7 @@ bool start() {
     g_net = n;
     wclog(1, "Privateer: %s at %s, %d seats, callsign %s", n->mesh ? "OPEN ROOM" : n->host ? "HOST" : "GUEST", where.c_str(), n->seats, n->callsign.c_str());
     if (n->host || n->mesh) wclog(1, "Privateer: friendly fire in this room: %s%s", ff_name(n->friendlyFire), n->mesh ? " (ours until a lower seat's is heard)" : "");
-    if (n->host || n->mesh) wclog(1, "Privateer: waves in this room: %s%s", easy_name(n->easy), n->mesh ? " (ours until a lower seat's is heard)" : "");
+    if (n->host || n->mesh) wclog(1, "Privateer: waves in this room: %s%s", waves_name(n->waves), n->mesh ? " (ours until a lower seat's is heard)" : "");
     // (the room's greeting is the log's alone: over the game it annoyed the players -- the user, 2026-11-30: "the helpful
     // "Fly anywhere" message annoys players")
     if (n->mesh) {
@@ -614,7 +636,7 @@ void send_hello(Peer *p) {
     h->set_player((Bit32u)p->player);
     h->set_seats((Bit32u)g_net->seats);
     h->set_friendly_fire((Bit32u)g_net->friendlyFire);
-    h->set_easy(g_net->easy ? 1 : 0);
+    h->set_waves((Bit32u)g_net->waves);
     h->set_crew(0);
     h->set_mesh(true);
     p->conn.send(msg);
@@ -655,6 +677,7 @@ PrivPresence own_presence(int why) {
         if (navs & (1u << n)) pr.add_missions((Bit32u)n);
     }
     pr.set_face(own_face());
+    pr.set_own_extras(true);
     if (g_net->crew) {
         pr.set_system_id((Bit32u)priv_crew_system_id());
         if (priv_crew_pilot()) {
@@ -934,6 +957,7 @@ void take_presence(const PrivPresence &pr, int seat) {
     p.z = pr.z();
     p.at = PIC_FullIndex();
     p.nav = pr.has_nav() ? (int)pr.nav() : -1;
+    p.ownExtras = pr.own_extras();
     if (pr.has_face() && !pr.face().empty()) {
         parse_face(pr.face(), p.cast, p.faceId);
     }
@@ -1104,9 +1128,10 @@ void take_mesh_hello(Peer *p, const PrivHello &h) {
             g_net->friendlyFire = (int)h.friendly_fire();
             wclog(1, "Privateer: friendly fire in this room (pilot %d's rule, the lowest seat's): %s", seat + 1, ff_name(g_net->friendlyFire));
         }
-        if (g_net->easy != (h.easy() == 1)) {      // (an older page's hello has none: co-op, as it plays)
-            g_net->easy = h.easy() == 1;
-            wclog(1, "Privateer: waves in this room (pilot %d's rule, the lowest seat's): %s", seat + 1, easy_name(g_net->easy));
+        const int w = h.waves() <= (Bit32u)kWavesHard ? (int)h.waves() : kWavesMedium;     // (an older page's hello has none: medium)
+        if (g_net->waves != w) {
+            g_net->waves = w;
+            wclog(1, "Privateer: waves in this room (pilot %d's rule, the lowest seat's): %s", seat + 1, waves_name(g_net->waves));
         }
     }
     send_hello(p);
@@ -1155,7 +1180,7 @@ void handle(Peer *p, NetworkMessage &msg) {
             reply.mutable_priv_hello()->set_seats((Bit32u)g_net->seats);
             reply.mutable_priv_hello()->set_face(own_face());
             reply.mutable_priv_hello()->set_friendly_fire((Bit32u)g_net->friendlyFire);
-            reply.mutable_priv_hello()->set_easy(g_net->easy ? 1 : 0);
+            reply.mutable_priv_hello()->set_waves((Bit32u)g_net->waves);
             reply.mutable_priv_hello()->set_crew(g_net->crew ? 1 : 0);
             p->conn.send(reply);
             if (g_net->crew) {
@@ -1210,8 +1235,8 @@ void handle(Peer *p, NetworkMessage &msg) {
                 g_net->friendlyFire = (int)h.friendly_fire();
                 wclog(1, "Privateer: friendly fire in this room (the host's rule): %s", ff_name(g_net->friendlyFire));
             }
-            g_net->easy = h.easy() == 1;
-            wclog(1, "Privateer: waves in this room (the host's rule): %s", easy_name(g_net->easy));
+            g_net->waves = h.waves() <= (Bit32u)kWavesHard ? (int)h.waves() : kWavesMedium;
+            wclog(1, "Privateer: waves in this room (the host's rule): %s", waves_name(g_net->waves));
             g_net->crew = h.crew() == 1;
             priv_crew_role(g_net->crew ? 2 : 0, g_net->self);
             g_pendingWhy = WHY_HELLO;
@@ -1303,6 +1328,24 @@ void handle(Peer *p, NetworkMessage &msg) {
             for (size_t i = 0; i < g_net->peers.size(); i++) {
                 Peer *to = g_net->peers[i];
                 if (to != p && to->hello && to->conn.is_open() && to->player == (int)h.owner()) {
+                    to->conn.send(out);
+                }
+            }
+        }
+    } else if (msg.has_priv_extras()) {
+        if (!p->hello) {
+            return;
+        }
+        const PrivExtras &e = msg.priv_extras();
+        if ((int)e.to() == g_net->self) {
+            take_extras(e, seat_of(p, e.has_player(), e.player()));
+        } else if (g_net->host) {
+            NetworkMessage out;
+            *out.mutable_priv_extras() = e;
+            out.mutable_priv_extras()->set_player((Bit32u)p->player);
+            for (size_t i = 0; i < g_net->peers.size(); i++) {
+                Peer *to = g_net->peers[i];
+                if (to != p && to->hello && to->conn.is_open() && to->player == (int)e.to()) {
                     to->conn.send(out);
                 }
             }
@@ -1875,6 +1918,9 @@ std::vector<std::pair<Bit16u, int> > g_turnsDone;       // (ship, seat) turned t
 void forget_puppets(const char *why) {
     priv_calls_flush(why);
     priv_wings_flight_changed();
+    g_net->sharesPending.clear();
+    g_net->extrasToMake.clear();
+    g_net->extraSpawning = false;
     bool any = false;
     for (int s = 0; s < kMaxSeats; s++) {
         Puppet &p = g_net->puppets[s];
@@ -3520,6 +3566,7 @@ void priv_session_frame() {
     bolts_gc(now);
     frame_chats_and_shots();
     turns_frame();
+    extras_make_frame(now);
     drones_frame(now);
 }
 
@@ -3601,50 +3648,126 @@ Bit16u priv_session_pilot_ship(int seat) {
 // is safe, + 5 the edge).
 enum { kExtrasMax = 3, kExtraNearBytes = 1200 };
 const double kComingMetres = 20000.0;
+enum { kBaseSphereMetres = 17000 };     // (a base's nav sphere, as the game's: the nav points' are 12,000)
 
 bool hostile_cast(const std::string &cast) {
+    // (a test knob, env only: WCPRIVEXTRASANY=1 takes any wing for a hostile one -- the rigs' launch encounters are a
+    // merchant's and the militia's, a hostile wing with several pilots by is luck)
+    static const bool any = getenv("WCPRIVEXTRASANY") && getenv("WCPRIVEXTRASANY")[0] == '1';
+    if (any) return true;
     return cast.compare(0, 3, "PIR") == 0 || cast.compare(0, 3, "KIL") == 0 || cast.compare(0, 3, "RET") == 0 || cast.compare(0, 3, "BOU") == 0 ||
            cast.compare(0, 3, "COM") == 0;      // (COM_AF, COM_DF, COM_SF: the Retros of the Mission Computer's missions)
 }
 
 int extras_for(int pilots) {
-    if (g_net && g_net->easy) return 0;     // (the room's Easy: the mission's numbers alone)
+    if (g_net && g_net->waves == kWavesEasy) return 0;     // (the room's Easy: the mission's numbers alone)
     return pilots <= 1 ? 0 : (pilots / 2 < kExtrasMax ? pilots / 2 : kExtrasMax);
 }
 
-int priv_session_wing_extras(int sphereId, const char *cast, int count) {
+int priv_session_wing_extras(int sphereId, const char *cast, int count, bool *share) {
+    if (share) *share = false;
     if (!g_net || g_net->self < 0 || !priv_in_flight() || !hostile_cast(cast)) {
+        if (g_net) wclog(2, "Privateer: co-op: a wing of %d %s at nav %d: none added (%s)", count, cast, sphereId, !priv_in_flight() ? "not in flight yet" : g_net->self < 0 ? "no seat" : "not hostile");
         return 0;
     }
     // the pilots here or coming: present, or within 20 km of the sphere's edge by their latest places (a group flying
     // together arrives seconds apart, and the game spawns the encounter as the first one enters)
     unsigned present = present_at(g_system, sphereId) | seat_bit(g_net->self);
-    PrivSphere sp[16];
-    const int ns = priv_spheres(sp, 16);
+    PrivSphere sp[17];
+    int ns = priv_spheres(sp, 16);
     const double now = PIC_FullIndex();
+    bool known = false;
+    for (int i = 0; i < ns; i++) known = known || sp[i].id == sphereId;
+    if (!known && priv_player_ship()) {
+        // (a launch's encounter: the spheres are read at the flight's first frame, after it -- we launch from inside the
+        // base's sphere: our place stands for its centre, a base's radius for its own)
+        Bit32s at[3];
+        priv_player_pos(at);
+        sp[ns].id = sphereId;
+        sp[ns].x = at[0];
+        sp[ns].y = at[1];
+        sp[ns].z = at[2];
+        sp[ns].radius = kBaseSphereMetres;
+        ns++;
+    }
     for (int i = 0; i < ns; i++) {
         if (sp[i].id != sphereId) continue;
         const double reach = ((double)sp[i].radius + kComingMetres) * kUnitsPerMetre;
         for (int s = 0; s < kMaxSeats; s++) {
             const Puppet &p = g_net->puppets[s];
-            if (s == g_net->self || !p.reported || now - p.at > 2000 || p.system != g_system) continue;
-            const double dx = p.x - sp[i].x, dy = p.y - sp[i].y, dz = p.z - sp[i].z;
-            if (dx * dx + dy * dy + dz * dz <= reach * reach) present |= 1u << s;
+            if (s == g_net->self) continue;
+            if (p.reported && now - p.at <= 2000 && p.system == g_system) {
+                const double dx = p.x - sp[i].x, dy = p.y - sp[i].y, dz = p.z - sp[i].z;
+                if (dx * dx + dy * dy + dz * dz <= reach * reach) present |= 1u << s;
+            }
+            // (or by its presence, sent every 15 s and on a move: a pilot flying while we were at a base sends us no
+            // states -- it waits for us outside as we launch)
+            const Pilot &q = g_net->pilots[s];
+            if (q.known && q.flying && q.system == g_system && now - q.at <= 20000) {
+                const double dx = q.x - sp[i].x, dy = q.y - sp[i].y, dz = q.z - sp[i].z;
+                if (dx * dx + dy * dy + dz * dz <= reach * reach) present |= 1u << s;
+            }
         }
     }
     int pilots = 0;
     for (int s = 0; s < kMaxSeats; s++) {
         if (present & (1u << s)) pilots++;
     }
+    wclog(2, "Privateer: co-op: a wing of %d %s at nav %d: %d pilots here or coming (seats %02X)", count, cast, sphereId, pilots, present);
     if (g_net->extrasSystem != g_system || g_net->extrasNav != sphereId || g_net->extrasFlight != g_net->flightShip) {
         g_net->extrasSystem = g_system;
         g_net->extrasNav = sphereId;
         g_net->extrasFlight = g_net->flightShip;
         g_net->extrasMade = 0;
     }
-    int n = extras_for(pilots) - g_net->extrasMade;
+    // (hard: every hostile wing doubled, at least the co-op extras, each wing its own -- all of it ours, as the extras
+    // were before the shares)
+    int n = g_net->waves == kWavesHard ? (pilots >= 2 ? std::max(count, extras_for(pilots)) : 0) : extras_for(pilots) - g_net->extrasMade;
     if (n <= 0) {
         return 0;
+    }
+    // Shared out (the user, 2026-12-06: "assign ownership of those extras to the associated player so they get lag free
+    // experiences they can easily taunt for those extra wingmen"; an extra may go after us "if no other option exists in
+    // the sphere"): the other pilots here or coming take them in turn, the lowest seat first, each made by that pilot's
+    // own game -- after that pilot, as the game's AI goes after its player -- and our wing stays as the game made it.
+    // A pilot whose game cannot (an older page's: its presence does not say own_extras) leaves its turn to our wing.
+    // A crew's room has one ship: our wing, as before.
+    g_net->sharesPending.clear();
+    if (!g_net->crew && g_net->waves == kWavesMedium) {
+        int others[kMaxSeats], no = 0;
+        for (int s = 0; s < kMaxSeats; s++) {
+            if ((present & (1u << s)) && s != g_net->self) others[no++] = s;
+        }
+        int kept = 0;
+        for (int i = 0; i < n && no; i++) {
+            const int seat = others[i % no];
+            const Pilot &q = g_net->pilots[seat];
+            if (!q.ownExtras || !q.flying || q.system != g_system) {
+                kept++;
+                continue;
+            }
+            size_t j = 0;
+            while (j < g_net->sharesPending.size() && g_net->sharesPending[j].first != seat) j++;
+            if (j == g_net->sharesPending.size()) g_net->sharesPending.push_back(std::make_pair(seat, 0));
+            g_net->sharesPending[j].second++;
+        }
+        if (!no) kept = n;
+        const int shared = n - kept;
+        if (shared > 0) {
+            g_net->extrasMade += shared;
+            g_net->sharesSystem = g_system;
+            g_net->sharesNav = sphereId;
+            if (share) *share = true;
+            std::string who;
+            for (size_t j = 0; j < g_net->sharesPending.size(); j++) {
+                who += (j ? ", pilot " : "pilot ") + std::to_string(g_net->sharesPending[j].first + 1) + " " +
+                       std::to_string(g_net->sharesPending[j].second);
+            }
+            wclog(1, "Privateer: co-op: %d pilots at nav %d; the wing's (%d %s) %d more made by the others' games (%s), %d by ours", pilots,
+                  sphereId, count, cast, shared, who.c_str(), kept);
+        }
+        n = kept;
+        if (n <= 0) return 0;
     }
     const int low = heap_low_recent(2);
     const int afford = low >= (1 << 30) ? n : (low - kCreateFloor) / kExtraNearBytes;
@@ -3655,6 +3778,117 @@ int priv_session_wing_extras(int sphereId, const char *cast, int count) {
     }
     (void)count;
     return n > 0 ? n : 0;
+}
+
+// (the owner) the shares sent, once the wing's first ship is made (its names: the ships the others' games make)
+void priv_session_wing_shares(int sphereId, Bit16u firstShip) {
+    if (!g_net || g_net->sharesPending.empty()) return;
+    if (!firstShip || sphereId != g_net->sharesNav || g_net->sharesSystem != g_system) {
+        wclog(1, "Privateer: co-op: the wing at nav %d not made: no shares sent", sphereId);
+        g_net->sharesPending.clear();
+        return;
+    }
+    const std::string type = priv_ship_type_name(firstShip), app = priv_ship_appearance_name(firstShip), cast = priv_ship_cast_name(firstShip);
+    if (type.empty() || type.size() > 8 || app.empty() || app.size() > 8 || cast.empty() || cast.size() > 8 || !hostile_cast(cast)) {
+        wclog(1, "Privateer: co-op: the wing at nav %d's first ship unreadable (%s %s %s): no shares sent", sphereId, type.c_str(), app.c_str(),
+              cast.c_str());
+        g_net->sharesPending.clear();
+        return;
+    }
+    for (size_t j = 0; j < g_net->sharesPending.size(); j++) {
+        const int seat = g_net->sharesPending[j].first;
+        NetworkMessage msg;
+        PrivExtras *e = msg.mutable_priv_extras();
+        e->set_player((Bit32u)g_net->self);
+        e->set_to((Bit32u)seat);
+        e->set_system(g_system);
+        e->set_nav(sphereId);
+        e->set_type(type);
+        e->set_appearance(app);
+        e->set_cast(cast);
+        e->set_count((Bit32u)g_net->sharesPending[j].second);
+        for (size_t i = 0; i < g_net->peers.size(); i++) {
+            Peer *q = g_net->peers[i];
+            if (q->hello && q->conn.is_open() && to_seat(q, seat)) q->conn.send(msg);
+        }
+        wclog(1, "Privateer: co-op: pilot %d's game to make %d %s (%s, %s) of our wing at nav %d", seat + 1, g_net->sharesPending[j].second,
+              type.c_str(), app.c_str(), cast.c_str(), sphereId);
+    }
+    g_net->sharesPending.clear();
+}
+
+// (a helper) another's wing's extras for our game: made one at a time as our memory allows (extras_make_frame), within
+// 20 s, while we fly in that system; a hostile cast's only, kExtrasMax at most a message, 6 waiting at most
+enum { kExtrasWaitingMost = 6 };
+const double kExtrasMakeWithinMs = 20000.0, kExtrasAheadMetres = 5000.0, kExtrasApartMetres = 400.0;
+
+void take_extras(const PrivExtras &e, int from) {
+    const std::string type = e.type(), app = e.appearance(), cast = e.cast(), system = e.system();
+    const char *no = NULL;
+    if (!priv_in_flight() || !priv_player_ship()) no = "we are not flying";
+    else if (g_net->crew) no = "a crew's room";
+    else if (system != g_system) no = "we are in another system";
+    else if (e.count() < 1 || e.count() > (Bit32u)kExtrasMax) no = "a count out of range";
+    else if (type.empty() || type.size() > 8 || app.empty() || app.size() > 8 || cast.empty() || cast.size() > 8 || !hostile_cast(cast)) no = "not a hostile ship's names";
+    if (no) {
+        wclog(1, "Privateer: co-op: pilot %d's wing's extras for us (%u) not made: %s", from + 1, e.count(), no);
+        return;
+    }
+    for (Bit32u k = 0; k < e.count() && g_net->extrasToMake.size() < kExtrasWaitingMost; k++) {
+        PrivNet::ExtraToMake x;
+        x.type = type;
+        x.appearance = app;
+        x.cast = cast;
+        x.from = from;
+        x.nav = e.nav();
+        x.k = (int)k;
+        x.at = PIC_FullIndex();
+        g_net->extrasToMake.push_back(x);
+    }
+    wclog(1, "Privateer: co-op: pilot %d's wing at nav %d gives our game %u %s (%s, %s) to make", from + 1, (int)e.nav(), e.count(), type.c_str(),
+          app.c_str(), cast.c_str());
+}
+
+void extra_made(int tag, Bit16u obj) {
+    if (!g_net) return;
+    g_net->extraSpawning = false;
+    if (!obj) {
+        wclog(1, "Privateer: co-op: an added ship (%d) not made by the game", tag);
+        return;
+    }
+    priv_ship_anger(obj);
+    g_net->extrasOwn++;
+    wclog(1, "Privateer: co-op: our added %s (ds:%04X) made, after us (%d this flight)", priv_ship_cast_name(obj).c_str(), obj, g_net->extrasOwn);
+}
+
+// At the frame: the next one made, in front of us kExtrasAheadMetres (each kExtrasApartMetres to one side), facing us
+void extras_make_frame(double now) {
+    if (g_net->extrasToMake.empty()) return;
+    if (g_net->extraSpawning && now - g_net->extraSpawnAt < 5000) return;     // (a spawn queued, not yet made)
+    g_net->extraSpawning = false;
+    while (!g_net->extrasToMake.empty() && now - g_net->extrasToMake.front().at > kExtrasMakeWithinMs) {
+        wclog(1, "Privateer: co-op: an added %s for us not made within %d s: dropped", g_net->extrasToMake.front().cast.c_str(),
+              (int)(kExtrasMakeWithinMs / 1000));
+        g_net->extrasToMake.erase(g_net->extrasToMake.begin());
+    }
+    if (g_net->extrasToMake.empty() || !priv_in_flight() || !priv_player_ship()) return;
+    if (!room_for_a_ship("a ship added for us", kExtraNearBytes)) return;
+    const PrivNet::ExtraToMake x = g_net->extrasToMake.front();
+    g_net->extrasToMake.erase(g_net->extrasToMake.begin());
+    Bit32s pos[3], m[9], f[9];
+    priv_player_pos(pos);
+    priv_player_matrix(m);
+    const double side = (x.k - 1) * kExtrasApartMetres;
+    for (int i = 0; i < 3; i++) {
+        // (the matrix's rows: right, forward, up, 256 a unit; the world 256 units a metre: a row times metres)
+        pos[i] += (Bit32s)(m[3 + i] * kExtrasAheadMetres + m[i] * side);
+        f[i] = -m[i];           // (turned about: facing us)
+        f[3 + i] = -m[3 + i];
+        f[6 + i] = m[6 + i];
+    }
+    g_net->extraSpawning = priv_spawn_ship(x.type.c_str(), x.appearance.c_str(), x.cast.c_str(), pos, f, extra_made, x.k);
+    g_net->extraSpawnAt = now;
+    if (!g_net->extraSpawning) wclog(1, "Privateer: co-op: an added %s for us not made: the spawn refused", x.cast.c_str());
 }
 
 void priv_session_wing_extended(int sphereId, int extras) {

@@ -906,6 +906,10 @@ static void plan_dump_frame() {
 std::vector<Bit16u> g_wingArrays, g_wingFrees;
 bool g_wingArrayAsked;
 std::vector<PhysPt> g_wingsExtended;        // (this flight's: a wing extended once)
+// Wings whose extras other pilots' games make: waiting for the wing's first ship, whose names they are sent
+// (priv_session_wing_shares).  At most 8; given up after 10 s.
+struct SharesWaiting { PhysPt wing; int sphere; double since; };
+std::vector<SharesWaiting> g_sharesWaiting;
 
 void wing_array_made(int tag, Bit16u ax, Bit16u dx) {
     (void)tag; (void)dx;
@@ -919,7 +923,24 @@ void wing_array_cancel(int tag) {
 }
 
 bool queue_call(const PrivCall &c);
+static void shares_frame() {
+    const double now = PIC_FullIndex();
+    for (size_t i = 0; i < g_sharesWaiting.size();) {
+        const SharesWaiting &w = g_sharesWaiting[i];
+        const Bit16u arr = mem_readw(w.wing + kWingShips);
+        const Bit16u first = arr ? priv_r16(arr) : 0;
+        const bool made = first && priv_ship_is_alive(first) && priv_scene_has(first);
+        if (!made && now - w.since < 10000) {
+            i++;
+            continue;
+        }
+        priv_session_wing_shares(w.sphere, made ? first : 0);
+        g_sharesWaiting.erase(g_sharesWaiting.begin() + i);
+    }
+}
+
 static void wing_arrays_frame() {
+    shares_frame();
     // the old arrays given back
     for (size_t i = 0; i < g_wingFrees.size(); i++) {
         PrivCall c;
@@ -959,7 +980,12 @@ static void wing_extend(PhysPt wing, int sphere) {
         }
     }
     wclog(2, "Privateer: a wing of %d (%s) spawns at nav %d", count, cast.c_str(), sphere);
-    int extras = priv_session_wing_extras(sphere, cast.c_str(), count);
+    bool share = false;
+    int extras = priv_session_wing_extras(sphere, cast.c_str(), count, &share);
+    if (share && g_sharesWaiting.size() < 8) {
+        SharesWaiting w = { wing, sphere, PIC_FullIndex() };
+        g_sharesWaiting.push_back(w);
+    }
     if (extras <= 0 || count <= 0 || !ships) {
         return;
     }
@@ -984,6 +1010,7 @@ static void wing_extend(PhysPt wing, int sphere) {
 
 void wings_flight_changed() {
     g_wingsExtended.clear();
+    g_sharesWaiting.clear();
 }
 
 // A ship made angry at the player, as a hit from the player does (seg053:116A: its pilot -- the plan's +0x23, near --
