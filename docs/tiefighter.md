@@ -40,16 +40,14 @@ pilots with the campaign done, for a start past the training.
 ## 2. The page
 
 `web/gamefiles.js` registers `tf`: detected by `TIE.EXE`, run as `tie`,
-`disc: tfDisc` (drive D before the game, web/wc.js: GOG's `game.gog`, or any
-image whose top holds `Z_TIE__.EXE`, by `imgmount ... -t iso`; else the
-folder holding the disc's `VOICE\` by `mount d ... -t cdrom`.  Steam's
-Collector's CD, its `collectors_cd` folder zipped from Browse local files,
-has no image: the disc's files and the installed game's are one folder,
-which Steam's DOSBox mounts as the CD too.  With no drive D the game stops
-at once, "ERROR #3: You must insert TIE-Fighter CD into your cd-rom drive";
-it also checks `ASTREAM\` there (measured natively and in the browser,
-2026-12-06; until then the page mounted only `game.gog` and a Steam copy
-always stopped there; scripts/web-tf-layouts.mjs checks the layouts), `keep: ["IMUSE.INI"]` (the installer-junk rule drops
+`disc: tfDisc` (drive D before the game, web/wc.js: an image whose top
+holds `Z_TIE__.EXE`, any name -- GOG's `game.gog`, Steam's `game.fil` in its
+`collectors_cd` folder -- by `imgmount ... -t iso`; else the folder holding
+the disc's `VOICE\` by `mount d ... -t cdrom`, where the game also checks
+`ASTREAM\`.  Until 2026-12-06 the page mounted `game.gog` by name only: a
+Steam copy stopped at once, "ERROR #3: You must insert TIE-Fighter CD into
+your cd-rom drive", and players renamed game.fil to game.gog;
+scripts/web-tf-layouts.mjs checks the layouts), `keep: ["IMUSE.INI"]` (the installer-junk rule drops
 `.ini` files otherwise), the machine GOG's configuration asks for, 60,000
 cycles, `noFlight` and `multiplayer: false` until there is a session.
 

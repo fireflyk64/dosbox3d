@@ -735,12 +735,12 @@ function xwDisc(files) {
   return findDisc(files, (top) => top.some((e) => (!e.dir && e.name === "BWING.EXE") || (e.dir && e.name === "MISSION")),
     (path) => /^(?:(.*)\/)?mission\/[^/]+\.xwi$/i.exec(path));
 }
-// TIE Fighter Collector's CD-ROM: GOG's installer has its disc as game.gog (raw 2352-byte sectors); Steam's
-// collectors_cd folder (zipped from "Browse local files") has no image at all: the disc's own files are the folder,
-// the installed game's beside them (its TIE.CD and CDROM.CFG), and Steam's DOSBox mounts that folder as the CD too.
-// With no drive D the game stops at once ("ERROR #3: You must insert TIE-Fighter CD into your cd-rom drive"; the
-// folder mounted as the CD, it runs: measured natively, 2026-12-06).  The disc: an image whose top holds Z_TIE__.EXE,
-// else the folder of the disc's VOICE\ (a folder of each mission's voices; the installed game has none), else any other image.
+// TIE Fighter Collector's CD-ROM: its disc an image, GOG's game.gog, Steam's game.fil (raw 2352-byte sectors, in the
+// collectors_cd folder its "Browse local files" opens; the page once mounted game.gog by name only, and a Steam copy
+// stopped at once: "ERROR #3: You must insert TIE-Fighter CD into your cd-rom drive"; players renamed the file).  The
+// disc: an image whose top holds Z_TIE__.EXE, any name; else a folder of the disc's files, the one holding its VOICE\
+// (a folder of each mission's voices; the installed game has none), mounted as a CD-ROM (the game also checks
+// ASTREAM\ there: measured natively and in the browser, 2026-12-06); else any other image.
 function tfDisc(files) {
   return findDisc(files, (top) => top.some((e) => !e.dir && e.name === "Z_TIE__.EXE"),
     (path) => /^(?:(.*?)\/)?voice\/.+$/i.exec(path));

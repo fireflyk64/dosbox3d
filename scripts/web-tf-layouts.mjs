@@ -1,7 +1,8 @@
 // TIE Fighter's CD found the way the page finds it (web/gamefiles.js: expandCdImages, identifyGame, gatherDisc and
 // the registry's tfDisc) in the layouts a copy comes in: GOG's (game.gog at the top), Steam's collectors_cd folder
-// (the disc's own files and the installed game's in one folder, no image: the folder is the CD), that folder one
-// level down in the zip, with Steam's DOSBOX folder in it, and the disc's files in a folder of their own.
+// (the same with the image named game.fil), the disc's own files and the installed game's in one folder (the folder
+// is the CD), that folder one level down in the zip, with a DOSBOX folder in it, and the disc's files in a folder of
+// their own.
 //
 //   node scripts/web-tf-layouts.mjs GOG_TF_FOLDER STEAM_LIKE_FOLDER
 //
@@ -32,6 +33,10 @@ const under = (files, pre) => files.map((f) => ({ path: `${pre}/${f.path}`, data
 const gog = walk(gogDir).filter((f) => !/^(__support|__redist|app|commonappdata|DOSBOX)\//i.test(f.path));
 let r = find(gog);
 check(r.id.game === tf && r.id.root === "" && r.disc && r.disc.image === "game.gog", `GOG's layout: the CD ${ofDisc(r)}`);
+
+// Steam's collectors_cd: GOG's files, the disc's image named game.fil
+r = find(under(gog.map((f) => (f.path === "game.gog" ? { path: "game.fil", data: f.data } : f)), "collectors_cd"));
+check(r.id.game === tf && r.id.root === "collectors_cd" && r.disc && r.disc.image === "game.fil", `Steam's collectors_cd with game.fil: the CD ${ofDisc(r)}`);
 
 const steam = walk(steamDir);
 r = find(steam);
