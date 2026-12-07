@@ -69,6 +69,12 @@ STYLE = """
   #qTop .sub { color: var(--muted); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
   #qMore { margin-left: auto; font-weight: 700; color: #1c1300; background: var(--amber); border: 1px solid var(--amber2); padding: 6px 12px; text-decoration: none; white-space: nowrap; }
   #qMore:hover, #qMore:focus-visible { background: #ffe07a; }
+  /* (a page with a making-of post: a green How it works beside it, in place of the links, the pilots and the how-to
+     lines -- the user, 2026-12-07, for /tv and /raptor: "instead a green button to the left of More DOS games") */
+  #qBtns { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+  #qBtns #qMore { margin-left: 0; }
+  #qHowBtn { font-weight: 700; color: #021a0b; background: var(--green); border: 1px solid var(--green2); padding: 6px 12px; text-decoration: none; white-space: nowrap; }
+  #qHowBtn:hover, #qHowBtn:focus-visible { background: #9dffbb; }
   #qPlayRow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   #qPlayRow label { display: flex; align-items: center; gap: 8px; color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: .1em; }
   #qCallsign { width: 12em; font: inherit; font-size: 16px; padding: 8px 10px; }
@@ -91,7 +97,7 @@ STYLE = """
   #qOptions select { font: inherit; font-size: 12px; padding: 2px 4px; }
   #qSource[data-state="error"] { color: var(--red); }
   body.quick.flying #qPlayRow label, body.quick.flying #qPlay, body.quick.flying #qHow, body.quick.flying #qDrop, body.quick.flying #qCredit, body.quick.flying #qOptions { display: none; }
-  @media (max-width: 600px) { #qMore { margin-left: 0; } #qPlay { flex: 1 1 100%; } #qCallsign { flex: 1; } #qPlayRow label { flex: 1 1 100%; } }
+  @media (max-width: 600px) { #qMore, #qBtns { margin-left: 0; } #qPlay { flex: 1 1 100%; } #qCallsign { flex: 1; } #qPlayRow label { flex: 1 1 100%; } }
 """
 
 
@@ -99,8 +105,18 @@ def panel(p):
     options = f'\n    <p class="hint" id="qOptions">{p["options"]}</p>' if p.get("options") else ""
     # (relative to the page's <base>, /dosbox/: its folder, and a post beside it)
     links = '<a href="./">More games: Wing Commander, TIE Fighter, X-Wing, Privateer&hellip; &rarr;</a>'
-    if p.get("making"):
-        links += f' <a href="{p["making"][0]}">{p["making"][1]} &rarr;</a>'
+    # (a game with a making-of post has a green How it works button in the header instead of the links line, the
+    # pilots line and the how-to line: the user, 2026-12-07)
+    making = p.get("making")
+    if making:
+        links += f' <a href="{making[0]}">{making[1]} &rarr;</a>'
+    more = f'<a id="qMore" href="./">{MORE} &rarr;</a>'
+    if making:
+        more = f'<span id="qBtns"><a id="qHowBtn" href="{making[0]}" title="{making[1]}">How it works</a> {more}</span>'
+    # (all three stay in the page, hidden: the user, "we can leave the # links there and just make them hidden")
+    hide = " hidden" if making else ""
+    middle = (f'\n    <div id="qPilots"{hide}></div>\n    <p id="qLinks"{hide}>{links}</p>'
+              f'\n    <p class="hint" id="qHow"{hide}>{p["how"]}</p>')
 
     drop = ""
     if p["full"]:
@@ -114,7 +130,7 @@ def panel(p):
     <header id="qTop">
       <h1>{p['short']}</h1>
       <span class="sub">{p['sub']}</span>
-      <a id="qMore" href="./">{MORE} &rarr;</a>
+      {more}
     </header>
     <div id="qPlayRow">
       <label for="qCallsign">Call sign <input type="text" id="qCallsign" maxlength="11" autocomplete="nickname" autocapitalize="characters" spellcheck="false"></label>
@@ -122,10 +138,7 @@ def panel(p):
       <button type="button" class="secondary" id="qNow" hidden title="Start the game now; whoever comes joins you">Start now</button>
       <button type="button" class="secondary" id="qFull" hidden>Full screen</button>
     </div>
-    <div id="qState" role="status">Loading&hellip;</div>
-    <div id="qPilots"></div>
-    <p id="qLinks">{links}</p>
-    <p class="hint" id="qHow">{p['how']}</p>
+    <div id="qState" role="status">Loading&hellip;</div>{middle}
     <p class="hint" id="qKeys">{p['keys']}</p>{options}{drop}
     <p class="hint" id="qCredit">{p['credit']} <span id="qSource"></span></p>
   </section>
