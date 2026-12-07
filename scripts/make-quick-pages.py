@@ -71,10 +71,13 @@ STYLE = """
   #qMore:hover, #qMore:focus-visible { background: #ffe07a; }
   /* (a page with a making-of post: a green How it works beside it, in place of the links, the pilots and the how-to
      lines -- the user, 2026-12-07, for /tv and /raptor: "instead a green button to the left of More DOS games") */
-  #qBtns { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+  #qBtns { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   #qBtns #qMore { margin-left: 0; }
-  #qHowBtn { font-weight: 700; color: #021a0b; background: var(--green); border: 1px solid var(--green2); padding: 6px 12px; text-decoration: none; white-space: nowrap; }
-  #qHowBtn:hover, #qHowBtn:focus-visible { background: #9dffbb; }
+  /* (in the style of Start now, the page's button.secondary: the user, "this is the style of button for HOW IT WORKS") */
+  #qHowBtn { display: inline-block; padding: 8px 14px; border: 1px solid var(--green2); background: #0a2015; color: var(--green); text-decoration: none; white-space: nowrap;
+    font: 700 13px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase;
+    clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px); }
+  #qHowBtn:hover, #qHowBtn:focus-visible { background: #113a23; color: #c9ffdc; }
   #qPlayRow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   #qPlayRow label { display: flex; align-items: center; gap: 8px; color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: .1em; }
   #qCallsign { width: 12em; font: inherit; font-size: 16px; padding: 8px 10px; }
