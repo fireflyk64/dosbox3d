@@ -444,25 +444,25 @@
           <label class="check" id="armHiresLabel" hidden title="Armada at 640 x 400 in flight: the fighters at twice the detail (seen from much farther out), the reticle and the target's box in thin lines; the carriers, stars, planets, shots, explosions, cockpit and instruments the game's own pixels, doubled. The game's own frame rate and behaviour are kept. The strategy map one level out: four times as much of the sector at once, every icon at its own size; the mouse wheel steps between the game's own map, one level out and further out still (nine times the game's). Your own screen only. The ` key flips it (or Shift+`, which is the one with Voice on push to talk). Still being worked on, so off unless ticked. Remembered in this browser"><input type="checkbox" id="armHires"> High resolution (2x)</label>
           <label class="check" id="wcHiresLabel" hidden title="Wing Commander at 640 x 400 in flight, each of the game's pixels 2 x 2: the ships from their own art at twice the detail, the gunsight and the target's box in thin lines, the cockpit's screens in a finer font, the shields' arcs in thin lines. The Secret Missions 2, Wing Commander II and its Special Operations too. Your own screen only. While you fly the ` key cycles it: all, the space alone (the game's own letters), the game's own picture (with Voice on push to talk that key talks: Shift+` cycles it then). Off unless ticked (remembered in this browser); unticked, none of it runs and the game is exactly as it was. Still being worked on"><input type="checkbox" id="wcHires"> High resolution (2x)</label>
           <label class="check" id="privMouseLabel" hidden title="Privateer's mouse flying (the game's options, Alt+O: MOUSE). Unticked: pushing the mouse up raises the nose, the ship turning toward the pointer both ways. Ticked: the game's own way, the mouse as a flight stick (pushed up, the nose goes down). Works while flying too; remembered in this browser"><input type="checkbox" id="privMouseInvert"> Invert mouse</label>
-          <label id="privFaceLabel" hidden title="Your face on the others' comm screens when you talk (the 0 key), and what the game takes your ship for there. Remembered in this browser; change it before any launch">Face
+          <label id="privFaceLabel" hidden title="Your face on the others' comm screens when you talk (the 0 key), and what the game takes your ship for there: a merchant, a militia pilot, a Confed officer or a bounty hunter, F a woman, M a man. Remembered in this browser; change it before any launch">Face
             <select id="privFace">
-              <option value="MER_DP:47">Merchant (woman)</option>
-              <option value="MER_DP:14">Merchant (man)</option>
-              <option value="MIL_AA:33">Militia pilot (woman)</option>
-              <option value="MIL_AA:-1">Militia pilot (man)</option>
-              <option value="CON_SA:33">Confed officer (woman)</option>
-              <option value="CON_SA:-1">Confed officer (man)</option>
-              <option value="BOU_AA:33">Hunter (woman)</option>
-              <option value="BOU_AA:-1">Hunter (man)</option>
+              <option value="MER_DP:47">Merchant F</option>
+              <option value="MER_DP:14">Merchant M</option>
+              <option value="MIL_AA:33">Militia F</option>
+              <option value="MIL_AA:-1">Militia M</option>
+              <option value="CON_SA:33">Confed F</option>
+              <option value="CON_SA:-1">Confed M</option>
+              <option value="BOU_AA:33">Hunter F</option>
+              <option value="BOU_AA:-1">Hunter M</option>
             </select></label>
-          <label id="privFFLabel" hidden title="Privateer: whether the pilots' guns and missiles hurt each other's ships. Targeting each other: only when both pilots have the other targeted (T), a fight agreed on; otherwise your shots pass through the other pilot's ship harmlessly. Pilots' ships ramming each other never hurt. The host's choice counts for the whole room. Remembered in this browser">Friendly fire
+          <label id="privFFLabel" hidden title="Privateer: whether the pilots' guns and missiles hurt each other's ships. Target: only when both pilots have the other targeted (T), a fight agreed on; otherwise your shots pass through the other pilot's ship harmlessly. Pilots' ships ramming each other never hurt. The host's choice counts for the whole room. Remembered in this browser">Friendly fire
             <select id="privFF">
-              <option value="targeted">only when targeting each other</option>
-              <option value="always">always</option>
-              <option value="never">never</option>
+              <option value="targeted">Target</option>
+              <option value="always">Always</option>
+              <option value="never">Never</option>
             </select></label>
-          <label id="privWavesLabel" hidden title="Privateer: the enemy waves when several pilots fly together. Medium: more enemies for more pilots (+1 for 2-3 pilots at a nav point, +2 for 4-5, +3 for 6 or more), each one made by the game of the pilot it goes after: no lag in its fight, and that pilot's taunts reach it. Easy: every wing as the mission or the encounter makes it in a game of one. Hard: every enemy wing doubled (at least the medium's extras), all of it after the pilot whose game runs the nav point. The host's choice counts for the whole room. Remembered in this browser">Waves
-            <select id="privWaves"><option value="easy">easy (the mission's own)</option><option value="medium">medium (more for more pilots)</option><option value="hard">hard (doubled)</option></select></label>
+          <label id="privWavesLabel" hidden title="Privateer: the enemy waves when several pilots fly together. Med (medium, the default): more enemies for more pilots (+1 for 2-3 pilots at a nav point, +2 for 4-5, +3 for 6 or more), each one made by the game of the pilot it goes after: no lag in its fight, and that pilot's taunts reach it. Easy: every wing as the mission or the encounter makes it in a game of one. Hard: every enemy wing doubled (at least the medium's extras), all of it after the pilot whose game runs the nav point. The host's choice counts for the whole room. Remembered in this browser">Waves
+            <select id="privWaves"><option value="easy">Easy</option><option value="medium" selected>Med</option><option value="hard">Hard</option></select></label>
           <label id="tvCraftLabel" hidden title="The craft the host flies as, in the others' games (the host's choice, before a launch): the TV-202, a craft of the game's own, or each level's own craft. A model the game lacks is drawn as the level's own craft">Host's craft
             <select id="tvCraftHost"><option value="ship.bin">TV-202</option><option value="icebrd.bin">Ymir IceRider</option><option value="snowftr.bin">Ymir SnowScout</option><option value="hawk.bin">Hawk</option><option value="gull1.bin">Gull</option><option value="planet">the level's own craft</option></select></label>
           <label id="tvCraftGuestLabel" hidden title="The craft every other pilot flies as, in the others' games (the host's choice, before a launch)">Wingmen's craft
