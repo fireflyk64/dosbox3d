@@ -3603,19 +3603,24 @@ const controls = initControls({
 //   * The host's game starts once a second pilot's page has said who it is (and its build is this one's); a guest's
 //     when its host's does (the "start" message, as ever), or at once when the host already flies.
 //   * Start now: the host flies before anybody comes; the room stays offered, and whoever comes joins the flight.
+//   * Start alone: a pilot in a room with others whose game has not started after QUICK_ALONE_MS (30 s) may fly
+//     without them -- any seat may fly in these open rooms, and the others' pages join whoever flies.  A room whose
+//     lowest seat never starts (its page frozen or closed: its seat held OPEN_CLAIM_MS; a /dosbox/ pilot who does not
+//     press Fly) otherwise waited for ever, with nothing to press (the user, 2026-12-06: "if the player has waited for a
+//     while (eg 30 seconds or a minute) an option to start alone should make itself present").
 //   * Two pilots alone in rooms of their own (both pressed Play at once and found nothing) end in one: every 15 s a
 //     host alone asks the lobby, and moves into an open room of this game with fewer seats free, or as many and a
 //     lower code (the other host, asking the same, stays).
 //   * The games whose registry says `quickStart` (Raptor, Terminal Velocity) are started with WCQUICK=1: past their
 //     menus, into the first level under the call sign (start).
-const quick = { want: false, busy: false, goAt: 0, mergeAt: 0, merging: false, said: "", step: "", stepAt: 0, pressedAt: 0, warned: false };
+const quick = { want: false, busy: false, goAt: 0, mergeAt: 0, merging: false, said: "", step: "", stepAt: 0, pressedAt: 0, warned: false, waitSince: 0 };
 // (Play's step under way, logged with its time since the press: a Play that seems to do nothing says where it is --
 // scripts/web-quick-stress.sh)
 function quickStep(what) {
   quick.step = what; quick.stepAt = Date.now();
   log(`quick: ${what} (${((Date.now() - quick.pressedAt) / 1000).toFixed(1)} s after Play)`);
 }
-const QUICK_MERGE_MS = 15000, QUICK_SETTLE_MS = 2000;
+const QUICK_MERGE_MS = 15000, QUICK_SETTLE_MS = 2000, QUICK_ALONE_MS = Number(query.get("quickalone")) || 30000;
 function quickName() { return ($("qCallsign").value.trim() || given.name).slice(0, 11); }
 // The others in the room; one of them flying (its seat, or -1); are we its lowest seat (who starts the game when two
 // are in: in an open room -- Raptor's -- whoever made the room may have gone)
@@ -3638,7 +3643,15 @@ function quickRender() {
   // scripts/web-quick-stress.sh, 2026-12-05)
   $("qPlay").disabled = running || quick.busy || !!lobby.game || (!mine && !demoOf(QUICK) && !holderOf(QUICK));
   $("qPlay").textContent = lobby.game && !running ? "Waiting…" : "Play";
-  $("qNow").hidden = running || !lobby.game || others > 0 || $("fly").disabled;
+  // (waiting in a room, not flying: since when; a while with others and no start, Start alone)
+  const waiting = !running && !!lobby.game && !soloRoom();
+  if (!waiting) quick.waitSince = 0;
+  else if (!quick.waitSince) quick.waitSince = Date.now();
+  const stuck = waiting && others > 0 && Date.now() - quick.waitSince >= QUICK_ALONE_MS;
+  $("qNow").hidden = running || !lobby.game || (others > 0 && !stuck) || $("fly").disabled;
+  $("qNow").textContent = others > 0 ? "Start alone" : "Start now";
+  $("qNow").title = others > 0 ? "Start the game now without waiting for the others; they join you when theirs is ready"
+    : "Start the game now; whoever comes joins you";
   $("qFull").hidden = !running || !($("screen").requestFullscreen || $("screen").webkitRequestFullscreen);
   const wrong = lobby.game ? wrongGame() || buildWrong() : "";
   let text, state = "";
@@ -3647,6 +3660,7 @@ function quickRender() {
   else if (quick.busy && !lobby.game) text = seeking ? "Looking for pilots…" : "Getting a room…";
   else if (wrong) { text = wrong; state = "error"; }
   else if (lobby.game && !others) text = `Waiting for another pilot (room ${lobby.game.code}): the game starts as soon as somebody joins. Or start now: whoever comes joins you.`;
+  else if (stuck && !$("fly").disabled) text = `Waited ${Math.round((Date.now() - quick.waitSince) / 1000)} s in room ${lobby.game.code} and the game has not started: Start alone flies now, and the others join you when they can.`;
   else if (lobby.game && quickFlyer() >= 0) text = `${lobby.names.get(quickFlyer()) || "A pilot"} is flying: joining…`;
   else if (lobby.game && quickLowest()) text = `${others + 1} pilots: starting…`;
   else if (lobby.game) text = `In room ${lobby.game.code}: starting with the others…`;

@@ -7,6 +7,7 @@
 //
 //   node web-quick.mjs PAGE_URL LOBBY_URL [seconds]
 //   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, GAME (rap: the default; tv; rv), RACE, PHONE (the guest a phone's viewport),
+//   STUCK (a room whose lowest seat never starts: Start alone after 30 s),
 //   HALL (a lobby of the test's own: the live site against the public server)
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -102,6 +103,47 @@ if (process.env.DROPIN) {
   check(drawnC > (GAME === "tv" ? 0 : 50), `third: the second's ship seen (${drawnC})`);
   for (const p of [b1, c1]) check(!all(p, /PAGE ERROR/).length, `${p.who}: no page errors`);
   for (const p of [a1, b1, c1]) fs.writeFileSync(path.join(shotDir, `quick-${p.who}.log`), p.logs.join("\n") + "\n");
+  await browser.close();
+  console.log(failed ? `QUICK PAGE FAILED (${failed})` : "QUICK PAGE OK");
+  process.exit(failed ? 1 : 0);
+}
+// STUCK=1: a room whose lowest seat never starts the game: the first presses Play and hosts; the second presses Play
+// and joins that room, and the first's page stops as it comes in (below); the second waits.  For QUICK_ALONE_MS (30 s)
+// nothing is offered; then Start alone, which flies the second's game.
+if (process.env.STUCK) {
+  const a1 = await openPage("first", "Alpha", false, false, W.script);
+  await a1.page.click("#qPlay");
+  await a1.page.waitForFunction(() => /Waiting for another pilot/.test(document.getElementById("qState").textContent), null, { timeout: 90000 }).catch(() => {});
+  const roomA = (/room (\S+?)\)/.exec(await state(a1)) || [])[1] || "";
+  const cdp = await a1.page.context().newCDPSession(a1.page);
+  await cdp.send("Debugger.enable");
+  const b1 = await openPage("second", "Bravo", !!process.env.PHONE, false, W.script);
+  await b1.page.click("#qPlay");
+  // (the first's script stopped in the debugger the moment the second is in its room, before its 2 s settle ends:
+  // its connections stay open, so its seat does, but it starts nothing -- as a phone's tab put in the background then,
+  // or a /dosbox/ host who never presses Fly.  Page.setWebLifecycleState "frozen" did not hold headless: it went on)
+  for (let n = 0; n < 900 && !all(b1, /lobby: joined room/).length; n++) await sleep(100);
+  await cdp.send("Debugger.pause");
+  console.log(`${stamp()} first: in room ${roomA}, its page stopped as the second came in (${(all(b1, /lobby: joined room/)[0] || "").slice(0, 60)})`);
+  const joinedAt = Date.now();
+  console.log(`${stamp()} second: ${await state(b1)}`);
+  await sleep(15000);
+  const early = await b1.page.evaluate(() => ({ now: !document.getElementById("qNow").hidden, flying: document.body.classList.contains("flying"), state: document.getElementById("qState").textContent }));
+  check(!early.flying && !early.now, `second: 15 s in the first's room: not started, nothing offered yet (${early.state})`);
+  for (const p of [a1, b1]) fs.writeFileSync(path.join(shotDir, `quick-${p.who}.log`), p.logs.join("\n") + "\n");
+  await b1.page.waitForFunction(() => !document.getElementById("qNow").hidden, null, { timeout: 60000 }).catch(() => {});
+  const offered = await b1.page.evaluate(() => ({ now: !document.getElementById("qNow").hidden, label: document.getElementById("qNow").textContent, state: document.getElementById("qState").textContent }));
+  const after = (Date.now() - joinedAt) / 1000;
+  check(offered.now && offered.label === "Start alone" && after >= 25, `second: Start alone offered ${after.toFixed(0)} s after joining (${offered.state})`);
+  await shot(b1, "stuck-offered.png");
+  await b1.page.click("#qNow");
+  for (let n = 0; n < 120 && !all(b1, W.frames).length; n++) await sleep(1000);
+  await sleep(8000);
+  const frames = all(b1, W.frames).slice(-4).reduce((t, l) => t + Number((W.frames.exec(l) || [0, 0])[1]), 0);
+  check(frames > 60, `second: flying after Start alone (${frames} frames in its last 4 s of log)`);
+  await shot(b1, "stuck-flying.png");
+  check(!all(b1, /PAGE ERROR/).length, "second: no page errors");
+  for (const p of [a1, b1]) fs.writeFileSync(path.join(shotDir, `quick-${p.who}.log`), p.logs.join("\n") + "\n");
   await browser.close();
   console.log(failed ? `QUICK PAGE FAILED (${failed})` : "QUICK PAGE OK");
   process.exit(failed ? 1 : 0);

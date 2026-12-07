@@ -31,6 +31,12 @@ and: "the overall dosbox/ game page must stay the same".
      room flies (a late one joins the flight: Raptor's wave caught up with, docs/raptor.md section 11).
 * **Start now**, while alone in its room: the host flies at once; the room stays offered, and whoever comes joins
   (Raptor: at the next wave; Terminal Velocity: the level as it stands).
+* **Start alone**, after 30 s in a room with others whose game has not started (2026-12-06, the user: "if the player
+  has waited for a while ... an option to start alone should make itself present"): the room's lowest seat starts the
+  game, and one whose page froze or closed as the pilot came in (its seat held 120 s), or a /dosbox/ host who never
+  presses Fly, left the newcomer waiting with nothing to press.  The same button as Start now; any seat may fly in these
+  open rooms, and the others' pages join whoever flies.  `scripts/web-quick.sh` with STUCK=1 (GAME=tv or rap) stops the
+  first page in the debugger as the second comes in: nothing offered for 30 s, then Start alone, which flies.
 * Two pilots who pressed Play at the same moment and found nothing are each alone in a room: every 15 s a host alone
   asks the lobby and moves into an open room of this game with fewer seats free, or as many and a lower code (the other
   host, asking the same, stays).
