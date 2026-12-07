@@ -7,7 +7,8 @@
 //
 //   node web-quick.mjs PAGE_URL LOBBY_URL [seconds]
 //   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, GAME (rap: the default; tv; rv), RACE, PHONE (the guest a phone's viewport),
-//   STUCK (a room whose lowest seat never starts: Start alone after 30 s),
+//   STUCK (a room whose lowest seat never starts: Start alone after 30 s), PAD (GAME=tv: the second page's controller,
+//   a standard pad not picked "Built in": its D-pad, sticks and the right stick's roll turn the ship),
 //   HALL (a lobby of the test's own: the live site against the public server)
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -28,9 +29,15 @@ const check = (ok, what) => { console.log(`${stamp()} ${ok ? "OK  " : "FAIL"} ${
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (p, name) => p.page.screenshot({ path: path.join(shotDir, name), fullPage: true }).catch((e) => console.log(`${stamp()} (no screenshot ${name}: ${String(e.message).split("\n")[0]})`));
 
+const mockPad = () => {
+  window.__pad = { id: "Mock Pad (STANDARD GAMEPAD)", index: 0, connected: true, mapping: "standard", timestamp: 0,
+                   axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })) };
+  navigator.getGamepads = () => [window.__pad];
+};
 async function openPage(who, callsign, phone = false, hostNow = false, script = "") {
   const ctx = await browser.newContext(phone ? { ...devices["Pixel 7"] } : { viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
+  if (process.env.PAD && who === "second") await page.addInitScript(mockPad);
   const logs = [];
   page.on("console", (m) => {
     const t = m.text();
@@ -316,8 +323,8 @@ if (GAME === "tv") {
 // PHONE=1 (Terminal Velocity): its touch buttons in flight, the pad steering by the arrows
 if (process.env.PHONE && GAME === "tv") {
   const g = b.page;
-  const shownButtons = await g.evaluate(() => [...document.querySelectorAll("#touchFlight button, #touchFire")].filter((x) => !x.hidden && x.offsetParent !== null).map((x) => x.textContent.trim()));
-  check(["Fire", "Boost", "Speed −", "Speed +", "Weapon", "View", "↺ Roll", "Roll ↻"].every((n) => shownButtons.includes(n)) && !shownButtons.includes("Nav"),
+  const shownButtons = await g.evaluate(() => [...document.querySelectorAll("#touchFlight button, #touchFire, #touchInvert")].filter((x) => !x.hidden && x.offsetParent !== null).map((x) => x.textContent.trim()));
+  check(["Fire", "Boost", "Speed −", "Speed +", "Weapon", "↺ Roll", "Roll ↻", "Invert"].every((n) => shownButtons.includes(n)) && !shownButtons.includes("Nav") && !shownButtons.includes("View"),
         `phone: Terminal Velocity's touch buttons (${shownButtons.join(", ")})`);
   const heading = () => {
     const l = all(b, /Terminal Velocity: [0-9.]+s: \d+ frames, flying/).pop();
@@ -344,6 +351,50 @@ if (process.env.PHONE && GAME === "tv") {
     const r1 = heading();
     console.log(`${stamp()} phone: ${id}: ${r0} -> ${r1} (untouched: ${rest0} -> ${rest1})`);
     check(moved(r0, r1) > Math.max(3000, 2 * moved(rest0, rest1)), `phone: holding ${id} rolled the ship`);
+  }
+  // Invert (the user, "mobile should have a button to invert the virutla stick too"): the pad held up pitches one way,
+  // inverted the other (the first angle, the pitch, wrapped)
+  const pitchBy = async () => {
+    const p0 = heading();
+    await touchAt("touchStick", "pointerdown", 0, -0.9); await sleep(1500); await touchAt("touchStick", "pointerup", 0, -0.9); await sleep(1500);
+    const d = (heading()[0] - p0[0] + 98304) % 65536 - 32768;
+    return d;
+  };
+  const plain = await pitchBy();
+  await g.click("#touchInvert");
+  const flipped = await pitchBy();
+  const pressed = await g.$eval("#touchInvert", (x) => x.getAttribute("aria-pressed"));
+  await g.click("#touchInvert");
+  console.log(`${stamp()} phone: the pad held up pitched ${plain}, inverted ${flipped} (aria-pressed ${pressed})`);
+  check(pressed === "true" && Math.abs(plain) > 1500 && Math.abs(flipped) > 1500 && Math.sign(plain) !== Math.sign(flipped), "phone: Invert flips the pad's up and down");
+}
+// PAD=1 (Terminal Velocity): the second page's controller, Wing Commander's mapping until 2026-12-07 (the D-pad's left
+// and right nothing, the sticks a mouse the game does not read): each of the D-pad's left and right, the left stick
+// both ways and the right stick sideways (the rolls) held, the ship's angles against its own drift
+if (process.env.PAD && GAME === "tv") {
+  const g = b.page;
+  const angles = () => {
+    const l = all(b, /Terminal Velocity: [0-9.]+s: \d+ frames, flying/).pop();
+    const m = l && /ang (-?\d+) (-?\d+) (-?\d+)/.exec(l);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [NaN, NaN, NaN];
+  };
+  const moved = (p, q) => Math.max(...p.map((v, i) => { const d = Math.abs(v - q[i]) % 65536; return Math.min(d, 65536 - d); }));
+  const axis = (i, v) => g.evaluate(([i, v]) => { window.__pad.axes[i] = v; }, [i, v]);
+  const button = (i, v) => g.evaluate(([i, v]) => { window.__pad.buttons[i] = { pressed: v > 0.1, touched: v > 0, value: v }; }, [i, v]);
+  // (the pad becomes the page's when one of its buttons is pressed: X, which is nothing in Terminal Velocity)
+  await g.bringToFront(); await g.focus("#canvas").catch(() => {});
+  for (let i = 0; i < 2; i++) { await button(2, 1); await sleep(300); await button(2, 0); await sleep(700); }
+  check(await g.evaluate(() => document.getElementById("padSelect").value !== "none"), "pad: the page took the controller");
+  await sleep(2000); const rest0 = angles(); await sleep(2500); const rest1 = angles();
+  const drift = moved(rest0, rest1);
+  for (const [what, on, off] of [["the D-pad's left", () => button(14, 1), () => button(14, 0)], ["the D-pad's right", () => button(15, 1), () => button(15, 0)],
+                                 ["the left stick left", () => axis(0, -1), () => axis(0, 0)], ["the left stick right", () => axis(0, 1), () => axis(0, 0)],
+                                 ["the right stick left (roll)", () => axis(2, -1), () => axis(2, 0)], ["the right stick right (roll)", () => axis(2, 1), () => axis(2, 0)]]) {
+    const r0 = angles();
+    await on(); await sleep(2500); await off(); await sleep(1500);
+    const r1 = angles();
+    console.log(`${stamp()} pad: ${what}: ${r0} -> ${r1} (untouched: ${rest0} -> ${rest1})`);
+    check(moved(r0, r1) > Math.max(3000, 2 * drift), `pad: ${what} turned the ship`);
   }
 }
 for (const p of [a, b]) check(!all(p, /PAGE ERROR/).length, `${p.who}: no page errors`);

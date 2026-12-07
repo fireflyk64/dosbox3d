@@ -98,12 +98,32 @@ export function initTouch({ send: sendKey, log, inFlight = () => false, steer = 
                     "touchend", "touchcancel", "mousedown", "mousemove", "mouseup", "click"])
     bar.addEventListener(ev, (e) => e.stopPropagation());
   bar.addEventListener("contextmenu", (e) => e.preventDefault());
+  document.addEventListener("contextmenu", (e) => {
+    if (document.documentElement.classList.contains("touch-game") && !e.target.closest?.("input, textarea")) e.preventDefault();
+  }, { capture: true });
+  document.addEventListener("selectstart", (e) => {
+    if (document.documentElement.classList.contains("touch-game") && !e.target.closest?.("input, textarea")) e.preventDefault();
+  }, { capture: true });
   for (const b of bar.querySelectorAll("button")) b.addEventListener("pointerdown", (e) => e.preventDefault());
   keysBtn.addEventListener("click", () => {
     if (document.activeElement === field) field.blur();
     else { empty(); field.focus({ preventScroll: true }); }
   });
   document.getElementById("touchEsc").addEventListener("click", () => tap("esc", false));
+  // Invert: the pad's up and down flipped, remembered in this browser (the user, 2026-12-07: "mobile should have a
+  // button to invert the virutla stick too").  Shown in flight; a page without the button (an older one) has none.
+  const INVERT_KEY = "wc:touch:invert";
+  const invertBtn = document.getElementById("touchInvert");
+  let inverted = false;
+  try { inverted = localStorage.getItem(INVERT_KEY) === "1"; } catch (e) { /* this browser keeps nothing */ }
+  const showInvert = () => { if (invertBtn) { invertBtn.classList.toggle("on", inverted); invertBtn.setAttribute("aria-pressed", String(inverted)); } };
+  showInvert();
+  if (invertBtn) invertBtn.addEventListener("click", () => {
+    inverted = !inverted;
+    try { localStorage.setItem(INVERT_KEY, inverted ? "1" : "0"); } catch (e) { /* for this page only */ }
+    showInvert();
+    log(`touch: the steering pad's up and down ${inverted ? "inverted" : "as they were"}`);
+  });
   const TAPS = { touchAuto: "a", touchTgt: "t", touchMissile: "enter", touchComm: "c", touchNav: "n", touchWeapon: "w" };
   for (const [id, name] of Object.entries(TAPS))
     document.getElementById(id).addEventListener("click", () => tap((remap(id) || {}).key || name, false));
@@ -181,7 +201,7 @@ export function initTouch({ send: sendKey, log, inFlight = () => false, steer = 
     const strength = Math.max(0, Math.min(1, length) - .12) / .88;
     const unit = Math.hypot(x, y) || 1;
     sx = x / unit * strength;
-    sy = y / unit * strength;
+    sy = y / unit * strength * (inverted ? -1 : 1);
     steer(sx, sy);
     lastSteer = performance.now();
   }
@@ -229,9 +249,10 @@ export function initTouch({ send: sendKey, log, inFlight = () => false, steer = 
       flying = next;
       document.getElementById("touchMovement").hidden = !flying;
       document.getElementById("touchFlight").hidden = !flying;
+      if (invertBtn) invertBtn.hidden = !flying;
       bar.classList.toggle("in-flight", flying);
       bar.closest("#screen").classList.toggle("touch-flight", flying);
-      document.documentElement.classList.toggle("touch-flying", flying);      // (touch.css: no selecting round the picture)
+      document.documentElement.classList.toggle("touch-flying", flying);      // (touch.css: nothing on the page selectable)
       if (flying) { relabel(); steer(0, 0); }
     }
     // Some games recenter their mouse driver; maintain a held deflection without synthesizing mouse buttons.
@@ -261,6 +282,10 @@ export function initTouch({ send: sendKey, log, inFlight = () => false, steer = 
     // while a game runs, on a screen with touch
     show(on) {
       bar.hidden = !(on && touchy());
+      // (a game running on a touch screen: nothing on the page is selected or long-pressed into "Copy" (touch.css,
+      // and the menu below), in its menus too; text boxes keep theirs.  The user, 2026-12-07: "sometimes I get
+      // copy/select... no copy and select should happen in mobile gameplay")
+      document.documentElement.classList.toggle("touch-game", !bar.hidden);
       if (bar.hidden) { cancelAnimationFrame(frame); frame = null; release(); field.blur(); document.documentElement.classList.remove("touch-flying"); }
       else if (frame === null) frame = requestAnimationFrame(update);
       if (on && !bar.hidden) log("touch: left thumb steers; right thumb fires, boosts, adjusts throttle, targets and uses AUTO; KEYS types");

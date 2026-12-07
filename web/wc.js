@@ -3436,12 +3436,13 @@ const TV_TOUCH = {
   touchBurn: { key: "leftalt", label: "Boost", title: "Hold for the afterburner, once you have picked one up (Alt)" },
   touchSlower: { key: "z", label: "Speed −", title: "Hold to slow down (Z)" },
   touchFaster: { key: "a", label: "Speed +", title: "Hold to speed up (A)" },
-  touchWeapon: { key: "b", label: "View", title: "The view: the cockpit's or the chase camera (B)" },
+  // (no View: the user, "delete the mobile view button--that's not useful")
 };
 // (its Weapon button: the next of the weapons 1 to 7, a tap each; asked again for every tap, so each answer is the next)
 let tvWeapon = 0;
+const tvNextWeapon = () => String((tvWeapon = tvWeapon % 7 + 1));
 const tvTouch = (id) => (id === "touchMissile"
-  ? { key: String((tvWeapon = tvWeapon % 7 + 1)), label: "Weapon", title: "The next weapon (1 to 7: those picked up)" }
+  ? { key: tvNextWeapon(), label: "Weapon", title: "The next weapon (1 to 7: those picked up)" }
   : TV_TOUCH[id] || { hidden: true });
 const touchHeld = new Set();
 function touchArrows(x, y) {
@@ -3552,23 +3553,50 @@ const rapKeys = (id) => {
   const M = running && window.DOSBox;
   return k.flight && M && M._wc_web_in_flight && M._wc_web_in_flight() ? k.flight : k.keys;
 };
+// Terminal Velocity's keys on a controller not picked "Built in" (its own keys, as TV_TOUCH has them): the stick and
+// the D-pad are its arrows, the right stick sideways its rolls (Home, PgUp).  Until 2026-12-07 a pad had Wing
+// Commander's: the D-pad's up and down were WC's Up and Down keys, its left and right nothing, and the stick moved a
+// mouse the game does not read in flight (the page did not know TV was flying): the user, "terminal velocity left and
+// right joystick keys do not work", "up and down do", "this is a real joystick in web"
+const TV_PAD = {
+  guns: { keys: ["space"], label: "Fire guns (Terminal Velocity: fire, Space)" },
+  missile: { keys: () => [tvNextWeapon()], label: "Fire missile (Terminal Velocity: the next weapon, 1 to 7)" },
+  target: { keys: [], label: "Change target (nothing in Terminal Velocity)" },
+  weapon: { keys: ["b"], label: "Change weapon (Terminal Velocity: the view, B)" },
+  faster: { keys: ["a"], label: "Speed up (Terminal Velocity: A)" },
+  slower: { keys: ["z"], label: "Slow down (Terminal Velocity: Z)" },
+  burner: { keys: ["leftalt"], label: "Afterburner (Terminal Velocity: Alt)" },
+  nav: { keys: ["esc"], label: "Navigation map (Terminal Velocity: Esc, its menu)" },
+  auto: { keys: ["enter"], label: "Autopilot (Terminal Velocity: Enter, in its menus)" },
+  up: { keys: [], label: "Up (Terminal Velocity: the D-pad and the stick fly the ship)" },
+  down: { keys: [], label: "Down (Terminal Velocity: the D-pad and the stick fly the ship)" },
+  gunsel: { keys: [], label: "Change guns (nothing in Terminal Velocity)" },
+  lock: { keys: [], label: "Lock target (nothing in Terminal Velocity)" },
+  comms: { keys: ["0"], label: "Communications (Terminal Velocity: 0, the comms prompt)" },
+};
+const tvKeys = (id) => { const k = TV_PAD[id]; return !k ? null : typeof k.keys === "function" ? k.keys() : k.keys; };
 const controls = initControls({
   module: () => (running && window.DOSBox) || null,
+  inFlight: (M) => !!(M._wc_web_in_flight() || (isTv() && M._wc_web_tv_in_flight?.())),
   // (TIE Fighter: a controller steers through the emulator's stick, whatever the mouse does, rolls on the keypad's
   // Ins and Del as the emulator has it, and fires with the mouse's button, the game's own trigger)
   // (Privateer too since 2026-11-21: the stick steers whatever the game's options say, the keyboard, the mouse, or the
   // joystick with none on the port, wcnet_priv_controls.cpp; the user, "If I select mouse, the joystick drove around the
   // blue dot ... way too slow to steer"; its roll keys are the keypad's 7 and 9)
   directStick: () => isTie() || isPriv(),
-  rollKeys: () => (isTie() ? { left: "kp0", right: "kpperiod" } : isPriv() ? { left: "kp7", right: "kp9" } : null),
+  rollKeys: () => (isTie() ? { left: "kp0", right: "kpperiod" } : isPriv() ? { left: "kp7", right: "kp9" }
+    : isTv() ? { left: "home", right: "pageup" } : null),
   actionKeys: (id) => {
     if (isArmada() && id === "faster") return ["kpplus"];
     if (isArmada() && id === "slower") return ["kpminus"];
-    return isTie() && tiePad()[id] ? tiePad()[id].keys : isRap() ? rapKeys(id) : null;
+    return isTie() && tiePad()[id] ? tiePad()[id].keys : isRap() ? rapKeys(id) : isTv() ? tvKeys(id) : null;
   },
-  actionLabel: (id) => (isTie() && tiePad()[id] ? tiePad()[id].label : isRap() && RAP_PAD[id] ? RAP_PAD[id].label : null),
+  actionLabel: (id) => (isTie() && tiePad()[id] ? tiePad()[id].label : isRap() && RAP_PAD[id] ? RAP_PAD[id].label
+    : isTv() && TV_PAD[id] ? TV_PAD[id].label : null),
   // (Raptor: the stick in a wave and the D-pad everywhere are its arrow keys, the stick past 30% of its travel)
-  stickKeys: () => (isRap() ? { left: "left", right: "right", up: "up", down: "down", at: 0.3 } : null),
+  // (Terminal Velocity's too, and its right stick still rolls)
+  stickKeys: () => (isRap() ? { left: "left", right: "right", up: "up", down: "down", at: 0.3 }
+    : isTv() ? { left: "left", right: "right", up: "up", down: "down", at: 0.3, roll: true } : null),
   fireByMouse: () => isTie(),
   // (A controller button without a key of its own is the page's: push to talk.)
   onAction: (id, down) => { if (id === "ptt") voice.ptt(down); },

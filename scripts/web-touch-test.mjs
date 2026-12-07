@@ -42,8 +42,7 @@ try {
       await page.locator("#canvas").tap({ position: { x: 150, y: 90 } });
       const roomEvents = await page.evaluate(() => window.test.canvasEvents);
       assert(roomEvents > 0, "room taps still reach the game");
-      await page.evaluate(() => { window.test.flying = true; });
-      await page.waitForFunction(() => !document.getElementById("touchMovement").hidden);
+      // (full screen before flight: in flight on its side the game fills the window, the page's buttons under it)
       if (name === "fullscreen") {
         await page.evaluate(() => {
           const b = document.createElement("button"); b.id = "testFull"; b.textContent = "Fullscreen";
@@ -52,6 +51,8 @@ try {
         await page.locator("#testFull").tap();
         await page.waitForFunction(() => !!document.fullscreenElement);
       }
+      await page.evaluate(() => { window.test.flying = true; });
+      await page.waitForFunction(() => !document.getElementById("touchMovement").hidden);
       await page.locator("#canvas").tap({ position: { x: 150, y: 90 } });
       assert.equal(await page.evaluate(() => window.test.canvasEvents), roomEvents, "cockpit taps are consumed");
       await page.locator("#touchFire").scrollIntoViewIfNeeded();
