@@ -242,7 +242,8 @@ if (GAME === "rap") {
 if (process.env.PHONE && GAME === "rap") {
   const g = b.page;
   const shownButtons = await g.evaluate(() => [...document.querySelectorAll("#touchFlight button, #touchFire")].filter((x) => !x.hidden && x.offsetParent !== null).map((x) => x.textContent.trim()));
-  check(["Fire", "Special", "Next special", "Mega bomb"].every((n) => shownButtons.includes(n)) && !shownButtons.includes("Auto") && !shownButtons.includes("Nav"),
+  check(["Fire", "Special", "Next special", "Mega bomb"].every((n) => shownButtons.includes(n)) && !shownButtons.includes("Auto") && !shownButtons.includes("Nav")
+        && !shownButtons.some((n) => /Roll/.test(n)),
         `phone: Raptor's touch buttons (${shownButtons.join(", ")})`);
   const ship = () => {
     const l = all(b, /Raptor: [0-9.]+s: .* run [1-9]/).pop();
@@ -274,7 +275,7 @@ if (GAME === "tv") {
 if (process.env.PHONE && GAME === "tv") {
   const g = b.page;
   const shownButtons = await g.evaluate(() => [...document.querySelectorAll("#touchFlight button, #touchFire")].filter((x) => !x.hidden && x.offsetParent !== null).map((x) => x.textContent.trim()));
-  check(["Fire", "Boost", "Speed −", "Speed +", "Weapon", "View"].every((n) => shownButtons.includes(n)) && !shownButtons.includes("Nav"),
+  check(["Fire", "Boost", "Speed −", "Speed +", "Weapon", "View", "↺ Roll", "Roll ↻"].every((n) => shownButtons.includes(n)) && !shownButtons.includes("Nav"),
         `phone: Terminal Velocity's touch buttons (${shownButtons.join(", ")})`);
   const heading = () => {
     const l = all(b, /Terminal Velocity: [0-9.]+s: \d+ frames, flying/).pop();
@@ -291,6 +292,17 @@ if (process.env.PHONE && GAME === "tv") {
   const after = heading();
   console.log(`${stamp()} phone: the ship's angles ${before} -> pad left ${after}`);
   check(before.some((v, i) => Math.abs(v - after[i]) > 2000), "phone: the touch pad turned the ship");
+  // the roll buttons (Home, PgUp): held, the ship rolls; the angles over the same time untouched first, so a roll is
+  // told from the ship's own drift (wrapped: the angles are 16-bit)
+  const moved = (p, q) => Math.max(...p.map((v, i) => { const d = Math.abs(v - q[i]) % 65536; return Math.min(d, 65536 - d); }));
+  await sleep(2500); const rest0 = heading(); await sleep(2500); const rest1 = heading();
+  for (const id of ["touchRollLeft", "touchRollRight"]) {
+    const r0 = heading();
+    await touchAt(id, "pointerdown", 0, 0); await sleep(2500); await touchAt(id, "pointerup", 0, 0); await sleep(1500);
+    const r1 = heading();
+    console.log(`${stamp()} phone: ${id}: ${r0} -> ${r1} (untouched: ${rest0} -> ${rest1})`);
+    check(moved(r0, r1) > Math.max(3000, 2 * moved(rest0, rest1)), `phone: holding ${id} rolled the ship`);
+  }
 }
 for (const p of [a, b]) check(!all(p, /PAGE ERROR/).length, `${p.who}: no page errors`);
 for (const p of [a, b]) fs.writeFileSync(path.join(shotDir, `quick-${p.who}.log`), p.logs.join("\n") + "\n");

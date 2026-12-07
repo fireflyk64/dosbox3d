@@ -107,23 +107,28 @@ export function initTouch({ send: sendKey, log, inFlight = () => false, steer = 
   const TAPS = { touchAuto: "a", touchTgt: "t", touchMissile: "enter", touchComm: "c", touchNav: "n", touchWeapon: "w" };
   for (const [id, name] of Object.entries(TAPS))
     document.getElementById(id).addEventListener("click", () => tap((remap(id) || {}).key || name, false));
-  const HOLDS = { touchFire: "space", touchBurn: "tab", touchSlower: "minus", touchFaster: "equals" };
+  // (the roll buttons: data-game-only, no key of their own: shown only for a game whose remap gives them one, e.g.
+  // Terminal Velocity's Home and PgUp; a page without them (/rv's game.html) skips them)
+  const HOLDS = { touchFire: "space", touchBurn: "tab", touchSlower: "minus", touchFaster: "equals",
+                  touchRollLeft: "", touchRollRight: "" };
   // the flight's buttons as the game that runs has them: its own label and title, or the page's; hidden where it has
   // no use for one
   const asMade = {};
   function relabel() {
     for (const id of [...Object.keys(TAPS), ...Object.keys(HOLDS)]) {
       const b = document.getElementById(id), r = remap(id);
+      if (!b) continue;
       asMade[id] = asMade[id] || { label: b.textContent, title: b.title };
       b.textContent = (r && r.label) || asMade[id].label;
       b.title = (r && r.title) || asMade[id].title;
-      b.hidden = !!(r && r.hidden);
+      b.hidden = r ? !!r.hidden || ("gameOnly" in b.dataset && !r.key) : "gameOnly" in b.dataset;
     }
   }
 
   const holds = new Map();
   for (const [id, made] of Object.entries(HOLDS)) {
     const button = document.getElementById(id);
+    if (!button) continue;
     let name = made;                    // (the key of this press: the game's own when it has another)
     const off = () => {
       if (!holds.has(button)) return;
@@ -140,6 +145,7 @@ export function initTouch({ send: sendKey, log, inFlight = () => false, steer = 
         off();                          // (held by a touch that is gone, lost: this one takes it)
       }
       name = (remap(id) || {}).key || made;
+      if (!name) return;
       holds.set(button, { pointer: e.pointerId, off, touch: e.pointerType === "touch" });
       try { button.setPointerCapture(e.pointerId); } catch (err) { /* a pointer the browser no longer has */ }
       button.classList.add("on");
@@ -148,7 +154,10 @@ export function initTouch({ send: sendKey, log, inFlight = () => false, steer = 
     for (const ev of ["pointerup", "pointercancel", "lostpointercapture"])
       button.addEventListener(ev, (e) => { if (holds.get(button)?.pointer === e.pointerId) off(); });
     // Keyboard and assistive-technology activation still make a single press.
-    button.addEventListener("click", (e) => { if (e.detail === 0) tap((remap(id) || {}).key || made, false); });
+    button.addEventListener("click", (e) => {
+      const key = (remap(id) || {}).key || made;
+      if (e.detail === 0 && key) tap(key, false);
+    });
   }
 
   let flying = false, stickPointer = null, stickTouch = false, sx = 0, sy = 0, frame = null, lastSteer = 0;

@@ -534,7 +534,8 @@ the callsign set to whatever was typed in the webpage".  `WCQUICK=1` (the page /
 * Measured: flying 15 s after the program is found (with the route through the menus: 62 s, briefings off).
 * The page's touch controls (a phone): `wc_web_tv_in_flight` (an export of its own: wc_web_in_flight's games are the
   ones a controller steers by) shows them in a level; the pad holds the arrow keys, Fire Space, Boost Alt, Speed - Z,
-  Speed + A, Weapon the next of 1 to 7, View B (web/wc.js `TV_TOUCH`).  /dosbox's TV on a phone gets them too.
+  Speed + A, Weapon the next of 1 to 7, View B, and two held roll buttons, Home and PgUp (2026-12-06: the ship does
+  not level itself, and a phone had no way to roll back) (web/wc.js `TV_TOUCH`).  /dosbox's TV on a phone gets them too.
 
 ## 9. Open rooms: drop in, drop out (2026-12-05)
 

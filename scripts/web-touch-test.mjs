@@ -55,7 +55,8 @@ try {
       await page.locator("#canvas").tap({ position: { x: 150, y: 90 } });
       assert.equal(await page.evaluate(() => window.test.canvasEvents), roomEvents, "cockpit taps are consumed");
       await page.locator("#touchFire").scrollIntoViewIfNeeded();
-      const boxes = await page.locator("#touch button, #touchStick").evaluateAll((items) => items.map((b) => {
+      // (the buttons shown: a game's own, like Terminal Velocity's roll, stay hidden on a page with no game)
+      const boxes = await page.locator("#touch button, #touchStick").evaluateAll((items) => items.filter((b) => !b.hidden).map((b) => {
         const r = b.getBoundingClientRect(); return { id: b.id, x: r.x, y: r.y, w: r.width, h: r.height };
       }));
       for (const b of boxes) {

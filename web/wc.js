@@ -3426,8 +3426,12 @@ const RAP_TOUCH = {
   touchWeapon: { key: "space", label: "Next special", title: "The next special weapon (Space)" },
   touchMissile: { key: "rightshift", label: "Mega bomb", title: "A mega bomb (the right Shift)" },
 };
-// Terminal Velocity's (its keys: Space fires, Alt the afterburner, A and Z the speed, 1 to 7 a weapon, B the view)
+// Terminal Velocity's (its keys: Space fires, Alt the afterburner, A and Z the speed, 1 to 7 a weapon, B the view, Home
+// and PgUp roll: the game's help, "Home/PgUp Roll left/right"; it does not level itself, and a phone had no way to:
+// the user, "right now they have none and it's hard to relevel on mobile")
 const TV_TOUCH = {
+  touchRollLeft: { key: "home", label: "↺ Roll", title: "Hold to roll left (Home)" },
+  touchRollRight: { key: "pageup", label: "Roll ↻", title: "Hold to roll right (PgUp)" },
   touchFire: { key: "space", label: "Fire", title: "Hold to fire (Space)" },
   touchBurn: { key: "leftalt", label: "Boost", title: "Hold for the afterburner, once you have picked one up (Alt)" },
   touchSlower: { key: "z", label: "Speed −", title: "Hold to slow down (Z)" },
