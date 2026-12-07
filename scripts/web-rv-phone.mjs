@@ -23,6 +23,7 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 let fails = 0;
 const ok = (c, what) => { console.log((c ? "ok   " : "FAIL ") + what); if (!c) fails++; return c; };
 const logs = [];
+let rvlogNow = async () => "";
 try {
   const context = await browser.newContext({ ...devices["Pixel 7"] });
   if (!process.env.LOCK)
@@ -54,6 +55,7 @@ try {
   const rvlog = () => page.evaluate(() => {
     try { return new TextDecoder().decode(window.DOSBox.FS.readFile("/game/RVLOG.TXT")); } catch (e) { return ""; }
   });
+  rvlogNow = rvlog;
   const waitLog = async (re, ms) => {
     const until = Date.now() + ms;
     for (;;) { const t = await rvlog(); if (re.test(t) || Date.now() > until) return t; await sleep(500); }
@@ -62,12 +64,24 @@ try {
   ok(/rvHello: DS is ready/.test(t), "the game started");
   await sleep(5000);
   await page.locator("#canvas").scrollIntoViewIfNeeded();
-  const box = await page.$eval("#canvas", (c) => { const b = c.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; });
-  // the picture inside the canvas: 640 x 400 shown at 1.6, letterboxed (a phone held upright has a tall canvas)
-  const pw = Math.min(box.w, box.h * 1.6), ph = pw / 1.6;
-  const pic = { x: box.x + (box.w - pw) / 2, y: box.y + (box.h - ph) / 2, w: pw, h: ph };
+  // the picture inside the canvas: 640 x 400 shown at 1.6, letterboxed (a phone held upright has a tall canvas);
+  // measured at each tap: the screenshots and the touch buttons scroll the page (measured once, a tap after the first
+  // screenshot fell rows lower in the game: the bunk menu's close box was its bunk 2, and every later step was off)
+  const picture = () => page.$eval("#canvas", (c) => {
+    const b = c.getBoundingClientRect(), pw = Math.min(b.width, b.height * 1.6), ph = pw / 1.6;
+    const vv = window.visualViewport || { offsetLeft: 0, offsetTop: 0 };
+    return { x: b.x + (b.width - pw) / 2, y: b.y + (b.height - ph) / 2, w: pw, h: ph, vx: vv.offsetLeft, vy: vv.offsetTop };
+  });
   const tap = async (gx, gy) => {     // a game pixel (640 x 400) as a tap on the page
-    await page.touchscreen.tap(pic.x + gx * pic.w / 640, pic.y + gy * pic.h / 400);
+    let pic = await picture();
+    if (pic.y < 0 || pic.y + pic.h > page.viewportSize().height) {
+      await page.locator("#canvas").scrollIntoViewIfNeeded();
+      pic = await picture();
+    }
+    if (process.env.VVLOG) console.log(`tap ${gx},${gy}: picture at ${Math.round(pic.x)},${Math.round(pic.y)}, visual viewport offset ${pic.vx},${pic.vy}`);
+    // (a touch is placed in the visual viewport, the picture measured in the layout one: a phone's visual viewport can
+    // sit lower, here 35 px once the page had scrolled to the picture, and every tap fell that much lower in the game)
+    await page.touchscreen.tap(pic.x - pic.vx + gx * pic.w / 640, pic.y - pic.vy + gy * pic.h / 400);
     await sleep(900);
   };
   await shot("welcome");
@@ -141,6 +155,11 @@ try {
   const keys = await page.evaluate(() => window.__keys);
   ok(keys.length === 2 && keys[0][1] === 1 && keys[1][1] === 0 && keys[0][0] === keys[1][0], `Fire: a key down and up (${JSON.stringify(keys)})`);
   if (process.env.FLIGHT) {
+    // (the briefing's last line holds until a click, "Click to go on" (the user, 2026-11-05: "Hold at the last line"):
+    // a tap there is the deck, Kit and the ship; the ship's tap launches)
+    await tap(320, 200);
+    await sleep(3000);
+    await shot("deck-view", true);
     await tap(478, 176);
     t = await waitLog(/flight: \S+, \d+ ships/, 180000);
     ok(/flight: \S+, \d+ ships/.test(t), "launched into flight");
@@ -174,8 +193,9 @@ try {
     await page.locator("#touchAuto").tap();
     ok((await page.evaluate(() => window.__keys)).length === 2, "Auto sends a key press to the game");
   }
-  fs.writeFileSync(path.join(shotDir, "phone-RVLOG.TXT"), await rvlog());
 } finally {
+  // (the game's log too when a step gave up: what it made of the taps)
+  try { fs.writeFileSync(path.join(shotDir, "phone-RVLOG.TXT"), await rvlogNow()); } catch (e) { /* no page */ }
   fs.writeFileSync(path.join(shotDir, "phone-console.log"), logs.join("\n") + "\n");
   await browser.close();
 }

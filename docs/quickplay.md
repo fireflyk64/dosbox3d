@@ -19,7 +19,9 @@ and: "the overall dosbox/ game page must stay the same".
 
 * The game's name, a **More DOS games here** button (to /dosbox/), a call sign box (the given callsign as its
   placeholder, the last one typed remembered: the same as /dosbox/'s Callsign), **Play**, a line saying what is
-  happening, the pilots in the room, a few lines of keys, a small box for the full game's files (Raptor, TV), the
+  happening, the pilots in the room, a row of two links under it (more games, /dosbox/; how it works, the game's
+  making-of post, /makingtv/ or /makingraptor/: the user, 2026-12-07, "small/med links for people to click while
+  waiting or to learn more"), a few lines of keys, a small box for the full game's files (Raptor, TV), the
   shareware's credit (Apogee named, as its VENDOR.DOC asks) and its archive.
 * Play:
   1. the game: the copy this browser holds (the full game if it was dropped here or on /dosbox/), else the free one,

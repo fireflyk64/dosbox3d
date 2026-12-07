@@ -29,6 +29,7 @@ PAGES = [
         "credit": 'Free shareware by Cygnus Studios, published by Apogee (1994): <a href="demos/1rap12.zip">1rap12.zip</a>, exactly as released.',
         "full": 'Have the full game? <a href="https://store.steampowered.com/app/358360/" target="_blank" rel="noopener">Raptor, 1994 Classic Edition</a> on Steam: <b>Manage &rsaquo; Browse local files</b>, zip that folder and drop the zip here.',
         "keys": "<b>Keys:</b> arrows fly, <kbd>Ctrl</kbd> fires, <kbd>Alt</kbd> special weapon, <kbd>Space</kbd> next special, right <kbd>Shift</kbd> mega bomb, <kbd>P</kbd> pause. A gamepad works too. On a phone: the pad steers, Fire shoots.",
+        "making": ("../makingraptor/", "How it works: making Raptor co-op"),
         "how": "Press Play: you join the pilots who are flying (your game catches up with them in a moment), or wait for one yourself; the wave starts as soon as two of you are in, under your call sign, or start now and the others join you. Anyone can leave: the others fly on.",
         "options": '<label id="qOutLabel" title="A pilot shot down is out alone (the others fly on, and the pilot joins them again at the next launch, caught up), or the wave ends for everybody flying it. The word of the room\'s lowest seat counts">Shot down: <select id="qOut"><option value="one">only that pilot is out</option><option value="all">the wave ends for everybody</option></select></label>',
     },
@@ -37,7 +38,8 @@ PAGES = [
         "sub": "co-op in your browser, up to 4 pilots",
         "credit": 'Free shareware by Terminal Reality, published by 3D Realms (Apogee) (1995): <a href="demos/3dtv12.zip">3dtv12.zip</a>, exactly as released.',
         "full": 'Have the full game? <a href="https://www.gog.com/en/game/terminal_velocity_boosted_edition" target="_blank" rel="noopener">Terminal Velocity</a> on GOG: drop its &ldquo;Legacy&rdquo; installer (<b>setup_terminal_velocity_1.2_&hellip;.exe</b>) here.',
-        "keys": "<b>Keys:</b> arrows steer, <kbd>A</kbd>/<kbd>Z</kbd> speed, <kbd>Space</kbd> fires, <kbd>1</kbd>&ndash;<kbd>7</kbd> weapons, <kbd>Alt</kbd> afterburner, keypad <kbd>7</kbd>/<kbd>9</kbd> roll, <kbd>0</kbd> talk. On a phone: the pad steers, Fire shoots.",
+        "keys": "<b>Keys:</b> arrows steer, <kbd>A</kbd>/<kbd>Z</kbd> speed, <kbd>Space</kbd> fires, <kbd>1</kbd>&ndash;<kbd>7</kbd> weapons, <kbd>Alt</kbd> afterburner, keypad <kbd>7</kbd>/<kbd>9</kbd> roll, <kbd>0</kbd> talk. A gamepad works too (the right stick rolls). On a phone: the pad steers, Fire shoots.",
+        "making": ("../makingtv/", "How it works: making Terminal Velocity co-op"),
         "how": "Press Play: you join the pilots who are flying, in their level as it stands (their yellow brackets show where they are), or wait for one yourself; the first level starts as soon as two of you are in, under your call sign, or start now and the others join you. Anyone can leave: the others fly on.",
     },
     {
@@ -75,6 +77,10 @@ STYLE = """
   #qState { min-height: 1.5em; color: var(--green); font-size: 14px; }
   #qState[data-state="error"] { color: var(--red); }
   #qPilots { color: var(--text); font-size: 13px; }
+  /* (two links to click while waiting: the user, 2026-12-07, "link to the fireflyk64.github.io/dosbox for more games
+     and to makingtv for how it works. As small/med links for people to click while waiting or to learn more") */
+  #qLinks { margin: 0; font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 18px; }
+  #qLinks a { color: var(--amber); }
   #qPilots:empty { display: none; }
   #qPilots b { color: var(--amber); font-weight: 700; }
   #quick .hint { margin: 0; color: var(--muted); font-size: 12px; }
@@ -91,6 +97,11 @@ STYLE = """
 
 def panel(p):
     options = f'\n    <p class="hint" id="qOptions">{p["options"]}</p>' if p.get("options") else ""
+    # (relative to the page's <base>, /dosbox/: its folder, and a post beside it)
+    links = '<a href="./">More games: Wing Commander, TIE Fighter, X-Wing, Privateer&hellip; &rarr;</a>'
+    if p.get("making"):
+        links += f' <a href="{p["making"][0]}">{p["making"][1]} &rarr;</a>'
+
     drop = ""
     if p["full"]:
         drop = f"""
@@ -113,6 +124,7 @@ def panel(p):
     </div>
     <div id="qState" role="status">Loading&hellip;</div>
     <div id="qPilots"></div>
+    <p id="qLinks">{links}</p>
     <p class="hint" id="qHow">{p['how']}</p>
     <p class="hint" id="qKeys">{p['keys']}</p>{options}{drop}
     <p class="hint" id="qCredit">{p['credit']} <span id="qSource"></span></p>
