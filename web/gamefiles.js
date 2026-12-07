@@ -732,6 +732,28 @@ function tdPrepare(FS, root) {
 // The images count wherever they are among `files`; identifyGame also looks through the whole drop when none is
 // among the game's own files (gatherDisc).
 function xwDisc(files) {
+  return findDisc(files, (top) => top.some((e) => (!e.dir && e.name === "BWING.EXE") || (e.dir && e.name === "MISSION")),
+    (path) => /^(?:(.*)\/)?mission\/[^/]+\.xwi$/i.exec(path));
+}
+// TIE Fighter Collector's CD-ROM: GOG's installer has its disc as game.gog (raw 2352-byte sectors); Steam's
+// collectors_cd folder (zipped from "Browse local files") has no image at all: the disc's own files are the folder,
+// the installed game's beside them (its TIE.CD and CDROM.CFG), and Steam's DOSBox mounts that folder as the CD too.
+// With no drive D the game stops at once ("ERROR #3: You must insert TIE-Fighter CD into your cd-rom drive"; the
+// folder mounted as the CD, it runs: measured natively, 2026-12-06).  The disc: an image whose top holds Z_TIE__.EXE,
+// else the folder of the disc's VOICE\ (a folder of each mission's voices; the installed game has none), else any other image.
+function tfDisc(files) {
+  return findDisc(files, (top) => top.some((e) => !e.dir && e.name === "Z_TIE__.EXE"),
+    (path) => /^(?:(.*?)\/)?voice\/.+$/i.exec(path));
+}
+// A game's CD among `files` (the registry's `disc`), wherever it is and whatever its name:
+// 1. an image of the disc: a file of 10 MB or more that is ISO 9660 in a layout the emulator mounts (ISO_LAYOUTS)
+//    and whose top is the game's (`ours`, given the image's top entries); of several, the shallowest, then the
+//    largest;
+// 2. else the disc's own files in a folder: `inFolder` matches a file only the disc has (its match's first group
+//    the folder), the shallowest;
+// 3. else any other CD image (none of the above, but an image all the same: the game says so if it is not its disc).
+// Files known only by their size (no bytes to look at) count as images by their extension: .gog .iso .bin .img .mdf.
+function findDisc(files, ours, inFolder) {
   const images = [];
   for (const f of files) {
     const depth = f.path.split("/").length;
@@ -739,9 +761,7 @@ function xwDisc(files) {
       if (f.data.length < 10e6) continue;
       const iso = isoOfBytes(f.data);
       if (!iso) continue;
-      const top = iso.list(iso.root);
-      const ours = top.some((e) => (!e.dir && e.name === "BWING.EXE") || (e.dir && e.name === "MISSION"));
-      images.push({ path: f.path, ours, depth, size: f.data.length });
+      images.push({ path: f.path, ours: ours(iso.list(iso.root)), depth, size: f.data.length });
     } else if (f.size >= 10e6 && /\.(gog|iso|bin|img|mdf)$/i.test(f.path)) {
       images.push({ path: f.path, ours: true, depth, size: f.size });
     }
@@ -751,7 +771,7 @@ function xwDisc(files) {
   const fdepth = (p) => (p ? p.split("/").length : 0);
   let folder = null;
   for (const f of files) {
-    const m = /^(?:(.*)\/)?mission\/[^/]+\.xwi$/i.exec(f.path);
+    const m = inFolder(f.path);
     if (m && (folder === null || fdepth(m[1] || "") < fdepth(folder))) folder = m[1] || "";
   }
   if (folder !== null) return { folder };
@@ -1017,7 +1037,7 @@ export const GAMES = [
     // (cycles: DOSBox's automatic ones up to 60,000, the user: "the sound was very choppy at the base until I hit
     // CNTRL-F11 three times"; measured in headless Chrome, a fixed 60,000 ran the concourse at 75% of real time and the
     // flight at 86 to 88%, the sound starved; automatic, 100% everywhere at some 32,000 to 55,000)
-    image: "game.gog", keep: ["IMUSE.INI", ...TF_ICONS], cycles: 60000, cyclesAuto: true, campaign: TF_CAMPAIGN, noRoomOptions: true, screen: [640, 480], prepare: tfPrepare,
+    disc: tfDisc, keep: ["IMUSE.INI", ...TF_ICONS], cycles: 60000, cyclesAuto: true, campaign: TF_CAMPAIGN, noRoomOptions: true, screen: [640, 480], prepare: tfPrepare,
     // (the launcher's own words: the hooks find the game's program in memory by its bytes, not by this file)
     build: { text: "Loading TIE-Fighter CD" },
     help: "TIE Fighter flown together, up to 4 pilots (3 and 4 in beta): everybody in the room flies the same mission, each in a craft of the player's flight group (or the craft that pairs with it, for a mission flown alone), and sees the others where they really are. The craft near a pilot are flown by that pilot's machine, the rest by the host's; every shot is seen by everybody, a hit is decided by the shooter's machine and applied by the machine flying the craft hit, and a kill counts for the pilot who made it. A pilot down or the host's flight over ends the flight for everybody, mission failed: Fly Mission Again at the debriefing. A callsign with DEMO in it gives that pilot's craft to a wingman that flies itself (stays clear of mines and capital ships, attacks what attacks the other pilot or what it targets, else keeps to its wing): two-player tests with one person. The host decides: a guest's launch waits until the host flies, and the ship's PA calls a guest to the briefing. In a room the Combat Chamber's T/F row is the Z-95 challenge: two Z-95 Headhunters, hopelessly outgunned, flying the gunboat's and the T/I's missions against the Empire's own craft, the radio speaking for the other side in the game's own lines and voices. The host may pick a mission for everybody in the room's menu, any of the Combat Chamber's and any battle's: launching any Combat Chamber mission then flies it, briefing and all (the host may change it between flights). With none picked, a guest's Combat Chamber launch flies the host's (the page's log says where the others are; over the game only the PA's call, the pilots' words and a launch waiting for the host). The tour's own battles stay each pilot's own. Space skips the opening; at the registration desk type a pilot's name (or click one) and take the door; in flight the mouse is the stick and its button (or Space) fires, Backspace is full throttle, and in flight 0 opens the comms prompt (Enter sends the line to the room). What is done and what comes next: docs/tiefighter.md.",
