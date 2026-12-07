@@ -202,7 +202,7 @@ a table of their own in RVGAME.DAT (`RvMission.talk0`, `ntalk`), loaded into XMS
 
 | Line | Where it plays |
 |---|---|
-| `briefing [WHO] [conditions] "line"` | the briefing, in turn; a click goes to the next, Esc leaves the rest |
+| `briefing [WHO] [conditions] "line"` | the briefing, in turn; a click goes to the next, Enter or Esc leaves the rest |
 | `win` / `lose [WHO] [conditions] "line"` | the debrief, the same way |
 | `talk ROOM A B [conditions] "line"` | table talk in the bar or lounge: subtitles, round and round; A and B seated there |
 | `say ROOM OWNER WHO [conditions] "line"` | clicking OWNER: their conversation, a page a click, each page in its speaker's face. WHO is OWNER, `you`, anyone else seated there who may talk to OWNER, or in the bar Tally |

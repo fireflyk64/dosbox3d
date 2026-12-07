@@ -2324,11 +2324,14 @@ int game_run(void)
             }
             break;
         case MODE_TALK:
+            /* Enter skips all of it, as Esc does; a click goes a line at a time (the user, 2026-12-06: "allow you to
+             * skip all talk with the enter key--click should still go through one line at a time like today"; Esc is
+             * the browser's key for leaving full screen) */
             face_tick();
-            if ((in.clicked || in.key == KEY_ENTER) && !speech_done())
+            if (in.clicked && !speech_done())
                 speech_finish();                /* (the first click: the whole line; the next goes on) */
             else if (in.clicked || in.key == KEY_ENTER || in.key == KEY_ESC) {
-                int k = in.key == KEY_ESC || g_conv_owner < 0 ? -1 : conv_next();
+                int k = in.key == KEY_ESC || in.key == KEY_ENTER || g_conv_owner < 0 ? -1 : conv_next();
                 if (k >= 0)
                     conv_page(k);
                 else {
@@ -2344,8 +2347,8 @@ int game_run(void)
             else
                 brief_tick();
             if (g_lines_left) {                 /* (a click anywhere: the pointer comes in over the XO) */
-                int next = in.clicked || in.key == KEY_ENTER;
-                if (in.key == KEY_ESC) {        /* (the rest of it unheard: straight on) */
+                int next = in.clicked;
+                if (in.key == KEY_ESC || in.key == KEY_ENTER) {   /* (the rest of it unheard: straight on; Enter too) */
                     g_lines_left = 0;
                     if (!BRIEF_SECRET)
                         line_face_off();
@@ -2369,7 +2372,7 @@ int game_run(void)
                             if (!BRIEF_SECRET)
                                 line_face_off();
                             g_stage_at = g_now + 18;
-                            if (in.clicked || in.key == KEY_ENTER) {
+                            if (in.clicked) {
                                 g_stage = 2;
                                 g_stage_at = g_now;
                             }
@@ -2461,8 +2464,8 @@ int game_run(void)
             plate_tick();
             if (speech_heard() && !g_stage_at)
                 g_stage_at = g_now + 40;
-            if ((in.clicked || in.key == KEY_ENTER) && !speech_done())
-                speech_finish();                /* (the first click: all she says; the next goes on) */
+            if (in.clicked && !speech_done())
+                speech_finish();                /* (the first click: all she says; the next goes on; Enter: on at once) */
             else if (in.clicked || in.key == KEY_ENTER || in.key == KEY_ESC || (g_stage_at && g_now >= g_stage_at))
                 start_briefing(1);
             break;
