@@ -108,17 +108,18 @@ def panel(p):
     options = f'\n    <p class="hint" id="qOptions">{p["options"]}</p>' if p.get("options") else ""
     # (relative to the page's <base>, /dosbox/: its folder, and a post beside it)
     links = '<a href="./">More games: Wing Commander, TIE Fighter, X-Wing, Privateer&hellip; &rarr;</a>'
-    # (a game with a making-of post has a green How it works button in the header instead of the links line, the
-    # pilots line and the how-to line: the user, 2026-12-07)
+    # (a game with a making-of post has a green How it works button in the header instead of the links line and the
+    # how-to line: the user, 2026-12-07)
     making = p.get("making")
     if making:
         links += f' <a href="{making[0]}">{making[1]} &rarr;</a>'
     more = f'<a id="qMore" href="./">{MORE} &rarr;</a>'
     if making:
         more = f'<span id="qBtns"><a id="qHowBtn" href="{making[0]}" title="{making[1]}">How it works</a> {more}</span>'
-    # (all three stay in the page, hidden: the user, "we can leave the # links there and just make them hidden")
+    # (both stay in the page, hidden: the user, "we can leave the # links there and just make them hidden"; the pilots
+    # line stays shown: "we lost the list of pilots connected to the game...yellow list")
     hide = " hidden" if making else ""
-    middle = (f'\n    <div id="qPilots"{hide}></div>\n    <p id="qLinks"{hide}>{links}</p>'
+    middle = (f'\n    <div id="qPilots"></div>\n    <p id="qLinks"{hide}>{links}</p>'
               f'\n    <p class="hint" id="qHow"{hide}>{p["how"]}</p>')
 
     drop = ""
