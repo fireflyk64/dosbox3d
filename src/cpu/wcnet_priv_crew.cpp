@@ -303,6 +303,10 @@ struct GunBot {
     // let go within 1.5 degrees of the lead and eased (0.12 s) rather than set anew each frame
     bool steady;
     double vel[3], frameAt;
+    // =assist (steady too, for the crew's picture -- the user, 2026-12-06: "the galaxy turret can tilt forward so the blasts
+    // seek similarly to the main host's view ... both players collaborating on shooting the same target"): the target is
+    // the hostile nearest the ship's nose (the pilot's), and with none the sight is held along the nose
+    bool assist;
 } g_bot;
 unsigned bot_rand() {
     g_bot.rng = g_bot.rng * 1103515245u + 12345u;
@@ -544,11 +548,12 @@ bool priv_crew_script_item(const std::string &item, double t) {
         if (!on) bot_trigger(false);
         g_bot = GunBot();
         g_bot.on = on;
-        g_bot.steady = item.compare(15, 7, "=steady") == 0;
+        g_bot.assist = item.compare(15, 7, "=assist") == 0;
+        g_bot.steady = item.compare(15, 7, "=steady") == 0 || g_bot.assist;
         g_bot.stuckSince = -1;
         g_bot.rng = 0x5A17u ^ (unsigned)(PIC_FullIndex() * 1000.0);
         g_bot.spinSince = PIC_FullIndex();
-        wclog(1, "key script %.1fs: the soak's gunner %s", t, on ? (g_bot.steady ? "on (steady)" : "on") : "off");
+        wclog(1, "key script %.1fs: the soak's gunner %s", t, on ? (g_bot.assist ? "on (the pilot's target, steady)" : g_bot.steady ? "on (steady)" : "on") : "off");
         return true;
     }
     if (item.compare(0, 12, "!privdsdump=") == 0 && priv_found()) {
@@ -1417,7 +1422,28 @@ void soak_gunner_frame(double now) {
     Bit16u pick = 0;
     double pickOff = 1e9, pickD = 0;
     Bit32s pickP[3] = { 0, 0, 0 };
-    for (int i = 0; i < n; i++) {
+    // (assist: the hostile within 4 km nearest the nose, within 30 degrees of it; the one kept unless another is nearer
+    // the nose by half)
+    double nose[3] = { sm[3] / 256.0, sm[4] / 256.0, sm[5] / 256.0 };
+    {
+        const double nl = sqrt(nose[0] * nose[0] + nose[1] * nose[1] + nose[2] * nose[2]);
+        for (int k = 0; k < 3; k++) nose[k] /= nl > 0 ? nl : 1;
+    }
+    for (int i = 0; b.assist && i < n; i++) {
+        const Bit16u s = ships[i];
+        if (s == own || !priv_ship_is_alive(s) || priv_session_puppet_parked(s) || !priv_hostile_cast(priv_ship_cast_name(s))) continue;
+        Bit32s p[3];
+        priv_ship_pos(s, p);
+        const double dx = (double)p[0] - pos[0], dy = (double)p[1] - pos[1], dz = (double)p[2] - pos[2];
+        const double d = sqrt(dx * dx + dy * dy + dz * dz);
+        if (d < 256.0 * 20 || d > 256.0 * 4000) continue;
+        const double c = (dx * nose[0] + dy * nose[1] + dz * nose[2]) / d;
+        const double offN = acos(c > 1 ? 1 : c < -1 ? -1 : c);
+        if (offN > 0.524) continue;
+        const double score = s == b.target ? offN * 0.5 : offN;
+        if (score < pickOff) { pickOff = score; pick = s; pickD = d; for (int k = 0; k < 3; k++) pickP[k] = p[k]; }
+    }
+    for (int i = 0; !b.assist && i < n; i++) {
         const Bit16u s = ships[i];
         if (s == own || !priv_ship_is_alive(s) || priv_session_puppet_parked(s)) continue;
         bool skipped = false;
@@ -1450,11 +1476,21 @@ void soak_gunner_frame(double now) {
     double sx, sy;
     double off = 0;
     // T every 3-6 s, as a player cycling targets (the user, 2026-12-04: "They should keep hitting t")
-    if (now >= b.nextT) {
+    if (now >= b.nextT && !b.assist) {
         b.nextT = now + 3000 + bot_rand() % 3000;
         soak_key(KBD_t, now);
     }
-    if (!pick) {
+    if (!pick && b.assist) {
+        // (the sight along the nose, as the pilot looks)
+        const double fw = nose[0] * ax[1][0] + nose[1] * ax[1][1] + nose[2] * ax[1][2];
+        const double rt = nose[0] * ax[0][0] + nose[1] * ax[0][1] + nose[2] * ax[0][2];
+        const double up = nose[0] * ax[2][0] + nose[1] * ax[2][1] + nose[2] * ax[2][2];
+        const double h = atan2(rt, fw), v = atan2(up, sqrt(fw * fw + rt * rt));
+        off = sqrt(h * h + v * v);
+        sx = off < 0.026 ? 0 : h / 0.17;
+        sy = off < 0.026 ? 0 : v / 0.17;
+        bot_trigger(false);
+    } else if (!pick) {
         // round and round, the sight sweeping up and down as it goes, firing bursts at random once in the jump area
         // (the user, 2026-12-04: "The turrets should shoot randomly even if they don't identify targets")
         sx = 1.0;
@@ -1517,9 +1553,9 @@ void soak_gunner_frame(double now) {
     priv_controls_stick(sx, sy);
     if (now - b.toldAt > 5000) {
         b.toldAt = now;
-        wclog(1, "Privateer: soak: turret %d %s%s%s, %.1f degrees off, stick %+.2f %+.2f, yaw %d pitch %d, sight %.2f %.2f %.2f, %u found, volleys %u",
+        wclog(1, "Privateer: soak: turret %d %s%s%s, %.1f degrees off, stick %+.2f %+.2f, yaw %d pitch %d, sight %.2f %.2f %.2f (in the ship's right, forward, up %.2f %.2f %.2f), %u found, volleys %u",
               seat, armed ? "" : "(holding fire: not in the jump area) ", pick ? "on " : "searching", pick ? (priv_ship_type_name(pick) + " at " + std::to_string((int)(pickD / 256)) + " m").c_str() : "",
-              off * 57.2958, sx, sy, (int)yaw, (int)pitch, ax[1][0], ax[1][1], ax[1][2], b.found, g_flight.shots);
+              off * 57.2958, sx, sy, (int)yaw, (int)pitch, ax[1][0], ax[1][1], ax[1][2], tm[3] / 256.0, tm[4] / 256.0, tm[5] / 256.0, b.found, g_flight.shots);
     }
 }
 

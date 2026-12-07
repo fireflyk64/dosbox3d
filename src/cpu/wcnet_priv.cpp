@@ -1782,6 +1782,7 @@ static bool hostile_cast_name(const std::string &c) {
     return c.compare(0, 3, "PIR") == 0 || c.compare(0, 3, "KIL") == 0 || c.compare(0, 3, "RET") == 0 || c.compare(0, 3, "BOU") == 0 ||
            c.compare(0, 3, "COM") == 0;       // (COM_AF, COM_DF, COM_SF: Retros -- "This attitude not possible" but hostile)
 }
+bool priv_hostile_cast(const std::string &c) { return hostile_cast_name(c); }
 
 struct { bool pod; double rate, until; bool pirate, hunt, stalk, ram, steady; } g_turn = { true, 0, -1e9, false, false, false, false, false };
 // (the hunt mode's state: the target's last place, for its lead; the trigger held; the last missile)
@@ -1829,6 +1830,14 @@ static void turn_stat(const double w[3], double dt, double offRad, double now) {
         g_turnStat.frames = g_turnStat.reversals = 0;
     }
 }
+
+// !privwing=<seat>:<behind m>:<right m>:<up m> (with a steady hunt; the user, 2026-12-06, of the fight's clip: "I wanted to see
+// the other tarsus shooting in my viewpane"): our ship kept that far behind that pilot's ship, to its right and above it in
+// its own axes (the offset eased over 0.3 s: its attitude comes 15 times a second), our nose on the hostile nearest its
+// nose -- its target -- so the picture has the leader, its bolts and the pirate; or, with :chase, our nose along the
+// leader's (a chase camera: the leader still in the picture, at the offset's angle -- +right shows it right of the middle,
+// +up below it).  A camera's flight: our place is set, not flown (seat -1: off)
+struct { int seat; double behind, right, up; bool chase, have; double off[3], fwd[3], at; } g_wing = { -1, 0, 0, 0, false, false, { 0, 0, 0 }, { 0, 0, 1 }, 0 };
 
 // one frame of the steady pilot toward the unit direction tgt (the lead's, for a hunt); returns how far the nose is off
 // the smoothed aim (radians)
@@ -2032,13 +2041,84 @@ static void turn_step() {
         if (score < bestScore) { bestScore = score; best = d; bestObj = objs[i]; for (int k = 0; k < 3; k++) { tgt[k] = (p[k] - pos[k]) / d; bestP[k] = p[k]; } }
         if (objs[i] == g_hunt.obj && d > 1) { keptD = d; keptScore = score; for (int k = 0; k < 3; k++) { keptTgt[k] = (p[k] - pos[k]) / d; keptP[k] = p[k]; } }
     }
+    bool wing = false;
+    if (g_wing.seat >= 0 && g_turn.hunt && g_turn.steady) {
+        const Bit16u lead = priv_session_pilot_ship(g_wing.seat);
+        if (lead && lead != own) {
+            wing = true;
+            Bit32s lp[3], lm[9];
+            priv_ship_pos(lead, lp);
+            priv_ship_matrix(lead, lm);
+            double rows[3][3];
+            for (int i = 0; i < 3; i++) {
+                double l = 0;
+                for (int k = 0; k < 3; k++) { rows[i][k] = lm[3 * i + k]; l += rows[i][k] * rows[i][k]; }
+                l = sqrt(l);
+                for (int k = 0; k < 3; k++) rows[i][k] /= l > 0 ? l : 1;
+            }
+            double want[3];
+            for (int k = 0; k < 3; k++) want[k] = 256.0 * (-g_wing.behind * rows[1][k] + g_wing.right * rows[0][k] + g_wing.up * rows[2][k]);
+            const double dt = (now - g_wing.at) / 1000.0;
+            const double a = g_wing.have && dt > 0 && dt < 0.25 ? 1 - exp(-dt / 0.3) : 1.0;
+            double fl = 0;
+            for (int k = 0; k < 3; k++) {
+                g_wing.off[k] += (want[k] - g_wing.off[k]) * a;
+                g_wing.fwd[k] += (rows[1][k] - g_wing.fwd[k]) * a;
+                fl += g_wing.fwd[k] * g_wing.fwd[k];
+            }
+            fl = sqrt(fl);
+            for (int k = 0; k < 3; k++) g_wing.fwd[k] /= fl > 0 ? fl : 1;
+            g_wing.have = true;
+            g_wing.at = now;
+            for (int k = 0; k < 3; k++) pos[k] = lp[k] + (Bit32s)g_wing.off[k];
+            // (its target: the hostile within 4 km of it nearest its nose, within 40 degrees; the one we have kept unless
+            // another is nearer the nose by half)
+            Bit16u pilots[32];
+            int np = 0;
+            for (int seat = 0; seat < 32; seat++) { const Bit16u o = priv_session_pilot_ship(seat); if (o) pilots[np++] = o; }
+            double pickOff = 1e9;
+            bestObj = 0;
+            best = 1e18;
+            for (int i = 0; i < n; i++) {
+                const Bit16u o = objs[i];
+                if (o == own || !priv_ship_is_alive(o) || priv_session_puppet_parked(o) || !hostile_cast_name(priv_ship_cast_name(o))) continue;
+                bool pilot = false;
+                for (int k = 0; k < np; k++) pilot = pilot || pilots[k] == o;
+                if (pilot) continue;
+                Bit32s p[3];
+                priv_ship_pos(o, p);
+                const double dx = (double)p[0] - lp[0], dy = (double)p[1] - lp[1], dz = (double)p[2] - lp[2];
+                const double dl = sqrt(dx * dx + dy * dy + dz * dz);
+                if (dl < 1 || dl > 4000.0 * 256) continue;
+                const double c = (dx * g_wing.fwd[0] + dy * g_wing.fwd[1] + dz * g_wing.fwd[2]) / dl;
+                const double off = acos(c > 1 ? 1 : c < -1 ? -1 : c) * (o == g_hunt.obj ? 0.5 : 1.0);
+                if (off > 0.70 || off >= pickOff) continue;
+                const double d = sqrt((double)(p[0] - pos[0]) * (p[0] - pos[0]) + (double)(p[1] - pos[1]) * (p[1] - pos[1]) + (double)(p[2] - pos[2]) * (p[2] - pos[2]));
+                if (d < 1) continue;
+                pickOff = off;
+                bestObj = o;
+                best = d;
+                for (int k = 0; k < 3; k++) { bestP[k] = p[k]; tgt[k] = (p[k] - pos[k]) / d; }
+            }
+            if (!bestObj) {
+                // (no target: along its nose)
+                if (g_hunt.firing) hunt_trigger(false);
+                if (g_hunt.burning) hunt_burner(false);
+                g_hunt.obj = 0;
+                steady_turn(own, pos, g_wing.fwd, now);
+                return;
+            }
+        } else {
+            g_wing.have = false;
+        }
+    }
     if (best > 1e17) {
         if (g_hunt.firing) hunt_trigger(false);
         if (g_hunt.burning) hunt_burner(false);
         g_steady.have = false;
         return;
     }
-    if (g_turn.steady && keptD < 1e17 && keptScore < bestScore * 1.5) {
+    if (!wing && g_turn.steady && keptD < 1e17 && keptScore < bestScore * 1.5) {
         // (the steady pilot stays on its target until another is half as near again: the nearest of two at much the
         // same range changed from frame to frame, and the nose with it)
         best = keptD;
@@ -2127,9 +2207,10 @@ static void turn_step() {
             if (c > cos(8.0 * 3.14159265 / 180)) clear = false;
         }
         // (the steady pilot lets go within kSteadyLetGoDeg of its smoothed aim: the trigger's cone is as much wider)
+        // (and fires from a little further off, 2.5 km: a picture's pilot shows its bolts)
         const double cone = (g_turn.steady ? 3.0 + kSteadyLetGoDeg : 3.0) * 3.14159265 / 180;
-        hunt_trigger(clear && ang < cone && best < 2000.0 * 256);
-        hunt_burner(best > 1500.0 * 256 && ang < 30.0 * 3.14159265 / 180);
+        hunt_trigger(clear && ang < cone && best < (g_turn.steady ? 2500.0 : 2000.0) * 256);
+        hunt_burner(!wing && best > 1500.0 * 256 && ang < 30.0 * 3.14159265 / 180);
         if (clear && ang < 6.0 * 3.14159265 / 180 && best < 4000.0 * 256 && now - g_hunt.missileAt > 4000) {
             KEYBOARD_AddKey(KBD_enter, true);
             KEYBOARD_AddKey(KBD_enter, false);
@@ -2138,7 +2219,9 @@ static void turn_step() {
     }
     if (g_turn.steady) {
         if (!g_turn.hunt) g_hunt.obj = bestObj;         // (kept, as a hunt's is)
-        steady_turn(own, pos, tgt, now);
+        // (on a wing with :chase, our nose is kept along the leader's -- a chase camera: the leader held still in the
+        // picture, beside the middle, the pirate it chases near the middle; our guns fire when that comes into their cone)
+        steady_turn(own, pos, wing && g_wing.chase ? g_wing.fwd : tgt, now);
         return;
     }
     if (ang < 0.002) return;
@@ -3141,6 +3224,17 @@ bool priv_script_item(const std::string &item, double t) {
         g_steady.have = false;
         wclog(1, "key script %.1fs: turning toward the nearest %s at %d degrees a second for %d s%s", t, g_turn.pod ? "pod" : "ship", degs, secs,
               g_turn.steady ? ", the steady pilot" : "");
+        return true;
+    }
+    if (item.compare(0, 10, "!privwing=") == 0 && g_found) {
+        // !privwing=<seat>:<behind m>:<right m>:<up m>[:chase], or =off: a steady hunt flown on that pilot's wing (see g_wing)
+        g_wing.seat = -1;
+        g_wing.have = false;
+        if (item.compare(10, 3, "off") != 0 && sscanf(item.c_str() + 10, "%d:%lf:%lf:%lf", &g_wing.seat, &g_wing.behind, &g_wing.right, &g_wing.up) != 4) g_wing.seat = -1;
+        g_wing.chase = item.find(":chase") != std::string::npos;
+        wclog(1, "key script %.1fs: %s", t, g_wing.seat < 0 ? "no wing flown" :
+              ("a steady hunt flies seat " + std::to_string(g_wing.seat) + "'s wing, " + std::to_string((int)g_wing.behind) + " m behind, " +
+               std::to_string((int)g_wing.right) + " m right, " + std::to_string((int)g_wing.up) + " m up" + (g_wing.chase ? ", its nose along its" : "")).c_str());
         return true;
     }
     if (item.compare(0, 12, "!privrelease") == 0 && g_found) {

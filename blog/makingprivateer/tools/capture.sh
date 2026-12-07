@@ -10,7 +10,7 @@
 #   duo    two pilots from Achilles: each turned to face the other, a chat line each way (their faces on the comm
 #          screen), the guest's cargo ejected and the host's tractor beam drawing it in
 #   fight  three pilots gather outside a nav point and enter it together: one owner's pirate wing, extended for three
-#   crew   a Galaxy crewed: the host flies, the guest mans turret 1, pirates come
+#   crew   a Galaxy crewed: the host flies, the guest mans turret 1 (on the pilot's target), pirates come
 #   hires  one pilot (the Oxford save's Centurion) in a fight: the game's own 320 x 200 picture (!privvga) and ours
 #          (!frame) at the same instants
 #   ramp   an arrow held and tapped, the game's own keyboard and ours (the control record's yaw in the log)
@@ -22,7 +22,11 @@ export DOSBOX=${DOSBOX:-$ROOT/build-native/src/dosbox}
 want() { [ "$WHAT" = all ] || [ "$WHAT" = "$1" ]; }
 # the rig's pilot in the clips' takes (duo, fight, crew): the steady one (eased turns, the stick let go near the aim, its
 # aim and lead smoothed: wcnet_priv.cpp steady_turn); STEADY= for the plain one (the snap turn the tests fly)
-STEADY=${STEADY-:steady}; GUNNER=${GUNNER-=steady}
+STEADY=${STEADY-:steady}; GUNNER=${GUNNER-=assist}
+# (the fight's host flies guest 1's wing as a chase camera -- 400 m behind it, 80 m to its left, 15 m below, our nose along its nose: it shows left of the middle, the pirate it chases near the middle --
+# so the host's picture has the other Tarsus firing; the crew's gunner takes the pilot's target, the turret turned forward
+# so its bolts fly in the pilot's picture: wcnet_priv.cpp g_wing, wcnet_priv_crew.cpp GunBot.assist); WING= for none
+WING=${WING-1:400:-80:-15:chase}
 click() { awk -v t="$1" -v x="$2" -v y="$3" 'BEGIN { printf "%g:!mouse=%s:%s,%g:!button=0:1,%g:!button=0:0", t, x, y, t + 1, t + 1.3 }'; }
 # a new pilot: the opening skipped, NEW, "joe" / "ace"
 NEWPILOT="4:esc,8:!mouse=0.14:0.94,8.3:!button=0:1,8.6:!button=0:0,10:j,10.3:o,10.6:e,11:enter,11.5:a,11.8:c,12.1:e,12.5:enter"
@@ -67,7 +71,8 @@ if want fight; then
   mk() {
     local d=$(( LAG * $1 ))
     at() { echo $(( $1 - d )); }
-    echo "$(at $((T0 - 8))):!privgonav=$NAV:$(( 13500 + 150 * $1 )),$(at $T0):!privgonav=$NAV:$(( 11000 + 150 * $1 )),$(at $((T0 + 2))):!privgonav=$NAV:$(( 900 + 300 * $1 )),$(at $((T0 + 3))):!privturn=hunt:90:60$STEADY"
+    local w=""; [ "$1" = 0 ] && [ -n "$WING" ] && w="$(at $((T0 + 3))):!privwing=$WING,"   # (a second after the sphere: put on the wing as it entered, the host's game left itself out of those present and the two games each gave nav 4 to the other)
+    echo "$(at $((T0 - 8))):!privgonav=$NAV:$(( 13500 + 150 * $1 )),$(at $T0):!privgonav=$NAV:$(( 11000 + 150 * $1 )),$(at $((T0 + 2))):!privgonav=$NAV:$(( 900 + 300 * $1 )),$w$(at $((T0 + 3))):!privturn=hunt:90:60$STEADY"
   }
   R=$OUT/fight; rm -rf "$R"; mkdir -p "$R/host/lab" "$R/guest1/lab"
   OUT=$R PLAYERS=3 PORT=${PORT2:-13571} GUEST_LAG=$LAG LINES_EACH=0 GUEST2X="$(mk 2)" \
@@ -103,8 +108,8 @@ if want crew; then
   R=$OUT/crew; L=$OUT/crewlab; rm -rf "$R" "$L"; mkdir -p "$L/host" "$L/guest1"   # (crew.sh empties R itself)
   HX="58:!privgonav=0:4000,61:!privspawn=TALNWIMP:TALPIR:PIR_DA:-150000:-500000:30000"
   HX="$HX,61.5:!privspawn=TALNWIMP:TALPIR:PIR_DA:200000:-650000:-20000,62:!privspawn=TALNTYPE:TALPIR:PIR_DA:0:700000:80000"
-  HX="$HX,64:!privturn=hunt:90:70$STEADY"
-  OUT=$R PLAYERS=2 SAVE=$ROOT/privsaves/GALAXY01.SAV HOSTX="$HX" GUESTX="20:!privsoakgunner$GUNNER" \
+  HX="$HX,63:g,64:!privturn=hunt:90:70$STEADY"   # (G: the pilot's guns on -- the save's Galaxy has them off)
+  OUT=$R PLAYERS=2 SAVE=${CREWSAVE:-$ROOT/privsaves/GALAXY01.SAV} HOSTX="$HX" GUESTX="20:!privsoakgunner$GUNNER" \
     HOSTENV="WCLAB=$L/host WCPRIVHIRES=1 WCPRIVFACE=CON_SA:33" GUESTENV="WCLAB=$L/guest1 WCPRIVHIRES=1 WCPRIVFACE=BOU_AA:-1" \
     "$ROOT/scripts/privtests/crew.sh" ${CREW_DUR:-150}
 fi

@@ -160,6 +160,7 @@ int priv_scene_ships(Bit16u out[], int cap);
 std::string priv_ship_type_name(Bit16u obj);
 std::string priv_ship_appearance_name(Bit16u obj);
 std::string priv_ship_cast_name(Bit16u obj);
+bool priv_hostile_cast(const std::string &cast);           // a cast the rigs' pilots take for hostile (pirates, Kilrathi, Retros, hunters)
 void priv_ship_pos(Bit16u obj, Bit32s pos[3]);
 void priv_ship_matrix(Bit16u obj, Bit32s m[9]);
 bool priv_ship_is_alive(Bit16u obj);
