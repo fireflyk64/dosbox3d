@@ -482,6 +482,7 @@ a run past 255: 0, then the rest − 256; past 511: 0, 0, the rest − 512</pre>
 <h2 id="conclusion"><span class="n">16</span>Conclusion</h2>
 
 <p>In conclusion, the majority of the work was accomplished by adding the initial <a href="https://fireflyk64.github.io/wcmulti">multiplayer to Wing Commander</a>. Adding it to TIE Fighter proved that it was a repeatable pattern that could be applied to virtually any DOS game. Lobbylink continues to be an excellent, protocol-independent way to set up peer-to-peer links. I was worried that TIE Fighter's more crowded missions and precise aiming would be a poor fit for a loosely synced design where state is sent between peers repeatedly, but instead a simple design worked well. It's still very likely that, during the modem era, the best design for X-Wing vs TIE Fighter was the path its developers chose, sending inputs and keeping the simulations in lockstep, but in the current era of the Internet, it seems possible to sync craft of interest at high enough rates to make a game like TIE Fighter playable across the net.</p>
+<p>The source code for the emulator and its multiplayer layer is on GitHub: <a href="https://github.com/danielrh/wcmulti">github.com/danielrh/wcmulti</a>.</p>
 
 </main>
 <footer>Addresses are those of TIE95 (the GOG build of <code>Z_TIE__.EXE</code>); they come from OpenTIE and were checked against the program. The pictures are frames from two-player flights.</footer>
