@@ -116,6 +116,45 @@ if ((process.env.P2 || "keys") === "keys") {
   console.log(`${stamp()} the second pad's stick left: left game ${d1.toFixed(0)} degrees, right ${d2.toFixed(0)}`);
   check(d2 > 20 && d1 < 8, "the second controller turns the right game only");
 }
+// fire: left Ctrl the right pilot's, Enter the left pilot's (Space the left's by default); each game's own shots, from
+// its session's every-5-s line ("shots made M sent S": S its own so far)
+const sent = (who) => { const l = logs.filter((x) => x.startsWith(`[${who}] `) && / sent (\d+), drawn/.test(x)).pop(); return l ? Number(l.match(/ sent (\d+), drawn/)[1]) : 0; };
+for (const [key, who, other] of [["ControlLeft", "P2", "P1"], ["Enter", "P1", "P2"]]) {
+  const s0 = { P1: sent("P1"), P2: sent("P2") };
+  await page.keyboard.down(key); await sleep(3000); await page.keyboard.up(key); await sleep(6000);
+  const got = sent(who) - s0[who], stray = sent(other) - s0[other];
+  console.log(`${stamp()} ${key} held 3 s: ${who} sent ${got} shots, ${other} ${stray}`);
+  check(got > 5 && stray === 0, `${key} fires the ${who === "P1" ? "left" : "right"} game only`);
+}
+// P: both games paused (neither turns nor flies on), P again: both go on
+{
+  const at = (who) => { const l = logs.filter((x) => x.startsWith(`[${who}] `) && /Terminal Velocity: [0-9.]+s: \d+ frames, flying.* player at /.test(x)).pop() || ""; return (l.match(/player at (-?\d+) (-?\d+) (-?\d+)/) || []).slice(1).join(","); };
+  // (held a moment, as a hand does: the game looks at its key table once a frame)
+  const pressP = async () => { await page.keyboard.down("KeyP"); await sleep(150); await page.keyboard.up("KeyP"); };
+  await pressP(); await sleep(2500);
+  const a1 = at("P1"), b1 = at("P2");
+  await sleep(3000);
+  const paused = at("P1") === a1 && at("P2") === b1;
+  await pressP(); await sleep(3000);
+  const going = at("P1") !== a1 && at("P2") !== b1;
+  check(paused && going, `P pauses both games (${paused ? "both held" : "not both held"}) and P again lets both go on (${going ? "both moving" : "not both moving"})`);
+}
+// the right pilot on the mouse: its cursor right of the middle turns the right game only, the middle again stops it
+if (process.env.P2 === "mouse") {
+  const box = await (await page.$("#splitB")).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await settle();
+  h1 = heading("P1"); h2 = heading("P2");
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2, { steps: 5 });
+  await sleep(2500);
+  d1 = turn(h1, heading("P1")); d2 = turn(h2, heading("P2"));
+  console.log(`${stamp()} the cursor right of the middle: left game ${d1.toFixed(0)} degrees, right ${d2.toFixed(0)}`);
+  check(d2 > 10 && d1 < 8, "the right pilot flies towards its cursor, the left game untouched");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
+  await settle();
+  h2 = heading("P2"); await sleep(3000); d2 = turn(h2, heading("P2"));
+  check(d2 < 8, `the cursor at the middle: the right game flies straight (${d2.toFixed(0)} degrees)`);
+}
 await page.screenshot({ path: path.join(shotDir, "split-view.png") });
 // each game's frames a second (its every-second lines: emulated seconds) over its last 20, the fewest, and how much of
 // real time each game's emulator kept up with (the page's speed line, when it says one)

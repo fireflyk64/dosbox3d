@@ -109,6 +109,11 @@ STYLE = """
   body.splitpilot #quick { visibility: hidden; }
   body.splitpilot #screen { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 50; background: #000; }
   body.splitpilot #canvas { width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; outline: none; }
+  /* the right pilot's cursor (web/wc.js splitCursor): a crosshair it flies towards, a dot where the middle is */
+  #splitCursor, #splitCentre { position: absolute; pointer-events: none; transform: translate(-50%, -50%); z-index: 5; }
+  #splitCursor svg { display: block; filter: drop-shadow(0 0 2px #000); }
+  #splitCentre { width: 6px; height: 6px; border-radius: 50%; border: 1px solid rgba(125, 255, 160, .6); }
+  body.splitpilot #canvas { cursor: none; }
   #qLow { width: 16px; height: 16px; margin: 0; accent-color: var(--green); cursor: pointer; }
   #qState { min-height: 1.5em; color: var(--green); font-size: 14px; }
   #qState[data-state="error"] { color: var(--red); }
@@ -167,7 +172,10 @@ def panel(p):
                  'role="menuitem" title="The two of you alone: a room nobody else can join">Play split screen offline'
                  '</button></span></span>'
                  '\n      <label id="qP2Label" title="How the right pilot flies">Right pilot: <select id="qP2">'
-                 '<option value="mouse">mouse</option><option value="keys">W A S D or a 2nd controller</option></select></label>')
+                 '<option value="mouse">mouse</option><option value="keys">W A S D or a 2nd controller</option></select></label>'
+                 '\n      <label id="qSpaceLabel" title="Which pilot Space fires for (the left pilot also fires with Enter, keypad 0 '
+                 'or right Ctrl; the right pilot with left Ctrl)">Space fires: <select id="qSpace"><option value="left">left pilot'
+                 '</option><option value="right">right pilot</option></select></label>')
     drop = ""
     if p["full"]:
         drop = f"""

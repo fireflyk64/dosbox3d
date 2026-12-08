@@ -48,6 +48,9 @@ const SPLIT_PILOT = QUICK === "tv" ? Number(query.get("splitpilot")) || 0 : 0;
 const SPLIT_LOCAL = SPLIT_PILOT > 0 && query.get("splitnet") === "local";
 const SPLIT_P2 = query.get("p2") === "keys" ? "keys" : "mouse";
 const SPLIT_CODE = "TV-SPLIT";
+// (the right pilot on the mouse: a cursor it flies towards -- the game's own joystick on the game port, the cursor's
+// place the stick's: splitCursor)
+const SPLIT_CURSOR = SPLIT_PILOT === 2 && SPLIT_P2 === "mouse";
 // (the two frames share their tab's sessionStorage: each its own room token, its own controller)
 const SPLIT_TAG = SPLIT_PILOT ? "#" + SPLIT_PILOT : "";
 if (SPLIT_PILOT) document.body.classList.add("splitpilot");
@@ -3051,7 +3054,7 @@ async function start(fromGesture) {
   // A pad picked "built in" is the game port's joystick, which the game
   // looks for once, when it starts: the port goes into this launch's
   // configuration or into none (see below).
-  joystickPort = controls.builtIn();
+  joystickPort = controls.builtIn() || SPLIT_CURSOR;
   emulatorStarted = true;
   // (The pilot stays in the public lobby while flying: flightOver.)  A room
   // with a seat free is advertised there as the flight begins (the user,
@@ -3213,7 +3216,7 @@ async function start(fromGesture) {
     if (gameInfo() && gameInfo().prepare) {
       try {
         const said = gameInfo().prepare(Module.FS, GAME_ROOT, { joystick: joystickPort, lowDetail: isTv() && tvLowDetail(),
-          mouse: SPLIT_PILOT ? SPLIT_PILOT === 2 && SPLIT_P2 === "mouse" : undefined });
+          mouse: SPLIT_PILOT ? false : undefined });
         if (said) log(said);
       } catch (e) {
         log(`preparing ${source.game.title}'s settings: ${e.message || e}`);
@@ -3645,7 +3648,7 @@ const controls = initControls({
          title: "The game's own keyboard: while Space, Tab or any other key is held, a turn goes on after its arrow is let go" }]
     : null),
   pickNone: (v) => { if (isPriv()) setPrivPointer(v === "none-game" ? "game" : "ring"); else if (isWc1()) setWc1Keys(v === "none-original" ? "original" : "steady"); },
-  joystickPort: () => (running ? joystickPort : null),
+  joystickPort: () => (running && !SPLIT_CURSOR ? joystickPort : null),   // (the split screen's cursor drives the port itself)
   log,
 });
 
@@ -3783,9 +3786,14 @@ async function quickPlay() {
 // mouse when its pilot flies by it.  Online (Play split screen): pilot 1 hosts a room of the lobby server as Play
 // would, and pilot 2 joins it by its code -- two seats, others welcome.  Offline (its arrow's menu): the two frames'
 // own room, no server at all.
-const SPLIT_RIGHT = { KeyW: "up", KeyS: "down", KeyA: "left", KeyD: "right", KeyQ: "home", KeyE: "pageup", ShiftLeft: "space",
+const SPLIT_RIGHT = { KeyW: "up", KeyS: "down", KeyA: "left", KeyD: "right", KeyQ: "home", KeyE: "pageup", ControlLeft: "space",
                       Tab: "leftalt", KeyT: "a", KeyG: "z" };
-const SPLIT_LEFT = { KeyY: "leftalt", Equal: "a", Minus: "z" };
+const SPLIT_LEFT = { KeyY: "leftalt", Equal: "a", Minus: "z", Enter: "space", NumpadEnter: "space", Numpad0: "space", ControlRight: "space" };
+// (to both games: a question either asks -- "Quit Game (Y/N)" and the rest read the typed letter -- answered whichever
+// asks, Esc and the pause key P in both; Y is the left pilot's afterburner too)
+const SPLIT_BOTH = { KeyY: "y", KeyN: "n", Escape: "esc", KeyP: "p" };
+const SPACE_KEY = "wcTvSplitSpace";      // (who Space fires for: "left" the default, or "right"; kept in this browser)
+const spaceFor = () => { try { return localStorage.getItem(SPACE_KEY) === "right" ? "right" : "left"; } catch (e) { return "left"; } };
 // (KeyboardEvent.code -> the emulator's key name, gamepad.js's KEY)
 function splitKeyName(code) {
   if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
@@ -3801,7 +3809,7 @@ function splitKeyName(code) {
            NumpadSubtract: "kpminus", NumpadMultiply: "kpmultiply", NumpadDivide: "kpdivide", NumpadEnter: "kpenter",
            NumpadDecimal: "kpperiod" }[code] || null;
 }
-let splitView = null;           // { el, a, b, local, held: Map(code -> { frame, name }), count: Map(frame:name -> n) }
+let splitView = null;           // { el, a, b, local, space, held: Map(code -> [{ frame, name }]), count: Map(frame:name -> n) }
 function splitSend(frame, name, down) {
   let ok = false;
   try { const M = frame.contentWindow.DOSBox; if (M && M._wc_web_key && KEY[name]) { M._wc_web_key(KEY[name], down ? 1 : 0); ok = true; } } catch (e) { /* not there yet */ }
@@ -3816,19 +3824,28 @@ function splitKey(code, down, repeat) {
     const h = held.get(code);
     if (!h) return;
     held.delete(code);
-    const k = slot(h.frame, h.name), n = (v.count.get(k) || 1) - 1;
-    if (n > 0) v.count.set(k, n); else { v.count.delete(k); splitSend(h.frame, h.name, false); }
+    for (const x of h) {
+      const k = slot(x.frame, x.name), n = (v.count.get(k) || 1) - 1;
+      if (n > 0) v.count.set(k, n); else { v.count.delete(k); splitSend(x.frame, x.name, false); }
+    }
     return;
   }
   if (held.has(code)) return;
   if (code === "KeyR") { try { v.b.contentWindow.DOSBox?._wc_web_tv_next_weapon?.(); } catch (e) { /* not there yet */ } return; }
-  const right = SPLIT_RIGHT[code];
-  const frame = right ? v.b : v.a, name = right || SPLIT_LEFT[code] || splitKeyName(code);
-  if (!name) return;
-  held.set(code, { frame, name });
-  const k = slot(frame, name), n = (v.count.get(k) || 0) + 1;
-  v.count.set(k, n);
-  if (n === 1) splitSend(frame, name, true);
+  const press = (frame, name) => {
+    const k = slot(frame, name), n = (v.count.get(k) || 0) + 1;
+    v.count.set(k, n);
+    if (n === 1) splitSend(frame, name, true);
+  };
+  const sends = [];
+  if (SPLIT_BOTH[code]) { sends.push({ frame: v.a, name: SPLIT_BOTH[code] }, { frame: v.b, name: SPLIT_BOTH[code] }); }
+  if (code === "Space") sends.push({ frame: v.space === "right" ? v.b : v.a, name: "space" });
+  else if (SPLIT_RIGHT[code]) sends.push({ frame: v.b, name: SPLIT_RIGHT[code] });
+  else if (SPLIT_LEFT[code]) sends.push({ frame: v.a, name: SPLIT_LEFT[code] });
+  else if (!SPLIT_BOTH[code] && splitKeyName(code)) sends.push({ frame: v.a, name: splitKeyName(code) });
+  if (!sends.length) return;
+  held.set(code, sends);
+  for (const x of sends) press(x.frame, x.name);
 }
 function splitReleaseAll() {
   const v = splitView;
@@ -3850,11 +3867,12 @@ function openSplitView(local) {
   const src = (n, cs) => { const q = new URLSearchParams(base); q.set("splitpilot", String(n)); q.set("callsign", cs); return location.pathname + "?" + q; };
   const el = document.createElement("div");
   el.id = "splitView";
-  const keysLeft = "arrows, Space fire, Alt or Y burn, = - speed, Home PgUp roll, 1-7 weapons";
-  const keysRight = p2 === "mouse" ? "mouse steers, left fires, right burns, middle: click next weapon, drag speed; W A S D too"
-    : "W A S D, Q E roll, Shift fire, Tab burn, T G speed, R next weapon, or a 2nd controller";
+  const space = spaceFor();
+  const keysLeft = `arrows, ${space === "left" ? "Space, " : ""}Enter or keypad 0 fire, Alt or Y burn, = - speed, Home PgUp roll, 1-7 weapons`;
+  const keysRight = p2 === "mouse" ? "flies to the cursor: left button fires, right burns, wheel speed, middle next weapon"
+    : `W A S D, Q E roll, ${space === "right" ? "Space or " : ""}left Ctrl fire, Tab burn, T G speed, R next weapon, or a 2nd controller`;
   el.innerHTML = `<div id="splitBar"><span><b>${esc(name)}</b>: ${esc(keysLeft)}</span><span><b>${esc(name.slice(0, 9))} 2</b>: ${esc(keysRight)}</span>` +
-    `<span id="splitState">${local ? "offline: the two of you" : "online: others can join"}</span>` +
+    `<span>Both: Esc, P pause, Y N</span><span id="splitState">${local ? "offline: the two of you" : "online: others can join"}</span>` +
     `<button type="button" class="secondary" id="splitFull">Full screen</button><button type="button" class="secondary" id="splitLeave">Leave</button></div>` +
     `<div id="splitPair"><iframe id="splitA" title="Left pilot" allow="gamepad; fullscreen; autoplay"></iframe>` +
     `<iframe id="splitB" title="Right pilot" allow="gamepad; fullscreen; autoplay; pointer-lock"></iframe></div>`;
@@ -3864,7 +3882,7 @@ function openSplitView(local) {
   // (the left pilot is the keyboard's: its game never takes the mouse; the right one takes it when its pilot flies by it)
   a.style.pointerEvents = "none";
   if (p2 !== "mouse") b.style.pointerEvents = "none";
-  splitView = { el, a, b, local, held: new Map(), count: new Map(), ready: new Set() };
+  splitView = { el, a, b, local, space, held: new Map(), count: new Map(), ready: new Set() };
   a.src = src(1, name.slice(0, 11));
   b.src = src(2, `${name.slice(0, 9)} 2`);
   el.querySelector("#splitFull").addEventListener("click", () => { (el.requestFullscreen || el.webkitRequestFullscreen).call(el); el.focus(); });
@@ -4005,26 +4023,93 @@ if (SPLIT_PILOT) {
     e.preventDefault(); e.stopImmediatePropagation();
     try { window.parent.tvSplitKey(e.code, type === "keydown", e.repeat); } catch (err) { /* the parent gone */ }
   }, true);
-  // (the right pilot on the mouse: its middle button the next weapon on a click, the speed when dragged up or down --
-  // a tap of the game's speed key, A or Z, each 6 counts of the drag; the drag does not steer)
-  if (SPLIT_PILOT === 2 && SPLIT_P2 === "mouse") {
-    let mid = false, moved = false, acc = 0;
-    const tap = (name) => { const M = window.DOSBox; if (!M || !M._wc_web_key) return; M._wc_web_key(KEY[name], 1); setTimeout(() => M._wc_web_key(KEY[name], 0), 35); };
-    window.addEventListener("mousedown", (e) => { if (e.button !== 1) return; e.preventDefault(); e.stopImmediatePropagation(); mid = true; moved = false; acc = 0; }, true);
-    window.addEventListener("mouseup", (e) => {
-      if (e.button !== 1) return;
-      e.preventDefault(); e.stopImmediatePropagation();
-      if (mid && !moved) window.DOSBox?._wc_web_tv_next_weapon?.();
-      mid = false;
-    }, true);
-    window.addEventListener("mousemove", (e) => {
-      if (!mid) return;
+  if (SPLIT_CURSOR) splitCursor();
+}
+
+// The right pilot's cursor (the user: "can we make a cursor like in wing commander and it flies to the cursor", "the
+// mouse to always go towards the cursor without flipping control"): a crosshair over its picture that the mouse moves
+// (its movement while the picture holds the pointer, else the pointer's own place), and the ship turns towards it --
+// the game's own joystick on the game port (VOX.INI joystickActive 2, as a built-in pad), the stick as far over as the
+// cursor is from the picture's middle (all the way at 70% of the way to the edge, nothing within 4% of the middle):
+// above the middle the nose comes up, right of it the ship turns right.  Its left button fires (the stick's button 1),
+// its right the afterburner (button 2), its wheel the speed (the game's A and Z), its middle button the next weapon.
+function splitCursor() {
+  const FULL = 0.7, DEAD = 0.04, SENS = 1.6;
+  let cx = 0, cy = 0, buttons = 0, lastAt = 0, portAt = 0;
+  const ring = document.createElement("div");
+  ring.id = "splitCursor";
+  ring.innerHTML = '<svg viewBox="-20 -20 40 40" width="34" height="34"><circle r="9" fill="none" stroke="#7dffa0" stroke-width="2"/>' +
+    '<path d="M-17 0h7M10 0h7M0 -17v7M0 10v7" stroke="#7dffa0" stroke-width="2"/></svg>';
+  const centre = document.createElement("div");
+  centre.id = "splitCentre";
+  $("screen").append(ring, centre);
+  const canvas = $("canvas");
+  // (the picture as shown: the canvas's box with its picture fitted in it, object-fit contain)
+  const picture = () => {
+    const r = canvas.getBoundingClientRect(), sr = $("screen").getBoundingClientRect();
+    const aspect = (canvas.width || 640) / (canvas.height || 400);
+    let w = r.width, h = r.height;
+    if (w / h > aspect) w = h * aspect; else h = w / aspect;
+    return { x: r.left - sr.left + (r.width - w) / 2, y: r.top - sr.top + (r.height - h) / 2, w, h };
+  };
+  const clamp1 = (v) => (v < -1 ? -1 : v > 1 ? 1 : v);
+  const tap = (name) => { const M = window.DOSBox; if (!M || !M._wc_web_key) return; M._wc_web_key(KEY[name], 1); setTimeout(() => M._wc_web_key(KEY[name], 0), 35); };
+  let mid = false, moved = false, acc = 0;
+  window.addEventListener("mousemove", (e) => {
+    if (mid) {
+      // (the middle button held: dragged up or down, the speed; the cursor stays)
       e.stopImmediatePropagation();
       acc += e.movementY || 0;
       while (Math.abs(acc) >= 6) { moved = true; const up = acc < 0; acc += up ? 6 : -6; tap(up ? "a" : "z"); }
-    }, true);
-    window.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); }, true);
-  }
+      return;
+    }
+    const p = picture();
+    if (document.pointerLockElement) {
+      cx = clamp1(cx + (e.movementX || 0) * SENS / (p.w / 2));
+      cy = clamp1(cy + (e.movementY || 0) * SENS / (p.h / 2));
+    } else {
+      const sr = $("screen").getBoundingClientRect();
+      cx = clamp1((e.clientX - sr.left - p.x - p.w / 2) / (p.w / 2));
+      cy = clamp1((e.clientY - sr.top - p.y - p.h / 2) / (p.h / 2));
+    }
+  }, true);
+  window.addEventListener("mousedown", (e) => {
+    if (e.button === 1) { e.preventDefault(); e.stopImmediatePropagation(); mid = true; moved = false; acc = 0; return; }
+    if (e.button === 0) buttons |= 1;
+    if (e.button === 2) buttons |= 2;
+  }, true);
+  window.addEventListener("mouseup", (e) => {
+    if (e.button === 1) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (mid && !moved) window.DOSBox?._wc_web_tv_next_weapon?.();
+      mid = false;
+      return;
+    }
+    if (e.button === 0) buttons &= ~1;
+    if (e.button === 2) buttons &= ~2;
+  }, true);
+  window.addEventListener("wheel", (e) => { e.preventDefault(); tap(e.deltaY < 0 ? "a" : "z"); }, { capture: true, passive: false });
+  window.addEventListener("contextmenu", (e) => e.preventDefault(), true);
+  window.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); }, true);
+  window.addEventListener("blur", () => { buttons = 0; mid = false; });
+  const frame = (now) => {
+    requestAnimationFrame(frame);
+    const p = picture();
+    ring.style.left = `${p.x + (cx + 1) / 2 * p.w}px`;
+    ring.style.top = `${p.y + (cy + 1) / 2 * p.h}px`;
+    centre.style.left = `${p.x + p.w / 2}px`;
+    centre.style.top = `${p.y + p.h / 2}px`;
+    ring.hidden = centre.hidden = !running;
+    const M = running && window.DOSBox;
+    if (!M || !M._wc_web_joy || !M._wc_web_joystick) return;
+    if (now - portAt > 2000) { M._wc_web_joystick(1); portAt = now; }
+    // (the stick: past the dead middle, all the way at FULL; up the screen the nose up -- the port's y is "back")
+    const len = Math.hypot(cx, cy), k = len <= DEAD ? 0 : Math.min(1, (len - DEAD) / (FULL - DEAD)) / Math.max(len, 1e-6);
+    const jx = clamp1(cx * k), jy = clamp1(-cy * k);
+    if (now - lastAt > 15) { M._wc_web_joy(jx, jy, buttons); lastAt = now; }
+  };
+  requestAnimationFrame(frame);
+  log("split screen: the right pilot flies to its cursor (the game's joystick)");
 }
 
 // A host alone: an open room of this game that is better to be in (above), moved into
@@ -4101,7 +4186,11 @@ if (QUICK) {
   // into the browser bar--it's not ready yet")
   // (and never on a phone or a tablet, ?split or not -- the user: "hide this mode on mobile which could otherwise be very
   // confusing": one screen, no keyboard)
-  if ($("qSplit") && (!query.has("split") || PHONE)) { $("qSplitGroup").style.display = "none"; $("qP2Label").style.display = "none"; }
+  if ($("qSplit") && (!query.has("split") || PHONE)) { for (const id of ["qSplitGroup", "qP2Label", "qSpaceLabel"]) if ($(id)) $(id).style.display = "none"; }
+  if ($("qSpace")) {
+    $("qSpace").value = spaceFor();
+    $("qSpace").addEventListener("change", () => { try { localStorage.setItem(SPACE_KEY, $("qSpace").value); } catch (e) { /* this run only */ } });
+  }
   if ($("qSplit")) {
     $("qSplit").addEventListener("click", () => openSplitView(false));
     const menu = $("qSplitMenu"), more = $("qSplitMore");

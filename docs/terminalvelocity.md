@@ -586,13 +586,23 @@ other's: no state shared or swapped.
   "it works on a completely isolated computer static file serving only", "that way if pqrstuvw.xyz is down the
   splitscreen works").  The two frames share their tab's sessionStorage: each keeps its own room token and its own
   controller (`#1`, `#2`).
-* **The keyboard** is the parent's to share out, wherever the focus is (a frame hands its keys up): the right pilot's W A S
-  D, Q E, Shift, Tab, T G to the right game as its arrows, Home PgUp, Space, Alt, A Z (R: its next weapon with ammunition,
-  `wc_web_tv_next_weapon`); Y, = and - to the left game as Alt, A and Z; every other key to the left game.  A key comes
-  back up in the game it went down in; every key is let go when the page loses the focus.
+* **The keyboard** is the parent's to share out, wherever the focus is (a frame hands its keys up).  The right pilot: W A
+  S D, Q E roll, left Ctrl fire, Tab afterburner, T G speed, R the next weapon with ammunition (`wc_web_tv_next_weapon`),
+  to the right game as its arrows, Home PgUp, Space, Alt, A Z.  The left pilot: every other key as itself, Enter, keypad
+  Enter, keypad 0 and right Ctrl fire, Y a second afterburner key, = - speed (A is the right pilot's).  Space fires for
+  the left pilot or the right, the page's "Space fires" (kept in the browser).  To both games: Y and N (a game's "(Y/N)"
+  question reads the typed letter: answered whichever asks), Esc, and P (the pause).  A key comes back up in the game(s)
+  it went down in; every key is let go when the page loses the focus.  (Shift fired the right pilot's guns at first: the
+  user saw "a single shot...then a huge burst" -- not seen headless, where Shift and Space fired alike -- and asked for
+  Ctrl.)
 * **Controllers**: each game reads its own (the first pad the left pilot's, the second the right's; one pad alone the
-  right pilot's when it flies by keys and pad).  **The mouse** is the right game's when its pilot flies by it (VOX.INI
-  mouseControl 1): left fires, right the afterburner, the middle button a click the next weapon and a drag the speed.
+  right pilot's when it flies by keys and pad).  **The mouse** (the right pilot's, the page's default): a cursor it flies
+  towards, as Wing Commander's (the user: "it flies to the cursor", "always go towards the cursor without flipping
+  control") -- a crosshair over its picture that the mouse moves, and the game's own joystick on the game port (VOX.INI
+  joystickActive 2, as a built-in pad) set from it every frame: the stick as far over as the cursor is from the middle
+  (all the way at 70% of the way to the edge, nothing within 4%), the nose up when it is above, `splitCursor`.  Its left
+  button fires (the stick's button 1), its right the afterburner (button 2), its wheel the speed, its middle button the
+  next weapon (a drag up or down: the speed).
 * Test: `scripts/web-tv-split.mjs` (`MJS=web-tv-split.mjs GAME=tv scripts/web-quick.sh`; `OFFLINE=1` with a lobby
   address that is not there; `SECOND=1` a third page joins): both fly, each key in one game only, none stuck, the
   second pad the right game's; each game's frames a second and its pictures as shown.  Measured (headless, this box):
