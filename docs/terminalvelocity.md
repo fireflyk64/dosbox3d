@@ -73,7 +73,14 @@ maximum"): the sky's texture (`skyTextureFlag` 1), Image Quality Pentium (`persp
 (`airShadowFlag` 2), Texture High Detail (`textureResolution` 1: 12 MB free wanted, the machine has `memsize=32`),
 but Debris Normal (`partsFlag` 1; Overkill, 2, until 2026-11-16, the user: "can you set debris to be normal but
 keep shadows max", "max debris looks bad") -- read from the options menu's code (0x31130: [0x64CE4], [0x64D54], [0x64D0C],
-[0x64DDC]) and the settings writer's.  Their cost in flight is small: a dogfight with a wingman at 60,000 cycles 20.1
+[0x64DDC]) and the settings writer's.  **Low detail** (the one-game page /tv's box, the user, 2026-12-07: "the lag was ok and got horrible
+later ... a low detail mode that turns down shadows to basic and turns off debris", "whatever the current res is--but
+other settings can go down", "ideally the spawn count cap goes down if the host is low res mode"): Shadows 486 and Debris
+Off, in VOX.INI at the launch (WCTVLOW=1) and in flight written at a frame's top into the two settings the game reads
+every frame (tvsig's `detail_menu` window, the options menu's labels: `shadows` [0x64D54] / registered [0x64DC0],
+`debris` [0x64DDC] / [0x64E48]); unchecked, the page's Shadows Pentium and Debris Normal again.  The picture's size is
+kept.  The reinforcing game on it (a group's lowest seat) reinforces as for half its pilots, rounded up.  The page calls
+`wc_web_tv_low_detail(on)`; the rigs `!tvlow=1|0`.  Their cost in flight is small: a dogfight with a wingman at 60,000 cycles 20.1
 frames a second against 20.6 with the shareware's own settings; the briefing's 3D slides step more slowly.  The
 picture is really 640 wide: the game draws 640 x 240 (its own 640 x 480 breaks its terrain), each row shown twice
 (measured on a frame: 12 of 320 column pairs alike, all 240 row pairs).  No fog or view-distance setting exists in

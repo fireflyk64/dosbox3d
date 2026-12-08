@@ -74,6 +74,15 @@ double g_paceFps = -1;
 Bit32u g_paceStub = 0;          // the idle (linear; 0: no cap)
 double g_paceLast = 0, g_paceUntil = 0;
 bool g_paceResume = false;      // the frame top next reached is the idle's way back
+// The page's Low detail (the user, 2026-12-07: "the lag was ok and got horrible later ... a low detail mode that turns
+// down shadows to basic and turns off debris ... he can't change it in game without leaving"): Shadows 486 (the flat
+// one: no mask drawn per craft) and Debris Off, written into the settings the game reads every frame (VOX.INI's
+// airShadowFlag and partsFlag, in memory) at a frame's top; off again, the page's own launch settings (Shadows Pentium,
+// Debris Normal).  The 2026-11-16 crowd rig: both lowered 76 / 71 frames a game second against the best's 52 / 51.
+// The picture's size is not touched (the user: "whatever the current res is--but other settings can go down").  The
+// reinforcing game on Low detail also adds fewer craft (below, at the reinforcements' cap).
+int g_lowWanted = 0;            // the page's: 1 low, 0 not
+int g_lowApplied = -1;          // what was last written since the program was found (-1: nothing yet)
 unsigned g_paceIdles = 0;
 double g_paceIdleMs = 0;
 
@@ -492,6 +501,15 @@ void tv_tick() {
         return;
     }
     g_found = true;
+    g_lowApplied = -1;
+    {   // (the page's Low detail at the launch, WCTVLOW=1: VOX.INI already has it; the reinforcements' share below too)
+        static bool once = false;
+        if (!once) {
+            once = true;
+            const char *low = getenv("WCTVLOW");
+            if (low && low[0] == '1') g_lowWanted = 1;
+        }
+    }
     if (g_quick) quick_flags_off();     // (the title's cinematic and demos too, if not yet begun)
     g_frames = g_framesReported = 0;
     g_nextReportMs = now + 1000;
@@ -604,6 +622,26 @@ bool quick_hook(Bit32u eip) {
 
 }  // namespace
 
+// (at a frame's top: the page's Low detail, if it changed; a launch with it off leaves the game's own settings alone)
+static void detail_frame() {
+    if (g_lowApplied == g_lowWanted) return;
+    const Bit32u sh = g_data[D_SHADOWS], deb = g_data[D_DEBRIS];
+    if (!sh || !deb) return;
+    if (g_lowWanted) {
+        if (tv_r32(sh) > 1) tv_w32(sh, 1);
+        tv_w32(deb, 0);
+    } else if (g_lowApplied == 1) {
+        tv_w32(sh, 2);
+        tv_w32(deb, 1);
+    }
+    if (g_lowApplied >= 0 || g_lowWanted)
+        wclog(1, "Terminal Velocity: %s: shadows %u, debris %u", g_lowWanted ? "low detail" : "the page's detail again",
+              (unsigned)tv_r32(sh), (unsigned)tv_r32(deb));
+    g_lowApplied = g_lowWanted;
+}
+
+void tv_set_low_detail(bool on) { g_lowWanted = on ? 1 : 0; }
+
 void tv_check_hooks(Bit32u eip) {
     if (!g_found) {
         return;
@@ -631,6 +669,7 @@ void tv_check_hooks(Bit32u eip) {
         tv_pilot_frame();
         tv_session_frame();
         tv_span_map_frame();
+        detail_frame();
         if (!call_next(TV_AT_FRAME, eip)) pace_frame();
     } else if (eip == g_places[P_DRAW]) {
         if (call_returned(eip)) {
@@ -669,7 +708,11 @@ void tv_check_hooks(Bit32u eip) {
         // Reinforcements for a group of pilots flying together (one game reinforces them all): its cap on the awake
         // hostiles and its clock both times the pilots -- the hostiles counted shared among them, the clock wound for
         // each of them.
-        const int n = g_saved.active ? 1 : tv_session_reinforce_pilots();
+        int n = g_saved.active ? 1 : tv_session_reinforce_pilots();
+        // (the reinforcing game on Low detail -- the group's lowest seat -- makes fewer: as for half its pilots, rounded
+        // up; two pilots then as one.  The user, 2026-12-07: "ideally the spawn count cap goes down if the host is low
+        // res mode")
+        if (g_lowWanted && n > 1) n = (n + 1) / 2;
         if (n > 1 && eip == g_places[P_REINFORCE_CAP]) {
             const Bit32u awake = tv_r32(g_data[D_AWAKE_HOSTILES]);
             tv_w32(g_data[D_AWAKE_HOSTILES], (awake + (Bit32u)n - 1) / (Bit32u)n);
@@ -906,6 +949,12 @@ Bit32u tv_data(int id) { return g_found && id >= 0 && id < D_COUNT ? g_data[id] 
 
 bool tv_script_item(const std::string &item, double t) {
     if (tv_pilot_item(item, t)) {
+        return true;
+    }
+    if (item.compare(0, 7, "!tvlow=") == 0) {
+        // !tvlow=1|0: the page's Low detail button (wc_web_tv_low_detail), for the rigs
+        tv_set_low_detail(atoi(item.c_str() + 7) != 0);
+        wclog(1, "key script %.1fs: Terminal Velocity: low detail %s asked", t, atoi(item.c_str() + 7) ? "on" : "off");
         return true;
     }
     if (item.compare(0, 11, "!tvspanmap=") == 0) {

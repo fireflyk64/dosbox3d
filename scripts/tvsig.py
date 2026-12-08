@@ -62,6 +62,8 @@ ANCHORS = [
     ('play_menu', 0x31876, -0x14, 0x30, "the Play Game screen: New Game's handler (0x2E5A0) the choice"),
     ('new_game', 0x2E5A0, 0, 0x60, "New Game: the episode (0x2E140: its call +0x1C), its levels, the difficulty (0x2E370: +0x3C), the pilot's name and call sign (0x4B5C0: +0x45), then the campaign"),
     ('pilot_names', 0x4B697, 0, 0x45, "the pilot's screen: the name and the call sign typed, copied to the game's"),
+    # (the page's Low detail, flipped in flight: wcnet_tv.cpp's tv_set_low_detail)
+    ('detail_menu', 0x31182, 0, 0xA8, "the Graphics Options menu's labels: Shadows (Off, 486, Pentium) read, then Debris (Off, Normal, Overkill)"),
 ]
 
 # An anchor's other windows, from another program: anchor, the program (1: the registered GAME.EXE, the second
@@ -139,6 +141,8 @@ DATA = [
     ('episode_file', 'new_game', 0x2E5C5 - 0x2E5A0 + 1, "the episode's file name (its levels' list), New Game's"),
     ('pilot_name', 'pilot_names', 0x4B699 - 0x4B697 + 1, "the pilot's name (9 characters at most)"),
     ('pilot_callsign', 'pilot_names', 0x4B6BC - 0x4B697 + 1, "the pilot's call sign (9 characters at most)"),
+    ('shadows', 'detail_menu', 0x31183 - 0x31182, "VOX.INI's airShadowFlag: 0 off, 1 486 (a flat one), 2 Pentium (each craft's own shape: 0x1EA60 reads it every frame)"),
+    ('debris', 'detail_menu', 0x31223 - 0x31182, "VOX.INI's partsFlag: 0 off, 1 normal, 2 overkill (the debris' code reads it every frame)"),
 ]
 
 

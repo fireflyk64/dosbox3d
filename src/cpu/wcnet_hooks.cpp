@@ -2469,6 +2469,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_in_flight() {
 extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_tv_in_flight() {
     return wc::tv_found() && wc::tv_in_flight() ? 1 : 0;
 }
+// the one-game page /tv's Low detail button (wcnet_tv.cpp's tv_set_low_detail): 1 on, 0 off
+extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_tv_low_detail(int on) {
+    wc::tv_set_low_detail(on != 0);
+}
 // the page's keys and mouse buttons, into DOSBox's keyboard and mouse driver: every game's (RetroVega's too)
 static void web_keys_and_buttons() {
     while (g_webKeyTail != g_webKeyHead) {

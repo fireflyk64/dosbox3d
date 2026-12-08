@@ -40,6 +40,9 @@ PAGES = [
         "full": 'Have the full game? <a href="https://www.gog.com/en/game/terminal_velocity_boosted_edition" target="_blank" rel="noopener">Terminal Velocity</a> on GOG: drop its &ldquo;Legacy&rdquo; installer (<b>setup_terminal_velocity_1.2_&hellip;.exe</b>) here.',
         "keys": "<b>Keys:</b> arrows steer, <kbd>A</kbd>/<kbd>Z</kbd> speed, <kbd>Space</kbd> fires, <kbd>1</kbd>&ndash;<kbd>7</kbd> weapons, <kbd>Alt</kbd> afterburner, keypad <kbd>7</kbd>/<kbd>9</kbd> roll, <kbd>0</kbd> talk. A gamepad works too (the right stick rolls). On a phone: the pad steers, Fire shoots.",
         "making": ("../makingtv/", "How it works: making Terminal Velocity co-op"),
+        # (the user, 2026-12-07: "a low detail mode that turns down shadows to basic and turns off debris", "a checkbox
+        # that people can check before (or while) the game is running near fullscreen": web/wc.js's #qLow)
+        "low": True,
         "how": "Press Play: you join the pilots who are flying, in their level as it stands (their yellow brackets show where they are), or wait for one yourself; the first level starts as soon as two of you are in, under your call sign, or start now and the others join you. Anyone can leave: the others fly on.",
     },
     {
@@ -83,6 +86,8 @@ STYLE = """
   #qCallsign { width: 12em; font: inherit; font-size: 16px; padding: 8px 10px; }
   #qPlay { font-size: 20px; font-weight: 800; letter-spacing: .2em; padding: 10px 34px; text-transform: uppercase; }
   #qNow, #qFull { font-size: 13px; padding: 8px 14px; }
+  #qPlayRow #qLowLabel { flex: 0 0 auto; cursor: pointer; color: var(--green); }
+  #qLow { width: 16px; height: 16px; margin: 0; accent-color: var(--green); cursor: pointer; }
   #qState { min-height: 1.5em; color: var(--green); font-size: 14px; }
   #qState[data-state="error"] { color: var(--red); }
   #qPilots { color: var(--text); font-size: 13px; }
@@ -99,7 +104,7 @@ STYLE = """
   #qSource { font-size: 12px; color: var(--muted); }
   #qOptions select { font: inherit; font-size: 12px; padding: 2px 4px; }
   #qSource[data-state="error"] { color: var(--red); }
-  body.quick.flying #qPlayRow label, body.quick.flying #qPlay, body.quick.flying #qHow, body.quick.flying #qDrop, body.quick.flying #qCredit, body.quick.flying #qOptions { display: none; }
+  body.quick.flying #qPlayRow label:not(#qLowLabel), body.quick.flying #qPlay, body.quick.flying #qHow, body.quick.flying #qDrop, body.quick.flying #qCredit, body.quick.flying #qOptions { display: none; }
   @media (max-width: 600px) { #qMore, #qBtns { margin-left: 0; } #qPlay { flex: 1 1 100%; } #qCallsign { flex: 1; } #qPlayRow label { flex: 1 1 100%; } }
 """
 
@@ -122,6 +127,12 @@ def panel(p):
     middle = (f'\n    <div id="qPilots"></div>\n    <p id="qLinks"{hide}>{links}</p>'
               f'\n    <p class="hint" id="qHow"{hide}>{p["how"]}</p>')
 
+    low = ""
+    if p.get("low"):
+        low = ('\n      <label id="qLowLabel" title="Shadows 486 and no debris, for a slower computer: a crowded fight stays '
+               'smooth (the picture keeps its size). It can be switched in flight; a host on it also brings fewer extra '
+               'enemies for the group">'
+               '<input type="checkbox" id="qLow"> Low detail</label>')
     drop = ""
     if p["full"]:
         drop = f"""
@@ -140,7 +151,7 @@ def panel(p):
       <label for="qCallsign">Call sign <input type="text" id="qCallsign" maxlength="11" autocomplete="nickname" autocapitalize="characters" spellcheck="false"></label>
       <button type="button" id="qPlay" disabled>Play</button>
       <button type="button" class="secondary" id="qNow" hidden title="Start the game now; whoever comes joins you">Start now</button>
-      <button type="button" class="secondary" id="qFull" hidden>Full screen</button>
+      <button type="button" class="secondary" id="qFull" hidden>Full screen</button>{low}
     </div>
     <div id="qState" role="status">Loading&hellip;</div>{middle}
     <p class="hint" id="qKeys">{p['keys']}</p>{options}{drop}
