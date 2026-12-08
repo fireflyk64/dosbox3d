@@ -3810,15 +3810,28 @@ async function quickSplit(offline = false) {
     quickRender();
   }
 }
-// The right pilot's controller: a pad other than the page's own choice (the left pilot's), its stick and buttons
-// pressing the right pilot's keys (W A S D, Q E roll, Shift fire, Tab burn, T G speed, R next weapon).
+// The right pilot's controller: a pad other than the page's own choice (the left pilot's); with none chosen there, the
+// second pad (the first is the left pilot's, picked up by its first button press), or the only one.  It is claimed on
+// the page's controller channel as a pad in use elsewhere, so the page never picks it up for the left pilot.  Its stick
+// and buttons press the right pilot's keys (W A S D, Q E roll, Shift fire, Tab burn, T G speed, R next weapon).
 const tvSplitPadHeld = new Set();
+let tvSplitPadKey = "", tvSplitClaimAt = 0, tvSplitChannel = null;
+try { tvSplitChannel = new BroadcastChannel("wcpad"); } catch (e) { /* no claims then */ }
 function tvSplitPad() {
   const M = running && tvSplit && window.DOSBox;
   const want = new Set();
   if (M && M._wc_web_key && navigator.getGamepads) {
     const mine = controls.choice ? String(controls.choice() || "").replace(/^joy\|/, "") : "";
-    const pad = [...navigator.getGamepads()].find((p) => p && p.connected && `${p.index}:${p.id}` !== mine);
+    const list = [...navigator.getGamepads()].filter((p) => p && p.connected).sort((a, b) => a.index - b.index);
+    const key = (p) => `${p.index}:${p.id}`;
+    let pad = list.find((p) => key(p) === tvSplitPadKey && key(p) !== mine) || null;
+    if (!pad) {
+      const others = list.filter((p) => key(p) !== mine);
+      pad = mine && mine !== "none" ? others[0] || null : (others.length > 1 ? others[1] : others[0] || null);
+      const k = pad ? key(pad) : "";
+      if (k !== tvSplitPadKey) { tvSplitPadKey = k; if (k) log(`split screen: the right pilot's controller is ${pad.id}`); }
+    }
+    if (pad && tvSplitChannel && Date.now() - tvSplitClaimAt > 2000) { tvSplitChannel.postMessage({ t: "claim", key: tvSplitPadKey }); tvSplitClaimAt = Date.now(); }
     if (pad) {
       const b = (i) => !!(pad.buttons[i] && (pad.buttons[i].pressed || pad.buttons[i].value > 0.5));
       const ax = (i) => pad.axes[i] || 0;

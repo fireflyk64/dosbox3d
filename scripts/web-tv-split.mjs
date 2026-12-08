@@ -1,6 +1,7 @@
 // Terminal Velocity split screen on its one-game page (/tv, scripts/make-quick-pages.py; src/cpu/wcnet_tv_split.cpp):
 // one browser page, Play split screen pressed, the right pilot on "W A S D or a 2nd controller".  Two mock standard pads:
-// the page's own choice flies the left pilot, the other the right (web/wc.js tvSplitPad).  The right pilot's pad holds
+// the first flies the left pilot (the page's choice, picked up by its first button press), the second the right
+// (web/wc.js tvSplitPad).  The right pilot's pad holds
 // its stick left for 3 s: the right pilot turns, the left flies on straight.  Both halves drawn.  Ends "TV SPLIT OK".
 //
 // Play split screen is online by default (a room as Play finds or makes one, flown at once when nobody is there);
@@ -107,7 +108,7 @@ if (process.env.SECOND && !process.env.OFFLINE) {
   while (Date.now() - b2 < 150000 && !logs2.some((l) => /a split screen's second pilot/.test(l))) await sleep(1000);
   check(logs2.some((l) => /Duo flies level/.test(l)), "second page: the split page's first pilot flies with it");
   check(logs2.some((l) => /Duo 2 flies level .*second pilot/.test(l)), "second page: and its second pilot");
-  await sleep(6000);
+  await sleep(30000);
   // (its report of the room: each 5 s, the ships it drew so far -- two of the split page's a frame)
   const drawn = logs2.filter((l) => /seat \d+ Duo: flying/.test(l)).map((l) => Number((l.match(/drawn (\d+)/) || [0, 0])[1]));
   const frames = logs2.filter((l) => /Terminal Velocity: [0-9.]+s: \d+ frames, flying/.test(l)).slice(-5).map((l) => Number(l.match(/: (\d+) frames/)[1]));
