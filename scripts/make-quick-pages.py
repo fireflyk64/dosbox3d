@@ -90,7 +90,11 @@ STYLE = """
   #qPlay { font-size: 20px; font-weight: 800; letter-spacing: .2em; padding: 10px 34px; text-transform: uppercase; }
   #qNow, #qFull { font-size: 13px; padding: 8px 14px; }
   #qPlayRow #qLowLabel { flex: 0 0 auto; cursor: pointer; color: var(--green); }
-  #qSplit { font-weight: 700; letter-spacing: .08em; }
+  #qSplit { font-weight: 700; letter-spacing: .08em; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  #qSplitGroup { position: relative; display: inline-flex; }
+  #qSplitMore { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding-left: 8px; padding-right: 8px; }
+  #qSplitMenu { position: absolute; top: 100%; left: 0; z-index: 20; margin-top: 4px; }
+  #qSplitMenu button { white-space: nowrap; }
   #qLow { width: 16px; height: 16px; margin: 0; accent-color: var(--green); cursor: pointer; }
   #qState { min-height: 1.5em; color: var(--green); font-size: 14px; }
   #qState[data-state="error"] { color: var(--red); }
@@ -108,7 +112,7 @@ STYLE = """
   #qSource { font-size: 12px; color: var(--muted); }
   #qOptions select { font: inherit; font-size: 12px; padding: 2px 4px; }
   #qSource[data-state="error"] { color: var(--red); }
-  body.quick.flying #qPlayRow label:not(#qLowLabel), body.quick.flying #qPlay, body.quick.flying #qSplit, body.quick.flying #qHow, body.quick.flying #qDrop, body.quick.flying #qCredit, body.quick.flying #qOptions { display: none; }
+  body.quick.flying #qPlayRow label:not(#qLowLabel), body.quick.flying #qPlay, body.quick.flying #qSplitGroup, body.quick.flying #qHow, body.quick.flying #qDrop, body.quick.flying #qCredit, body.quick.flying #qOptions { display: none; }
   @media (max-width: 600px) { #qMore, #qBtns { margin-left: 0; } #qPlay { flex: 1 1 100%; } #qCallsign { flex: 1; } #qPlayRow label { flex: 1 1 100%; } }
 """
 
@@ -139,10 +143,15 @@ def panel(p):
                '<input type="checkbox" id="qLow"> Low detail</label>')
     split = ""
     if p.get("split"):
-        split = ('\n      <button type="button" class="secondary" id="qSplit" disabled title="Two pilots at this computer, '
-                 'side by side in one game: the left pilot on the game\'s own keys (Y also burns, = and - speed), the right '
-                 'pilot on the mouse or on W A S D (Q E roll, Shift fires, Tab burns, T G speed, R next weapon). A second '
-                 'controller flies the right pilot">Play split screen</button>'
+        split = ('\n      <span id="qSplitGroup"><button type="button" class="secondary" id="qSplit" disabled title="Two pilots at '
+                 'this computer, side by side in one game, in a room others can join (as Play): the left pilot on the '
+                 'game\'s own keys (Y also burns, = and - speed), the right pilot on the mouse or on W A S D (Q E roll, '
+                 'Shift fires, Tab burns, T G speed, R next weapon). A second controller flies the right pilot">Play split '
+                 'screen</button><button type="button" class="secondary" id="qSplitMore" disabled aria-haspopup="menu" '
+                 'aria-expanded="false" title="More ways to play split screen">&#9662;</button>'
+                 '<span id="qSplitMenu" role="menu" hidden><button type="button" class="secondary" id="qSplitOffline" '
+                 'role="menuitem" title="The two of you alone: a room nobody else can join">Play split screen offline'
+                 '</button></span></span>'
                  '\n      <label id="qP2Label" title="How the right pilot flies">Right pilot: <select id="qP2">'
                  '<option value="mouse">mouse</option><option value="keys">W A S D or a 2nd controller</option></select></label>')
     drop = ""

@@ -42,6 +42,7 @@ struct TvShip {
     Bit32s vel[3];              // per second (16.16 seconds: the game's frame time)
     Bit32s spin[3];             // the angles' rates
     Bit32s shield;              // 0x10000 full
+    Bit32s fuel;                // the afterburner's
 };
 bool tv_player(TvShip *out);
 int tv_level();                 // the campaign's level index (-1: none)
@@ -82,6 +83,7 @@ bool tv_split_hook(Bit32u eip);  // one of them reached (true: nothing more to d
 int tv_split_live();            // whose frame this is: 0 pilot 1, 1 pilot 2 (-1: no split)
 void tv_split_key(int scan, bool down);
 void tv_split_draw();
+bool tv_split_ship(int pilot, TvShip *out);   // split screen: pilot 0's or 1's ship, whoever's frame this is
 void tv_split_level();          // a level about to be flown
 void tv_split_kill(int pilot);
 void tv_split_fuel(int n);      // (a rig's: !tvsplitfuel=<n>)  // (a rig's: !tvsplitdie=<1|2>)

@@ -696,7 +696,7 @@ void tv_check_hooks(Bit32u eip) {
         if (obj >= table && (obj - table) % kTvObjSize == 0) {
             const int i = (int)((obj - table) / kTvObjSize);
             if (i < 1024) g_updatedAt[i] = PIC_FullIndex();
-            if (tv_split_update(i) || tv_session_puppet(i)) {
+            if (tv_session_puppet(i) || tv_split_update(i)) {     // (another machine's first: a split screen's own given the pilot's time)
                 g_counts[3]++;
                 reg_eip = eip + 5;          // (its update not made: the call skipped, its argument popped by the caller)
             } else {
@@ -810,6 +810,7 @@ bool tv_player(TvShip *out) {
         out->spin[i] = (Bit32s)tv_r32(g_data[D_PLAYER_SPIN] + 4 * i);
     }
     out->shield = (Bit32s)tv_r32(g_data[D_PLAYER_SHIELD]);
+    out->fuel = (Bit32s)tv_r32(g_data[D_BURN_FUEL]);
     return tv_in_flight();
 }
 

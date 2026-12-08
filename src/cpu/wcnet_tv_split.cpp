@@ -267,7 +267,7 @@ void begin_split() {
     g_space = tv_space();
     g_owner.clear();
     g_dtPrev[0] = g_dtPrev[1] = 0;
-    wclog(1, "Terminal Velocity split: two pilots, the screen %dx%d made two of %dx%d", w, g_fullH, w, g_fullH / 2);
+    wclog(1, "Terminal Velocity split: two pilots, the screen %dx%d made two of %dx%d", w, g_fullH, g_side ? w / 2 : w, g_side ? g_fullH : g_fullH / 2);
 }
 
 
@@ -469,6 +469,21 @@ void tv_split_frame() {
 }
 
 int tv_split_live() { return g_live; }
+
+bool tv_split_ship(int who, TvShip *out) {
+    memset(out, 0, sizeof(*out));
+    if (g_live < 0 || who < 0 || who > 1) return false;
+    const auto r = [who](Bit32u image) { return (Bit32s)(who == g_live ? tv_r32(data(image)) : state_r32(g_pilot[who], image)); };
+    for (Bit32u k = 0; k < 3; k++) {
+        out->pos[k] = r(0x7CA78 + 4 * k);
+        out->ang[k] = r(0x7CA84 + 4 * k);
+        out->vel[k] = r(0x7CF00 + 4 * k);
+        out->spin[k] = r(0x7CEEC + 4 * k);
+    }
+    out->shield = r(0x7CED8);
+    out->fuel = r(0xA7A34);
+    return tv_in_flight();
+}
 
 // A level about to be flown (the level function's entry): the split begun again in it.
 void tv_split_level() {

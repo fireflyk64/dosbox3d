@@ -525,6 +525,9 @@ message TvState {
     // Where in the level: 0 outdoors, 1 + n in tunnel n (a tunnel has objects of its own, in the same table: what a
     // pilot sends of objects counts only for pilots in the same place)
     optional sint32 space = 13;
+    // Split screen (wcnet_tv_split.cpp): the seat's machine has two pilots, this the second's report (the seat's
+    // level, place in it and the rest as the first's)
+    optional bool second = 14;
 }
 // The host's choice of each seat's craft (the page's Craft menus, WCTVLOOKS): the model each pilot's ship is drawn
 // with by the others, by seat ("ship.bin" the TV-202, "icebrd.bin", "snowftr.bin", "hawk.bin", "gull1.bin", or

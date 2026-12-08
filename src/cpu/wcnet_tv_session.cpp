@@ -139,6 +139,7 @@ struct TvNet {
     Listener *listener;
     std::vector<Peer *> peers;
     Remote remotes[kMaxSeats];
+    Remote wings[kMaxSeats];    // a split-screen seat's second pilot (TvState.second; the seat's other facts are the first's)
     double stateAt;
     // the models loaded for this level (by look; 0: not yet), the level they belong to
     Bit32u models[kLookCount + 1];  // (the last: the flame)
@@ -193,7 +194,7 @@ std::vector<char> g_spawnAlive;
 const int kSpawnMax = 499;                              // (the game's own cap of its table: 0x1F3)
 std::vector<std::pair<Bit32u, double> > g_remoteShots;  // our copies of others' shots (the projectile, until)
 double g_objectsAt = -1e9, g_ownersAt = -1e9, g_decidedAt = -1e9;
-double g_boostAt = -1e9;
+double g_boostAt[2] = { -1e9, -1e9 };   // (each of our pilots': a split screen has two)
 double g_levelStartAt = -1e9;   // when we started flying our level (its start, a retry's)
 int g_space = 0;                // where in it we are (tv_space): 0 outdoors, 1 + n in tunnel n
 double g_joinAt = -1e9;         // our last start of a place (the level's start, a tunnel's way in or out)
@@ -204,7 +205,7 @@ bool g_holdNoLevel = false;     // ... held because the host's level is not in t
 double g_holdSince = -1;        // a guest's level held since (waiting for the host to fly)
 double g_offLevelSince = -1;    // the host flying another level than ours, since
 double g_deadSentFor[4] = { -1e9, -1e9, -1e9, -1e9 };   // (a seat's start we sent the gone objects for)
-Bit32s g_lastFuel = 0;
+Bit32s g_lastFuel[2] = { 0, 0 };
 unsigned g_hitsSent = 0, g_hitsTaken = 0, g_kills = 0, g_skipped = 0;
 double g_nextTryMs;
 double g_noticeAt = -1;
@@ -395,7 +396,9 @@ template <class Send> void relay(Peer *from, Send send) {
 
 void take_state(const TvState &st, int seat) {
     if (seat < 0 || seat >= kMaxSeats || seat == g_net->self) return;
-    Remote &r = g_net->remotes[seat];
+    const bool second = st.second();
+    Remote &r = second ? g_net->wings[seat] : g_net->remotes[seat];
+    if (second) r.callsign = g_net->remotes[seat].callsign + " 2";
     const bool wasFlying = r.flying && PIC_FullIndex() - r.at < kStateStaleMs;
     const int lastLevel = r.level;
     // (its angles' rates from its last two reports: the rates it sends are its ship's own turn rates, about its own
@@ -420,7 +423,7 @@ void take_state(const TvState &st, int seat) {
     r.done = st.done();
     r.inLevel = st.in_level();
     const int space = st.space();
-    if (wasFlying && r.flying && st.level() == lastLevel && space != r.space) {
+    if (!second && wasFlying && r.flying && st.level() == lastLevel && space != r.space) {
         // (into a tunnel or out of one: a new place for it, as a start is -- told the objects gone there)
         r.flyingSince = now;
         show_line(r.callsign + (space ? (r.space ? " flew into another tunnel" : " flew into the tunnel") : " came out of the tunnel"));
@@ -431,7 +434,7 @@ void take_state(const TvState &st, int seat) {
     if (st.has_level_name()) r.levelName = wc_shown_text(st.level_name(), 0x28);
     if (r.flying && (!wasFlying || st.level() != lastLevel)) r.flyingSince = PIC_FullIndex();
     if (r.flying && !wasFlying) {
-        wclog(1, "Terminal Velocity: %s flies level %d (%s)", r.callsign.c_str(), r.level, r.levelName.c_str());
+        wclog(1, "Terminal Velocity: %s flies level %d (%s)%s", r.callsign.c_str(), r.level, r.levelName.c_str(), second ? " (a split screen's second pilot)" : "");
     }
 }
 
@@ -887,31 +890,37 @@ void send_all(NetworkMessage &msg, bool bestEffort) {
     }
 }
 
+bool my_ship(int who, TvShip *s);
+int my_pilots();
 void send_state(double now) {
-    TvShip s;
-    const bool flying = tv_player(&s);
-    NetworkMessage msg;
-    TvState *st = msg.mutable_tv_state();
-    st->set_player((Bit32u)(g_net->self < 0 ? 0 : g_net->self));
-    st->set_level(tv_level());
-    st->set_flying(flying);
-    for (int i = 0; i < 3; i++) st->add_pos(s.pos[i]);
-    for (int i = 0; i < 3; i++) st->add_pos(s.ang[i]);
-    for (int i = 0; i < 3; i++) st->add_rate(s.vel[i]);
-    for (int i = 0; i < 3; i++) st->add_rate(s.spin[i]);
-    st->set_shield(s.shield);
-    st->set_look(g_net->look);
-    st->set_boost(now - g_boostAt < 300);
-    st->set_done(flying && tv_r32(tv_data(tvsig::D_LEVEL_DONE)) != 0);
-    st->set_in_level(g_inLevel);
-    st->set_space(tv_space());
-    st->set_difficulty((Bit32s)tv_r32(tv_data(tvsig::D_DIFFICULTY)));
-    static int lastLevel = -2;
-    if (tv_level() != lastLevel || (int)(now / 1000) % 5 == 0) {
-        st->set_level_name(tv_level_name());
-        lastLevel = tv_level();
+    // (ours; a split screen's second pilot as a second report, TvState.second)
+    for (int w = 0; w < my_pilots(); w++) {
+        TvShip s;
+        const bool flying = my_ship(w, &s);
+        NetworkMessage msg;
+        TvState *st = msg.mutable_tv_state();
+        st->set_player((Bit32u)(g_net->self < 0 ? 0 : g_net->self));
+        if (w) st->set_second(true);
+        st->set_level(tv_level());
+        st->set_flying(flying);
+        for (int i = 0; i < 3; i++) st->add_pos(s.pos[i]);
+        for (int i = 0; i < 3; i++) st->add_pos(s.ang[i]);
+        for (int i = 0; i < 3; i++) st->add_rate(s.vel[i]);
+        for (int i = 0; i < 3; i++) st->add_rate(s.spin[i]);
+        st->set_shield(s.shield);
+        st->set_look(g_net->look);
+        st->set_boost(now - g_boostAt[w] < 300);
+        st->set_done(flying && tv_r32(tv_data(tvsig::D_LEVEL_DONE)) != 0);
+        st->set_in_level(g_inLevel);
+        st->set_space(tv_space());
+        st->set_difficulty((Bit32s)tv_r32(tv_data(tvsig::D_DIFFICULTY)));
+        static int lastLevel = -2;
+        if (w == 0 && (tv_level() != lastLevel || (int)(now / 1000) % 5 == 0)) {
+            st->set_level_name(tv_level_name());
+            lastLevel = tv_level();
+        }
+        send_all(msg, true);
     }
-    send_all(msg, true);
 }
 
 void shutdown() {
@@ -1121,6 +1130,26 @@ double dist2(const Bit32s a[3], const Bit32s b[3]) {
     return d;
 }
 
+// Our pilots: one, or two at a split screen (wcnet_tv_split.cpp: its pilots' ships, whoever's frame this is)
+int my_pilots() { return tv_split_live() >= 0 ? 2 : 1; }
+bool my_ship(int who, TvShip *s) {
+    if (tv_split_live() >= 0) return tv_split_ship(who, s);
+    if (who) { memset(s, 0, sizeof(*s)); return false; }
+    return tv_player(s);
+}
+// The nearest of our pilots to a place (its squared distance in units)
+double my_dist2(const Bit32s at[3]) {
+    double best = 1e30;
+    for (int w = 0; w < my_pilots(); w++) {
+        TvShip me;
+        my_ship(w, &me);
+        best = std::min(best, dist2(at, me.pos));
+    }
+    return best;
+}
+// A seat's pilot w (0 the seat's, 1 a split screen's second)
+Remote &pilot_of(int s, int w) { return w ? g_net->wings[s] : g_net->remotes[s]; }
+
 // A pilot settled outdoors in our level: flying it, out of the tunnels, for kSettleMs (a pilot just out of a tunnel
 // has the outdoor objects as they were when it went in: the game keeps them in enemy.sav meanwhile).
 bool settled_here(double now) {
@@ -1146,19 +1175,25 @@ bool i_decide(double now) {
 // are.  The word sent every kOwnersEveryMs, at each change, and at once to a pilot new to the place (one out of a
 // tunnel has its owners forgotten: it learns them before it decides).
 void decide_owners(double now) {
-    TvShip me;
-    tv_player(&me);
-    Bit32s where[kMaxSeats][3];
+    // (each seat's pilots that count: ours, both of a split screen's; another seat's settled outdoors here)
+    std::vector<std::pair<int, std::vector<Bit32s> > > where;
     bool flying[kMaxSeats];
     for (int s = 0; s < kMaxSeats; s++) {
         flying[s] = false;
         if (s == g_net->self) {
             flying[s] = true;
-            memcpy(where[s], me.pos, sizeof(where[s]));
+            for (int w = 0; w < my_pilots(); w++) {
+                TvShip me;
+                my_ship(w, &me);
+                where.push_back(std::make_pair(s, std::vector<Bit32s>(me.pos, me.pos + 3)));
+            }
         } else {
-            const Remote &r = g_net->remotes[s];
-            flying[s] = settled_remote(r, now);
-            for (int k = 0; k < 3; k++) where[s][k] = r.pos[k];
+            for (int w = 0; w < 2; w++) {
+                const Remote &r = pilot_of(s, w);
+                if (!settled_remote(r, now)) continue;
+                flying[s] = true;
+                where.push_back(std::make_pair(s, std::vector<Bit32s>(r.pos, r.pos + 3)));
+            }
         }
     }
     bool changed = false;
@@ -1173,17 +1208,20 @@ void decide_owners(double now) {
         if (!o || (Bit32s)tv_r32(o + 0x1c) <= 0) continue;
         Bit32s at[3];
         for (int k = 0; k < 3; k++) at[k] = (Bit32s)tv_r32(o + 4 * k);
+        // (each seat's nearest pilot)
+        double seatD[kMaxSeats];
+        for (int s = 0; s < kMaxSeats; s++) seatD[s] = 1e30;
+        for (size_t e = 0; e < where.size(); e++) seatD[where[e].first] = std::min(seatD[where[e].first], dist2(at, where[e].second.data()));
         int best = -1;
         double bd = 1e30;
         for (int s = 0; s < kMaxSeats; s++) {
             if (!flying[s]) continue;
-            const double d = dist2(at, where[s]);
-            if (d < bd) { bd = d; best = s; }
+            if (seatD[s] < bd) { bd = seatD[s]; best = s; }
         }
         const bool ownerHere = os.owner >= 0 && os.owner < kMaxSeats && flying[os.owner];
         if (best < 0 || best == os.owner || now - os.ownedAt < kOwnerHoldMs) continue;
         if (ownerHere && bd > kOwnRange * kOwnRange) continue;     // (an owner gone from the level gives up its objects)
-        if (ownerHere && bd > 0.64 * dist2(at, where[os.owner])) continue;
+        if (ownerHere && bd > 0.64 * seatD[os.owner]) continue;
         os.owner = best;
         os.ownedAt = now;
         os.at = -1e9;
@@ -1215,7 +1253,7 @@ void owners_log(double now) {
     if (!on || !tv_in_flight() || tv_space() != 0 || now - at < 250) return;
     at = now;
     TvShip me;
-    tv_player(&me);
+    my_ship(0, &me);
     const int self = g_net->self < 0 ? 0 : g_net->self;
     char b[96];
     std::string line;
@@ -1564,9 +1602,12 @@ void tv_session_frame() {
     }
     level_together(now, level);
     // the afterburner burning: its fuel going down
-    const Bit32s fuel = (Bit32s)tv_r32(tv_data(tvsig::D_BURN_FUEL));
-    if (fuel < g_lastFuel) g_boostAt = now;
-    g_lastFuel = fuel;
+    for (int w = 0; w < my_pilots(); w++) {
+        TvShip me;
+        my_ship(w, &me);
+        if (me.fuel < g_lastFuel[w]) g_boostAt[w] = now;
+        g_lastFuel[w] = me.fuel;
+    }
     if (!objs_ready()) return;
     // our copies of others' shots that are spent (their slots free again) forgotten
     for (size_t i = 0; i < g_remoteShots.size();) {
@@ -1651,15 +1692,17 @@ void smooth_remote(Remote &r, double now) {
 void tv_session_draw() {
     if (!g_net || !tv_in_flight()) return;
     const double now = PIC_FullIndex();
-    for (int s = 0; s < kMaxSeats; s++) {
-        Remote &r = g_net->remotes[s];
+    for (int e = 0; e < 2 * kMaxSeats; e++) {
+        const int s = e / 2;
+        Remote &r = pilot_of(s, e % 2);
         if (s != g_net->self && r.known && r.flying && r.space == tv_space() && now - r.at <= kStateStaleMs) smooth_remote(r, now);
         else r.dispOn = false;
     }
     make_markers(now);
     const int level = tv_level();
-    for (int s = 0; s < kMaxSeats; s++) {
-        const Remote &r = g_net->remotes[s];
+    for (int e = 0; e < 2 * kMaxSeats; e++) {
+        const int s = e / 2;
+        const Remote &r = pilot_of(s, e % 2);
         if (s == g_net->self || !r.known || !r.flying || r.level != level || r.space != tv_space() || now - r.at > kStateStaleMs) continue;
         const int look = look_index(g_looks[s]);
         const Bit32u model = model_for(look);
@@ -1719,15 +1762,13 @@ bool tv_session_spawn_begin(int spawner) {
     const int self = g_net->self < 0 ? 0 : g_net->self;
     Bit32s at[3];
     for (int k = 0; k < 3; k++) at[k] = (Bit32s)tv_r32(o + 4 * k);
-    TvShip me;
-    tv_player(&me);
-    const double mine = dist2(at, me.pos);
-    for (int s = 0; s < kMaxSeats; s++) {
-        const Remote &r = g_net->remotes[s];
-        if (s == self || !r.known || !r.flying || r.level != tv_level() || r.space != tv_space() || now - r.at > kStateStaleMs) continue;
+    const double mine = my_dist2(at);
+    for (int s = 0; s < 2 * kMaxSeats; s++) {
+        const Remote &r = pilot_of(s / 2, s % 2);
+        if (s / 2 == self || !r.known || !r.flying || r.level != tv_level() || r.space != tv_space() || now - r.at > kStateStaleMs) continue;
         const Bit32s rp[3] = { r.pos[0], r.pos[1], r.pos[2] };
         const double d = dist2(at, rp);
-        if (d < mine || (d == mine && s < self)) {
+        if (d < mine || (d == mine && s / 2 < self)) {
             wclog(1, "Terminal Velocity: object %d's launch left to %s's game (nearer it)", spawner, r.callsign.c_str());
             return false;
         }
@@ -1742,7 +1783,7 @@ bool tv_session_spawn_begin(int spawner) {
 // the group as so many pilots (the user: "Were we able to up enemy spawns due to ally?"): its cap on the hostiles
 // awake times the pilots, its clock wound as fast times the pilots (wcnet_tv.cpp), each new craft put about the next
 // pilot of the group in turn.
-int g_groupSeats[kMaxSeats];
+int g_groupSeats[2 * kMaxSeats];   // (seat * 2 + its pilot: a split screen's second pilot 1)
 int g_groupSize = 0;
 unsigned g_reinforcements = 0;
 
@@ -1750,19 +1791,25 @@ unsigned g_reinforcements = 0;
 bool reinforce_group(bool log) {
     g_groupSize = 0;
     const int self = g_net->self < 0 ? 0 : g_net->self;
-    g_groupSeats[g_groupSize++] = self;
     const double now = PIC_FullIndex(), reach = 11.0 * 16 * kUnit;
-    TvShip me;
-    tv_player(&me);
-    for (int s = 0; s < kMaxSeats; s++) {
-        const Remote &r = g_net->remotes[s];
+    TvShip mine[2];
+    for (int w = 0; w < my_pilots(); w++) {
+        my_ship(w, &mine[w]);
+        g_groupSeats[g_groupSize++] = self * 2 + w;
+    }
+    for (int e = 0; e < 2 * kMaxSeats; e++) {
+        const int s = e / 2;
+        const Remote &r = pilot_of(s, e % 2);
         if (s == self || !r.known || !r.flying || r.level != tv_level() || r.space != tv_space() || now - r.at > kStateStaleMs) continue;
-        if (fabs((double)r.pos[0] - me.pos[0]) >= reach || fabs((double)r.pos[2] - me.pos[2]) >= reach) continue;
+        bool near = false;
+        for (int w = 0; w < my_pilots(); w++)
+            if (fabs((double)r.pos[0] - mine[w].pos[0]) < reach && fabs((double)r.pos[2] - mine[w].pos[2]) < reach) near = true;
+        if (!near) continue;
         if (s < self) {
             if (log) wclog(1, "Terminal Velocity: the level's reinforcements here left to %s's game (it is near)", r.callsign.c_str());
             return false;
         }
-        g_groupSeats[g_groupSize++] = s;
+        g_groupSeats[g_groupSize++] = e;
     }
     return true;
 }
@@ -1805,17 +1852,25 @@ void tv_session_spawn_end() {
     if (g_spawnFrom == -2 && reinforce_group(false) && g_groupSize > 1) {
         // (a group's reinforcement: about the next pilot in turn, where the game put it about ours -- as high above
         // that pilot as it was above ours, or level with it)
-        const int s = g_groupSeats[g_reinforcements++ % (unsigned)g_groupSize];
-        if (s != self) {
-            const Remote &r = g_net->remotes[s];
-            TvShip me;
-            tv_player(&me);
+        // (the game put it about the pilot whose frame this is: at a split screen either of ours)
+        const int e = g_groupSeats[g_reinforcements++ % (unsigned)g_groupSize];
+        const int live = std::max(0, tv_split_live());
+        if (e != self * 2 + live) {
+            TvShip me, them;
+            my_ship(live, &me);
+            std::string who;
+            if (e / 2 == self) { my_ship(e % 2, &them); who = "our other pilot"; }
+            else {
+                const Remote &r = pilot_of(e / 2, e % 2);
+                for (int k = 0; k < 3; k++) them.pos[k] = r.pos[k];
+                who = r.callsign;
+            }
             const Bit32u o = tv_object_addr(made);
             const Bit32s above = std::max<Bit32s>(0, (Bit32s)tv_r32(o + 4) - me.pos[1]);
-            tv_w32(o + 0, (Bit32u)((Bit32s)tv_r32(o + 0) - me.pos[0] + r.pos[0]));
-            tv_w32(o + 4, (Bit32u)(r.pos[1] + above));
-            tv_w32(o + 8, (Bit32u)((Bit32s)tv_r32(o + 8) - me.pos[2] + r.pos[2]));
-            about = " about " + r.callsign;
+            tv_w32(o + 0, (Bit32u)((Bit32s)tv_r32(o + 0) - me.pos[0] + them.pos[0]));
+            tv_w32(o + 4, (Bit32u)(them.pos[1] + above));
+            tv_w32(o + 8, (Bit32u)((Bit32s)tv_r32(o + 8) - me.pos[2] + them.pos[2]));
+            about = " about " + who;
         }
     }
     tell_spawn(made, g_spawnFrom);
@@ -1910,6 +1965,7 @@ TvMarker g_markers[kTvMarkers];
 void make_markers(double now) {
     memset(g_markers, 0, sizeof(g_markers));
     if (!g_net || !tv_in_flight() || tv_r32(tv_data(tvsig::D_VIEW_MODE)) != 0) return;
+    if (tv_split_live() >= 0) return;       // (a split screen's views are halves, the markers the whole screen's)
     static double f = 0.5, cx = 0.5, cy = 0.5;
     static bool read = false;
     if (!read) {
@@ -1924,8 +1980,9 @@ void make_markers(double now) {
     double M[9];
     for (int k = 0; k < 9; k++) M[k] = (double)(Bit32s)tv_r32(m + 4 * k) / kUnit;
     const int level = tv_level();
-    for (int s = 0, n = 0; s < kMaxSeats && n < kTvMarkers; s++) {
-        const Remote &r = g_net->remotes[s];
+    for (int e = 0, n = 0; e < 2 * kMaxSeats && n < kTvMarkers; e++) {
+        const int s = e / 2;
+        const Remote &r = pilot_of(s, e % 2);
         if (s == g_net->self || !r.known || !r.flying || r.level != level || r.space != tv_space() || now - r.at > kStateStaleMs) continue;
         double d[3];
         for (int k = 0; k < 3; k++) d[k] = (r.disp[k] - me.pos[k]) / kUnit;
