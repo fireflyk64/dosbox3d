@@ -97,6 +97,9 @@ void wcnetSendChatMessage(const std::string &msg);
 // Called by the keyboard before a key reaches the game: true takes the key
 // (a drone's copilot keys go to the server instead; wcnet_hooks.cpp).
 bool wc_net_key_filter(int kbdKey, bool pressed);
+// A key the keyboard sends the machine (its scan code, past the filter above): Terminal Velocity's split screen
+// tells the real keyboard's keys from the game's own writes to its key table.
+void wc_net_key_scan(int scan, bool pressed);
 // The host mouse's motion taken from the game (TIE Fighter's pointer mode: wcnet_tie_controls.cpp), and the pointer
 // the overlay draws for it (-1..1 from the middle of the picture).
 bool wc_net_mouse_divert(float xrel, float yrel);

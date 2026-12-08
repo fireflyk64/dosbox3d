@@ -20,6 +20,7 @@
 #include "keyboard.h"
 #include <string>
 #include <algorithm>
+#include <math.h>
 
 namespace wc {
 
@@ -77,12 +78,14 @@ struct Range { Bit32u lo, hi; };
 const Range kPilotState[] = {
     { 0x64C7C, 0x64C80 },   // the camera (2 while dead)
     { 0x64C88, 0x64C8C },   // the controls: joystickActive (0 keyboard or mouse, 1 gamepad, 2 joystick, 3 joystick and throttle...)
+    { 0x64C94, 0x64C98 },   // the throttle (0..0xFFFF: the speed set)
     { 0x64CD0, 0x64CD4 },   // the view (0 cockpit and HUD, 1, 2 chase)
     { 0x64D10, 0x64D14 },   // the time since the ship died (the level ends 5 s after)
     { 0x64DD4, 0x64DDC },   // autoLevel, mouseControl (1: the mouse steers)
     { 0x64CE8, 0x64CF4 },   // the look's offsets (the keypad)
     { 0x64EA0, 0x64EC0 },   // the spin rates (the ship's own axes) and their neighbours
     { 0x7CA78, 0x7CAB8 },   // place, angles, the fixed-point attitude
+    { 0x7CE3C, 0x7CE40 },   // the throttle's least
     { 0x7CEC0, 0x7CF0C },   // the shield, the spin, the velocity, the ship's model...
     { 0x81C28, 0x81C40 },
     { 0x81C90, 0x81CDC },   // the float attitude (the flight's own), the keys' ramps, the death's state
@@ -99,15 +102,20 @@ struct Pilot {
 Pilot g_pilot[2];
 int g_live = -1;                    // whose state is in the game's places (-1: the split not begun)
 Bit8u g_keysWritten[kKeyCount];
-int g_pulse = 0;                    // a key pilot 2 presses for one of its frames (its next weapon's number)     // the key table as we wrote it at the frame's top
+int g_pulse = 0;
+int g_speedPulses = 0;
+int g_pulsedKey = -1, g_pulsedPrev = 0;   // the speed key pressed for this frame of pilot 2's, and what it was before             // pilot 2's speed keys to press, a frame each (+ faster, - slower: the middle drag)
+bool g_middle = false, g_middleMoved = false;
+float g_middleDrag = 0;
+Bit8u g_p1Real[kKeyCount], g_p1Event[kKeyCount];   // the real keyboard (pilot 1's): its keys, and which changed since                    // a key pilot 2 presses for one of its frames (its next weapon's number)     // the key table as we wrote it at the frame's top
 Bit32u g_rows[480];
 Bit32s g_fullH = 0, g_fullW = 0;
-bool g_side = false;               // side by side (WCTVSPLIT_SIDE=1: each pilot 320 x 240, its rows all its own) or one over the other
+bool g_side = true;                // side by side (each pilot 320 x 240, its rows all its own: the user's pick, 2026-12-08), or one over the other (WCTVSPLIT_SIDE=0)
 Bit32u g_level = 0xFFFFFFFF;
 int g_levelFrames = 0;
 std::vector<Bit8u> g_owner;        // each object's pilot (0xFF: not yet given)
 unsigned g_skipped = 0, g_owned[2] = { 0, 0 };
-int g_offR = 30, g_offU = 0;     // where pilot 2 starts: units to pilot 1's right and above it (WCTVSPLIT_OFF=r,u)
+int g_offR = 0, g_offU = 15;     // where pilot 2 starts: units to pilot 1's right and above it (WCTVSPLIT_OFF=r,u)
 Bit32s g_dtPrev[2] = { 0, 0 };      // the last frame's time, at the input call and at the weapons call
 
 void save_state(Pilot &p) {
@@ -133,6 +141,12 @@ Bit32u state_r32(const Pilot &p, Bit32u image) {
         off += kPilotState[r].hi - kPilotState[r].lo;
     }
     return 0;
+}
+
+double speed_of(const Pilot &p) {
+    double d = 0;
+    for (Bit32u k = 0; k < 3; k++) { const double v = (Bit32s)state_r32(p, 0x7CF00 + 4 * k) / 65536.0; d += v * v; }
+    return sqrt(d);
 }
 
 // The screen's half for pilot `who`: the frame buffer's rows from the half's first.
@@ -219,7 +233,7 @@ void begin_split() {
     if (w <= 0 || g_fullH <= 0 || g_fullH > 480) { g_fullH = 0; return; }
     for (int y = 0; y < g_fullH; y++) g_rows[y] = tv_r32(data(0x81CE8) + (Bit32u)y * 4);
     g_fullW = w;
-    { const char *e = getenv("WCTVSPLIT_SIDE"); g_side = e && e[0] == '1'; }
+    { const char *e = getenv("WCTVSPLIT_SIDE"); g_side = !(e && e[0] == '0'); }     // (side by side unless WCTVSPLIT_SIDE=0: the user's pick)
     if (g_side) {
         tv_w32(data(0x64D34), (Bit32u)(w / 2));
         tv_queue_call(TV_AT_FRAME, code(0x14920), { 0, 0, (Bit32u)(w / 2 - 1), (Bit32u)(g_fullH - 1) }, {}, nullptr, 0);
@@ -413,14 +427,28 @@ void tv_split_frame() {
     if (was == 0) {
         memcpy(a.keys, keys, kKeyCount);
     } else {
-        // pilot 2's frame: what the keyboard changed meanwhile is pilot 1's
-        for (Bit32u k = 0; k < kKeyCount; k++) if (keys[k] != g_keysWritten[k]) g_pilot[0].keys[k] = keys[k];
+        // pilot 2's frame: what the real keyboard sent meanwhile is pilot 1's; the rest of the table pilot 2's as its
+        // frame left it (the game writes its mouse buttons' keys there, fire and afterburner, at the frame's end, and
+        // reads them at the next one's start; it clears a key it has taken)
+        for (Bit32u k = 0; k < kKeyCount; k++) {
+            if (g_p1Event[k]) { g_pilot[0].keys[k] = g_p1Real[k]; a.keys[k] = g_keysWritten[k]; }
+            else a.keys[k] = keys[k];
+        }
+        if (g_pulsedKey >= 0) { a.keys[g_pulsedKey] = (Bit8u)g_pulsedPrev; g_pulsedKey = -1; }     // (a frame's press, let go)
     }
+    memset(g_p1Event, 0, sizeof(g_p1Event));
     Pilot &b = g_pilot[now];
     load_state(b);
     respawn_if_dead(now);
     memcpy(keys, b.keys, kKeyCount);
     if (now == 1 && g_pulse) { keys[g_pulse] = 1; g_pulse = 0; }
+    if (now == 1 && g_speedPulses) {
+        if (g_n % 8 == 0) wclog(2, "Terminal Velocity split: pilot 2's speed key, %d more", g_speedPulses);
+        g_pulsedKey = g_speedPulses > 0 ? 0x1E : 0x2C;
+        g_pulsedPrev = b.keys[g_pulsedKey];
+        keys[g_pulsedKey] = 1;
+        g_speedPulses += g_speedPulses > 0 ? -1 : 1;
+    }
     memcpy(g_keysWritten, keys, kKeyCount);
     g_live = now;
     use_half(now);
@@ -429,6 +457,11 @@ void tv_split_frame() {
               (unsigned)tv_r32(data(0x64D38)), (unsigned)tv_r32(data(0x7CF44)), (int)state_r32(g_pilot[0], 0x7CA78),
               (int)state_r32(g_pilot[0], 0x7CA7C), (int)state_r32(g_pilot[0], 0x7CA80), (int)state_r32(g_pilot[1], 0x7CA78),
               (int)state_r32(g_pilot[1], 0x7CA7C), (int)state_r32(g_pilot[1], 0x7CA80));
+    if (g_n % 120 == 1)
+        wclog(1, "Terminal Velocity split: headings %d %d, fuel %d %d, speeds %.0f %.0f, weapons %d %d",
+              (int)(Bit16u)state_r32(g_pilot[0], 0x7CA8C), (int)(Bit16u)state_r32(g_pilot[1], 0x7CA8C),
+              (int)state_r32(g_pilot[0], 0xA7A34), (int)state_r32(g_pilot[1], 0xA7A34), speed_of(g_pilot[0]), speed_of(g_pilot[1]),
+              (int)state_r32(g_pilot[0], 0xAD8E4), (int)state_r32(g_pilot[1], 0xAD8E4));
     if (g_n % 600 == 1) {
         wclog(1, "Terminal Velocity split: objects' updates made for pilot 1 %u, pilot 2 %u, skipped %u", g_owned[0], g_owned[1], g_skipped);
         g_owned[0] = g_owned[1] = g_skipped = 0;
@@ -441,6 +474,19 @@ int tv_split_live() { return g_live; }
 void tv_split_level() {
     if (g_live >= 0) end_split("a new level");
     g_level = 0xFFFFFFFF;
+}
+
+// !tvsplitfuel=<n>: both pilots' afterburner fuel (a rig's)
+void tv_split_fuel(int n) {
+    if (g_live < 0) return;
+    tv_w32(data(0xA7A34), (Bit32u)n);
+    Pilot &p = g_pilot[1 - g_live];
+    size_t off = 0;
+    for (int r = 0; r < kNRanges; r++) {
+        if (0xA7A34 >= kPilotState[r].lo && 0xA7A34 < kPilotState[r].hi) { off += 0xA7A34 - kPilotState[r].lo; break; }
+        off += kPilotState[r].hi - kPilotState[r].lo;
+    }
+    for (int i = 0; i < 4; i++) p.state[off + (size_t)i] = (Bit8u)((Bit32u)n >> (8 * i));
 }
 
 // !tvsplitdie=<1|2>: a pilot's shield gone (a rig's)
@@ -478,6 +524,44 @@ void p2_next_weapon() {
     }
 }
 }  // namespace
+
+// Pilot 2 on the mouse (the user's layout): the game's own buttons (left fires, right the afterburner: VOX.INI's
+// mouseLeftButton 0 and mouseRightButton 1, its actions' table 0x81C28), and the middle one ours: a click the next
+// weapon, held and dragged up or down the speed (a press of its speed key for each 6 counts of the drag, up faster).
+namespace {
+bool p2_on_mouse() {
+    return g_live >= 0 && (g_live == 1 ? tv_r32(data(0x64DD8)) : state_r32(g_pilot[1], 0x64DD8)) != 0;
+}
+}  // namespace
+
+bool tv_split_mouse_button(int button, bool pressed) {
+    if (g_live >= 0) wclog(2, "Terminal Velocity split: mouse button %d %s (pilot 2 %son the mouse)", button, pressed ? "down" : "up", p2_on_mouse() ? "" : "not ");
+    if (button != 2 || !p2_on_mouse() || !tv_in_flight()) return false;
+    if (pressed) {
+        g_middle = true;
+        g_middleMoved = false;
+        g_middleDrag = 0;
+    } else if (g_middle) {
+        g_middle = false;
+        if (!g_middleMoved) p2_next_weapon();
+    }
+    return true;
+}
+
+bool tv_split_mouse_motion(float xrel, float yrel) {
+    (void)xrel;
+    if (!g_middle || !p2_on_mouse()) return false;
+    g_middleDrag += yrel;
+    while (g_middleDrag <= -6) { g_middleDrag += 6; g_speedPulses = std::min(g_speedPulses + 1, 60); g_middleMoved = true; }
+    while (g_middleDrag >= 6) { g_middleDrag -= 6; g_speedPulses = std::max(g_speedPulses - 1, -60); g_middleMoved = true; }
+    return true;        // (the drag is not the ship's steering)
+}
+
+void tv_split_key_scan(int scan, bool pressed) {
+    if (scan < 0 || scan >= (int)kKeyCount) return;
+    g_p1Real[scan] = pressed ? 1 : 0;
+    g_p1Event[scan] = 1;
+}
 
 bool tv_split_key_filter(int kbd, bool pressed) {
     if (g_live < 0 || !tv_in_flight()) return false;
@@ -555,7 +639,9 @@ void tv_split_draw() {
 }
 
 void tv_split_key(int scan, bool down) {
-    if (scan >= 0 && scan < (int)kKeyCount) g_pilot[1].keys[scan] = down ? 1 : 0;
+    if (scan < 0 || scan >= (int)kKeyCount) return;
+    g_pilot[1].keys[scan] = down ? 1 : 0;
+    if (g_live == 1) { MemBase[data(kKeyTable) + (Bit32u)scan] = down ? 1 : 0; g_keysWritten[scan] = down ? 1 : 0; }
 }
 
 }  // namespace wc

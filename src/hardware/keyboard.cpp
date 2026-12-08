@@ -349,6 +349,7 @@ void KEYBOARD_AddKey(KBD_KEYS keytype,bool pressed) {
 		E_Exit("Unsupported key press");
 		break;
 	}
+	wc_net_key_scan(ret, pressed);     // (the layer told which key the keyboard sent: wc_net.h)
 	if (W32_Active()) { W32_KeyEvent(ret, extend, pressed); return; }   // a Windows program's (src/w32)
 	/* Add the actual key in the keyboard queue */
 	if (pressed) {

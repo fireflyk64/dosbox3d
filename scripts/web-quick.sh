@@ -27,5 +27,6 @@ python3 "$ROOT/web/serve.py" $PORT > $OUT/http.log 2>&1 &
 HPID=$!
 trap 'kill $LPID $HPID 2>/dev/null' EXIT
 sleep 1
-PLAYWRIGHT_DIR="$PW" SHOT_DIR=$OUT GAME=$GAME timeout -s KILL $((DUR + 400)) node "$ROOT/scripts/web-quick.mjs" \
+# (MJS=web-tv-split.mjs: Terminal Velocity's split screen, one page)
+PLAYWRIGHT_DIR="$PW" SHOT_DIR=$OUT GAME=$GAME timeout -s KILL $((DUR + 400)) node "$ROOT/scripts/${MJS:-web-quick.mjs}" \
     "http://localhost:$PORT/quick/$DIR/" "http://127.0.0.1:$LOBBY_PORT" $DUR 2>&1 | tee $OUT/run.log

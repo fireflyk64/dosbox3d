@@ -570,3 +570,43 @@ docs/raptor.md section 11).
 * Tests: `GAME=tv DROPIN=1 scripts/web-quick.sh` (the second joins the first's level 30 s late, the first's page closed,
   the third joins the second's room: QUICK PAGE OK, each sees the other's marker); `scripts/web-tv.sh 320` (/dosbox's
   route through the menus: TV PAGE OK, the host's craft drawn by the guest's game).
+
+## 10. Split screen: two pilots at one machine (2026-12-08)
+
+The user: "Lets go option 3. We need to have this built into the game" -- after learning that the game has no split
+screen of its own (the shareware's and GOG's `GAME.EXE` both: net play only, `COMMIT.EXE`'s Dogfight, Team Dogfight
+and Base Defender on `multi%d.lvl`, one view a machine).  So the layer builds one into it
+(`src/cpu/wcnet_tv_split.cpp`, `WCTVSPLIT=1`; the page's "Play split screen" on /tv): one world, two ships, the
+screen in two, side by side (the user's pick over one above the other: each pilot keeps all 240 of the game's rows).
+
+* **A frame is one pilot's.**  At the frame's top (0x2D0D7) the pilot whose frame ended has its state kept and the
+  other's put in the game's own places (`kPilotState`: place and attitude 0x7CA78.., the shield, spin and velocity
+  0x7CEC0-0x7CF0C, the flight's float attitude and keys' ramps 0x81C90.., the mouse buttons' actions 0x81C28..,
+  weapons 0xA7980.. and 0xAD8B4.., the throttle 0x64C94 and its least 0x7CE3C, the controls 0x64C88 / 0x64DD4..,
+  the view 0x64CD0, the look 0x64CE8.., the camera 0x64C7C, the death's time 0x64D10).  How they were found:
+  `WCTVSPLIT_DIFF=1` records which data each step of the frame writes (`split-diff.txt`).
+* **Its half of the screen.**  The game's screen is made 320 x 240 (`[0x64D34]`), its view window set to it
+  (0x14920), and the frame buffer's row pointers (0x81CE8) and start (`[0x7CF44]`) moved to the pilot's half; the
+  copy to the VGA (0x1F19C) is given the whole buffer's start.  The HUD is the game's own 320-wide one: its panel's
+  picture (0x2FA40: runs of a 320-wide picture) and its font's characters (0x14A90) stepped their rows by the
+  screen's width, 320, where the buffer's rows are 640 apart, so both are drawn natively through the row pointers.
+  `WCTVSPLIT_SIDE=0`: one above the other (640 x 120 each).
+* **Time.**  The world runs every frame at the frame's own time; the pilot's own steps (the input and flight call
+  0x2D7BF, the weapons call 0x2D0E6) get two frames' time.  Each object's update is made in the frames of the pilot
+  nearer it (a fifth nearer to change hands), with two frames' time, and skipped in the other's.
+* **The other pilot's ship** is drawn at the net mode's remote-ship place (0x2D0FF) from its kept state.
+* **Deaths.**  A pilot dead while the other flies flies again beside it after 4 s of its wreck (shield full); both
+  dead, the game's own end (5 s, GAME OVER, Retry Mission) on the whole screen.  The level loop's exits (0x2D915,
+  0x2D9DD) give the whole screen back with pilot 1's state; a level's start begins the split again.
+* **Tunnels.**  One pilot into a tunnel (or out) brings the other along, 8 units behind it (the world is one).
+* **Controls (the user's layout).**  Pilot 1 (left): the game's keys, Y a second afterburner key, = and - its speed
+  (A, its own speed key, is pilot 2's).  Pilot 2 (right): `WCTVSPLIT_P2=mouse` (the page's default; the game's own mouse
+  steering in its frames, left fires, right the afterburner, the middle button a click the next weapon and a drag
+  up or down the speed) or `keys`: W A S D, Q E roll, Shift fire, Tab afterburner, T G speed, R next weapon -- never
+  on the game's keyboard (`wc_net_key_filter`); on the page a second controller presses those keys.  The real
+  keyboard's keys are told apart from the game's own writes to its key table (`wc_net_key_scan`): pilot 2's mouse
+  buttons press its fire and afterburner keys there at its frame's end.
+* Rig aids: `!tvp2key=<scan hex>:<1|0>`, `!tvsplitdie=<1|2>`, `!tvsplitfuel=<n>`, `WCTVSPLIT_PILOT=2` (the rigs'
+  pilot flies pilot 2), `WCTVSPLIT_OFF=<right>,<up>` (pilot 2's start beside pilot 1), `WCTVSPLIT_SKIP=<calls>`.
+  Page test: `MJS=web-tv-split.mjs GAME=tv scripts/web-quick.sh` (TV SPLIT OK).
+* Not yet: split screen in a room with others (the machine's two pilots as two of the room's).

@@ -960,6 +960,10 @@ bool tv_script_item(const std::string &item, double t) {
     if (tv_pilot_item(item, t)) {
         return true;
     }
+    if (item.compare(0, 13, "!tvsplitfuel=") == 0) {
+        tv_split_fuel(atoi(item.c_str() + 13));
+        return true;
+    }
     if (item.compare(0, 12, "!tvsplitdie=") == 0) {
         tv_split_kill(atoi(item.c_str() + 12));
         wclog(1, "key script %.1fs: Terminal Velocity split: pilot %d's shield gone", t, atoi(item.c_str() + 12));

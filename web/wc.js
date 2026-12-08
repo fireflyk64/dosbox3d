@@ -42,6 +42,11 @@ const QUICK = document.body.dataset.quick || "";
 // (the one-game page /tv's Low detail box, kept in this browser: Shadows 486 and Debris Off, at the launch (VOX.INI,
 // WCTVLOW) and in flight (wc_web_tv_low_detail); the reinforcing game on it adds fewer craft -- the user, 2026-12-07)
 const TV_LOW_KEY = "wcTvLowDetail";
+// Terminal Velocity split screen (the user, 2026-12-08: built into the game, "a button next to play solo be play
+// splitscreen"): two pilots at this computer, side by side, one game (src/cpu/wcnet_tv_split.cpp).  The right pilot on
+// the mouse or on W A S D -- which a second controller presses (tvSplitPad).
+const TV_P2_KEY = "wcTvSplitP2";
+let tvSplit = false;
 const tvLowDetail = () => { try { return QUICK === "tv" && localStorage.getItem(TV_LOW_KEY) === "1"; } catch (e) { return false; } };
 let quickReady = false;      // (its section below has run: what it draws on is all there)
 // RetroVega, the registry's built-in game, is in every page's "Game" menu and
@@ -3097,6 +3102,7 @@ async function start(fromGesture) {
     }
     if (together && roomPassword()) env.WCPASSWORD = roomPassword();
     if (isTv() && tvLowDetail()) env.WCTVLOW = "1";
+    if (isTv() && tvSplit) { env.WCTVSPLIT = "1"; env.WCTVSPLIT_P2 = ($("qP2") && $("qP2").value) || "mouse"; }
     env.WCGAME = source.game.id;     // (the game this run is for: the TIE demo's room lives from the boot on, wcnet_tiedemo.cpp)
     if (isTie()) env.WCNET_TIE_MOUSE = tfFlight();
     // (each flight starts with the lasers' recharge one step up, wcnet_tie_controls.cpp: a phone or a tablet has no F9,
@@ -3676,6 +3682,7 @@ function quickRender() {
   // scripts/web-quick-stress.sh, 2026-12-05)
   $("qPlay").disabled = running || quick.busy || !!lobby.game || (!mine && !demoOf(QUICK) && !holderOf(QUICK));
   $("qPlay").textContent = lobby.game && !running ? "Waiting…" : "Play";
+  if ($("qSplit")) $("qSplit").disabled = $("qPlay").disabled;
   // (waiting in a room, not flying: since when; a while with others and no start, Start alone)
   const waiting = !running && !!lobby.game && !soloRoom();
   if (!waiting) quick.waitSince = 0;
@@ -3711,6 +3718,7 @@ async function quickPlay() {
   if (quick.busy || running || lobby.game) return;
   unlockAudio(true);
   quick.busy = true; quick.want = true; quick.said = ""; quick.pressedAt = Date.now(); quick.warned = false;
+  tvSplit = false;
   $("callsign").value = $("qCallsign").value.trim().slice(0, 11);
   keepName("callsign");
   hall.announce();
@@ -3746,6 +3754,72 @@ async function quickPlay() {
     quickRender();
   }
 }
+// Play split screen: the game (as Play gets it), then a room of one -- nobody told, nobody comes in -- flown with two
+// pilots at this computer.
+async function quickSplit() {
+  log(`quick: Play split screen pressed${quick.busy ? " (busy)" : ""}${running ? " (running)" : ""}`);
+  if (quick.busy || running || lobby.game) return;
+  unlockAudio(true);
+  quick.busy = true; quick.said = ""; quick.pressedAt = Date.now();
+  $("callsign").value = $("qCallsign").value.trim().slice(0, 11);
+  keepName("callsign");
+  quickRender();
+  try {
+    if (!source || !runs(source, QUICK)) {
+      const h = holderOf(QUICK);
+      quickStep(h ? `the game: ${h}` : "the game: fetching the free one");
+      if (h) switchTo(h, QUICK);
+      else if (demoOf(QUICK)) await getGame(demoOf(QUICK));
+    }
+    if (!source || !runs(source, QUICK)) { quick.said = $("sourceStatus").textContent || "The game could not be loaded."; return; }
+    if (source.game.id !== QUICK && runs(source, QUICK)) setSource(source, QUICK);
+    tvSplit = true;
+    $("room").value = "";
+    $("seats").value = "1";
+    roomScroll = false;
+    try { await joinRoom(); } finally { roomScroll = true; }
+    if (!soloRoom()) { tvSplit = false; quick.said = $("status").textContent || "The game could not start: press Play split screen again."; return; }
+    log(`quick: split screen in a room of one (${lobby.game.code}), the right pilot on ${$("qP2").value}`);
+    void start(true);
+  } catch (e) {
+    tvSplit = false;
+    quick.said = `Something went wrong: ${e && e.message ? e.message : e}. Press Play split screen again.`;
+    log(`quick: Play split screen failed: ${e && e.stack ? e.stack : e}`);
+  } finally {
+    quick.busy = false; quick.step = "";
+    quickRender();
+  }
+}
+// The right pilot's controller: a pad other than the page's own choice (the left pilot's), its stick and buttons
+// pressing the right pilot's keys (W A S D, Q E roll, Shift fire, Tab burn, T G speed, R next weapon).
+const tvSplitPadHeld = new Set();
+function tvSplitPad() {
+  const M = running && tvSplit && window.DOSBox;
+  const want = new Set();
+  if (M && M._wc_web_key && navigator.getGamepads) {
+    const mine = controls.choice ? String(controls.choice() || "").replace(/^joy\|/, "") : "";
+    const pad = [...navigator.getGamepads()].find((p) => p && p.connected && `${p.index}:${p.id}` !== mine);
+    if (pad) {
+      const b = (i) => !!(pad.buttons[i] && (pad.buttons[i].pressed || pad.buttons[i].value > 0.5));
+      const ax = (i) => pad.axes[i] || 0;
+      if (ax(1) < -0.3 || b(12)) want.add("w");
+      if (ax(1) > 0.3 || b(13)) want.add("s");
+      if (ax(0) < -0.3 || b(14)) want.add("a");
+      if (ax(0) > 0.3 || b(15)) want.add("d");
+      if (ax(2) < -0.3) want.add("q");
+      if (ax(2) > 0.3) want.add("e");
+      if (b(0) || b(7)) want.add("leftshift");
+      if (b(1) || b(6)) want.add("tab");
+      if (b(2)) want.add("r");
+      if (b(5)) want.add("t");
+      if (b(4)) want.add("g");
+    }
+  }
+  for (const k of tvSplitPadHeld) if (!want.has(k)) { if (M && M._wc_web_key) M._wc_web_key(KEY[k], 0); tvSplitPadHeld.delete(k); }
+  for (const k of want) if (!tvSplitPadHeld.has(k)) { M._wc_web_key(KEY[k], 1); tvSplitPadHeld.add(k); }
+}
+setInterval(tvSplitPad, 16);
+
 // A host alone: an open room of this game that is better to be in (above), moved into
 async function quickMerge() {
   if (quick.merging || Date.now() < quick.mergeAt) return;
@@ -3815,6 +3889,11 @@ if (QUICK) {
       if (running && isTv()) window.DOSBox?._wc_web_tv_low_detail?.(on ? 1 : 0);
       $("qLow").blur();     // (the keys go back to the game)
     });
+  }
+  if ($("qSplit")) {
+    $("qSplit").addEventListener("click", () => void quickSplit());
+    try { $("qP2").value = localStorage.getItem(TV_P2_KEY) || "mouse"; } catch (e) { /* the default */ }
+    $("qP2").addEventListener("change", () => { try { localStorage.setItem(TV_P2_KEY, $("qP2").value); } catch (e) { /* this run only */ } });
   }
   if ($("qChoose")) $("qChoose").addEventListener("click", () => $("gamefile").click());
   if ($("qOut")) { $("qOut").value = $("rapOut").value; $("qOut").addEventListener("change", () => rapOutSet($("qOut").value)); }

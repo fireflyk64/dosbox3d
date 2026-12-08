@@ -2728,10 +2728,12 @@ bool wc_net_cockpit_dim(int *viewBottom) {
 // else is touched: the gunner has a turret to work, and the chat prompt
 // takes its keys before they get here.
 bool wc_net_mouse_divert(float xrel, float yrel) {
+    if (wc::tv_split_mouse_motion(xrel, yrel)) return true;    // (Terminal Velocity split screen: the middle button's drag)
     return wc::tie_controls_mouse(xrel, yrel);
 }
 
 bool wc_net_mouse_button(int button, bool pressed) {
+    if (wc::tv_split_mouse_button(button, pressed)) return true;
     wc::tie_controls_button(button, pressed);
     return wc::tie_session_click(button, pressed);
 }
@@ -2764,6 +2766,8 @@ bool wc_net_steer_marker(double *x, double *y) {
 bool wc_net_pointer_pixels(int *x0, int *y0, Bit16u rows[16]) {
     return wc::priv_pointer_pixels(x0, y0, rows);
 }
+
+void wc_net_key_scan(int scan, bool pressed) { wc::tv_split_key_scan(scan, pressed); }
 
 bool wc_net_key_filter(int kbdKey, bool pressed) {
     using namespace wc;
