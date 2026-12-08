@@ -247,7 +247,9 @@ if (process.env.DOSBOX) {
   console.log(failed ? `QUICK PAGE FAILED (${failed})` : "QUICK PAGE OK");
   process.exit(failed ? 1 : 0);
 }
-const a = await openPage("first", "Alpha");
+// (NEXT=1, Terminal Velocity: the first's level done -- its exit, !tvdone -- 90 s after its boot: both must fly the
+// campaign's next level, not the first again)
+const a = await openPage("first", "Alpha", false, false, process.env.NEXT && GAME === "tv" ? "1:!tvgod=1,90:!tvdone" : "");
 // (/dosbox/'s own panels are not shown on a one-game page; its picture is not until the game runs)
 const shown = await a.page.evaluate(() => ["top", "deck", "pilotBar", "saves"].filter((id) => document.getElementById(id).offsetParent !== null));
 check(shown.length === 0, `first: the multiplayer page's own panels are not shown (${shown.join(", ") || "none"})`);
@@ -286,6 +288,14 @@ if (GAME === "rap") {
   for (const p of [a, b]) check(all(p, /the wave begins/).length > 0 && all(p, /Joining .*wave|one run, theirs|our own run/).length > 0, `${p.who}: the first wave flown together`);
   const sum = (p, re) => all(p, /Raptor: [0-9.]+s: .* run [1-9]/).reduce((s, l) => s + Number((re.exec(l) || [0, 0])[1]), 0);
   for (const p of [a, b]) check(sum(p, /ships drawn (\d+)/) > 100, `${p.who}: the other's ship drawn (${sum(p, /ships drawn (\d+)/)} frames)`);
+}
+// NEXT=1 (TV): after the first's level done, both games fly the campaign's second level (index 1), neither the first again
+if (process.env.NEXT && GAME === "tv") {
+  for (const p of [a, b]) {
+    const lv = all(p, /Terminal Velocity: level \d+ \(\S+\) about to be flown/).map((l) => /level (\d+)/.exec(l)[1]);
+    check(lv.length >= 2 && lv[lv.length - 1] === "1" && !lv.slice(lv.indexOf("1")).includes("0"),
+          `next: ${p.who} flew the second level after the first (levels flown: ${lv.join(", ")})`);
+  }
 }
 // LOW=1 (TV): the first page's Low detail box ticked in flight, then cleared: the game's two settings written each way
 // (src/cpu/wcnet_tv.cpp's tv_set_low_detail), the choice kept in the browser

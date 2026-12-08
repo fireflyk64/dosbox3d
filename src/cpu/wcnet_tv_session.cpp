@@ -1414,6 +1414,16 @@ bool tv_session_level_call(int *index) {
         return true;
     }
     g_holdNoLevel = false;
+    // (an open room: a campaign already past the farthest other pilot's level flies its own next one -- the level just
+    // won, the other pilot still in it a moment longer, its end screen or its exit, must not send us back into it: the
+    // user, 2026-12-07, "when we won the level it just repeated level 1"; the one who was there catches up as its game
+    // sees ours farther, level_together)
+    if (g_net->mesh && h.known && now - h.at < kStateStaleMs && h.level >= 0 && h.level < *index) {
+        wclog(1, "Terminal Velocity: our campaign's level %d is past the farthest pilot's %d (%s): ours flown", *index, h.level,
+              h.callsign.c_str());
+        g_holdSince = -1;
+        return false;
+    }
     // (the host's level is an index into the campaign's table of level names, written below and flown by the game)
     if (h.known && now - h.at < kStateStaleMs && (h.flying || h.inLevel) && h.level >= 0 &&
         h.level < std::min(64, (int)tv_r32(tv_data(tvsig::D_LEVEL_COUNT)))) {
