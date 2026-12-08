@@ -686,6 +686,7 @@ void tv_check_hooks(Bit32u eip) {
         if (g_saved.active) return;
         g_counts[1]++;
         tv_session_draw();
+        tv_split_draw();
         call_next(TV_AT_DRAW, eip);
     } else if (eip == g_places[P_UPDATE]) {
         // (the call of an object's update: the object pushed already, at [esp])
@@ -695,7 +696,7 @@ void tv_check_hooks(Bit32u eip) {
         if (obj >= table && (obj - table) % kTvObjSize == 0) {
             const int i = (int)((obj - table) / kTvObjSize);
             if (i < 1024) g_updatedAt[i] = PIC_FullIndex();
-            if (tv_session_puppet(i)) {
+            if (tv_split_update(i) || tv_session_puppet(i)) {
                 g_counts[3]++;
                 reg_eip = eip + 5;          // (its update not made: the call skipped, its argument popped by the caller)
             } else {

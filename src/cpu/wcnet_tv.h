@@ -80,7 +80,9 @@ void tv_split_frame();          // at a frame's top
 void tv_split_places(std::vector<Bit32u> &out);   // more places to watch (linear), once the program is found
 bool tv_split_hook(Bit32u eip);  // one of them reached (true: nothing more to do there)
 int tv_split_live();            // whose frame this is: 0 pilot 1, 1 pilot 2 (-1: no split)
-void tv_split_key(int scan, bool down);   // pilot 2's keys (the game's scan codes)
+void tv_split_key(int scan, bool down);
+void tv_split_draw();
+bool tv_split_update(int obj);   // an object's update about to be made: true to skip it (the other pilot's frame flies it)           // at the remote ships' place: the other pilot's ship   // pilot 2's keys (the game's scan codes)
 
 // Key-script aids (wcnet_hooks.cpp): "!tv..." items; true when the item was one of ours.
 bool tv_script_item(const std::string &item, double t);

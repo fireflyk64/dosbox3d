@@ -15,6 +15,7 @@
 #include "wc_net.h"
 #include "mem.h"
 #include "pic.h"
+#include "regs.h"
 
 namespace wc {
 
@@ -79,7 +80,7 @@ const Range kPilotState[] = {
     { 0xAD8B4, 0xAD8E8 },   // the weapon chosen, the one before the afterburner, the fire timer
 };
 const int kNRanges = sizeof(kPilotState) / sizeof(kPilotState[0]);
-const Bit32u kKeyTable = 0x7CDB8, kKeyCount = 0x100;
+const Bit32u kKeyTable = 0x7CDB8, kKeyCount = 0x80;     // (a byte a scan code; past it, other globals)
 
 struct Pilot {
     std::vector<Bit8u> state;       // the ranges' bytes, one after another
@@ -89,8 +90,13 @@ Pilot g_pilot[2];
 int g_live = -1;                    // whose state is in the game's places (-1: the split not begun)
 Bit8u g_keysWritten[kKeyCount];     // the key table as we wrote it at the frame's top
 Bit32u g_rows[480];
-Bit32s g_fullH = 0;
+Bit32s g_fullH = 0, g_fullW = 0;
+bool g_side = false;               // side by side (WCTVSPLIT_SIDE=1: each pilot 320 x 240, its rows all its own) or one over the other
 Bit32u g_level = 0xFFFFFFFF;
+int g_levelFrames = 0;
+std::vector<Bit8u> g_owner;        // each object's pilot (0xFF: not yet given)
+unsigned g_skipped = 0, g_owned[2] = { 0, 0 };
+int g_offR = 30, g_offU = 0;     // where pilot 2 starts: units to pilot 1's right and above it (WCTVSPLIT_OFF=r,u)
 Bit32s g_dtPrev[2] = { 0, 0 };      // the last frame's time, at the input call and at the weapons call
 
 void save_state(Pilot &p) {
@@ -104,9 +110,30 @@ void load_state(const Pilot &p) {
         for (Bit32u a = kPilotState[r].lo; a < kPilotState[r].hi; a++) MemBase[data(a)] = p.state[i++];
 }
 
+// A dword of a pilot's kept state, by its image address (0 when it is not kept)
+Bit32u state_r32(const Pilot &p, Bit32u image) {
+    size_t off = 0;
+    for (int r = 0; r < kNRanges; r++) {
+        if (image >= kPilotState[r].lo && image + 4 <= kPilotState[r].hi) {
+            off += image - kPilotState[r].lo;
+            return off + 4 <= p.state.size() ? (Bit32u)p.state[off] | (Bit32u)p.state[off + 1] << 8 | (Bit32u)p.state[off + 2] << 16 |
+                                               (Bit32u)p.state[off + 3] << 24 : 0;
+        }
+        off += kPilotState[r].hi - kPilotState[r].lo;
+    }
+    return 0;
+}
+
 // The screen's half for pilot `who`: the frame buffer's rows from the half's first.
 void use_half(int who) {
     const Bit32u rowsAt = data(0x81CE8), startAt = data(0x7CF44);
+    if (g_side) {
+        const Bit32u off = who ? (Bit32u)(g_fullW / 2) : 0;
+        for (int y = 0; y < g_fullH; y++) tv_w32(rowsAt + (Bit32u)y * 4, g_rows[y] + off);
+        tv_w32(startAt, g_rows[0] + off);
+        tv_w32(data(0x64D34), (Bit32u)(g_fullW / 2));
+        return;
+    }
     const int off = who ? g_fullH / 2 : 0;
     for (int y = 0; y < g_fullH / 2; y++) tv_w32(rowsAt + (Bit32u)y * 4, g_rows[y + off]);
     tv_w32(startAt, g_rows[off]);
@@ -118,18 +145,32 @@ void begin_split() {
     g_fullH = (Bit32s)tv_r32(hAt);
     if (w <= 0 || g_fullH <= 0 || g_fullH > 480) { g_fullH = 0; return; }
     for (int y = 0; y < g_fullH; y++) g_rows[y] = tv_r32(data(0x81CE8) + (Bit32u)y * 4);
-    tv_w32(hAt, (Bit32u)(g_fullH / 2));
-    tv_queue_call(TV_AT_FRAME, code(0x14920), { 0, 0, (Bit32u)(w - 1), (Bit32u)(g_fullH / 2 - 1) }, {}, nullptr, 0);
+    g_fullW = w;
+    { const char *e = getenv("WCTVSPLIT_SIDE"); g_side = e && e[0] == '1'; }
+    if (g_side) {
+        tv_w32(data(0x64D34), (Bit32u)(w / 2));
+        tv_queue_call(TV_AT_FRAME, code(0x14920), { 0, 0, (Bit32u)(w / 2 - 1), (Bit32u)(g_fullH - 1) }, {}, nullptr, 0);
+    } else {
+        tv_w32(hAt, (Bit32u)(g_fullH / 2));
+        tv_queue_call(TV_AT_FRAME, code(0x14920), { 0, 0, (Bit32u)(w - 1), (Bit32u)(g_fullH / 2 - 1) }, {}, nullptr, 0);
+    }
     // pilot 2: pilot 1 as it starts, 30 units to its side
+    if (const char *e = getenv("WCTVSPLIT_OFF")) sscanf(e, "%d,%d", &g_offR, &g_offU);
     save_state(g_pilot[0]);
     memcpy(g_pilot[0].keys, MemBase + data(kKeyTable), kKeyCount);
     g_pilot[1] = g_pilot[0];
     memset(g_pilot[1].keys, 0, kKeyCount);
     load_state(g_pilot[1]);
-    tv_w32(data(0x7CA78), tv_r32(data(0x7CA78)) + 30 * 65536);
+    // (to pilot 1's right: the fixed-point attitude's first column, 1.0 = 0x10000)
+    for (int k = 0; k < 3; k++) {
+        const Bit32s right = (Bit32s)tv_r32(data(0x7CA94) + 4 * (Bit32u)(3 * k));
+        const Bit32s up = (Bit32s)tv_r32(data(0x7CA94) + 4 * (Bit32u)(3 * k + 1));
+        tv_w32(data(0x7CA78) + 4 * (Bit32u)k, tv_r32(data(0x7CA78) + 4 * (Bit32u)k) + (Bit32u)(right * g_offR + up * g_offU));
+    }
     save_state(g_pilot[1]);
     load_state(g_pilot[0]);
     g_live = 0;
+    g_owner.clear();
     g_dtPrev[0] = g_dtPrev[1] = 0;
     wclog(1, "Terminal Velocity split: two pilots, the screen %dx%d made two of %dx%d", w, g_fullH, w, g_fullH / 2);
 }
@@ -138,14 +179,32 @@ void begin_split() {
 // the pilot's own steps, given two frames' time: [0] the input and flight call, [1] the weapons call
 const Bit32u kPilotCalls[2][2] = { { 0x2D7BF, 0x2D7C4 }, { 0x2D0E6, 0x2D0EB } };
 Bit32s g_dtSaved[2] = { 0, 0 };
+Bit32s g_dtPilot = 0;              // this frame's two frames' time (the weapons call's), for the objects' updates
+Bit32s g_dtObj = 0;                // the frame's own time, while an object's update runs with the pilot's
+const Bit32u kObjUpdateBack = 0x24281;   // the objects' loop, back from an object's update (0x28630)
+const Bit32u kBlit = 0x1F19C;     // the frame buffer put on the screen (by its width: from [0x7CF44], the whole screen)
+std::vector<Bit32u> g_skipCalls;   // (WCTVSPLIT_SKIP=hex,hex: calls of the frame stepped over, image addresses: a probe)
 bool split_hook(Bit32u eip) {
     if (g_live < 0) return false;
+    for (size_t i = 0; i < g_skipCalls.size(); i++) if (eip == code(g_skipCalls[i])) { reg_eip = eip + 5; return true; }
+    if (eip == code(kBlit)) {
+        tv_w32(data(0x7CF44), g_rows[0]);   // (the whole buffer, both halves; the pilot's half again at its input call)
+        if (g_side) tv_w32(data(0x64D34), (Bit32u)g_fullW);
+        return true;
+    }
+    if (eip == code(kPilotCalls[0][0])) use_half(g_live);
+    if (eip == code(kObjUpdateBack)) {
+        if (g_dtObj) tv_w32(data(0x7CF24), (Bit32u)g_dtObj);
+        g_dtObj = 0;
+        return true;
+    }
     for (int c = 0; c < 2; c++) {
         if (eip == code(kPilotCalls[c][0])) {
             const Bit32u at = data(0x7CF24);
             const Bit32s dt = (Bit32s)tv_r32(at);
             g_dtSaved[c] = dt;
             tv_w32(at, (Bit32u)(dt + (g_dtPrev[c] ? g_dtPrev[c] : dt)));
+            if (c == 1) g_dtPilot = (Bit32s)tv_r32(at);
             g_dtPrev[c] = dt;
             return true;
         }
@@ -167,7 +226,20 @@ bool tv_split_on() {
 void tv_split_places(std::vector<Bit32u> &out) {
     if (g_diff < 0) { const char *e = getenv("WCTVSPLIT_DIFF"); g_diff = e && e[0] == '1'; }
     if (g_diff == 1) for (int k = 0; k < kNSteps; k++) out.push_back(code(kSteps[k]));
-    if (tv_split_on()) for (int c = 0; c < 2; c++) for (int e = 0; e < 2; e++) out.push_back(code(kPilotCalls[c][e]));
+    if (tv_split_on()) {
+        for (int c = 0; c < 2; c++) for (int e = 0; e < 2; e++) out.push_back(code(kPilotCalls[c][e]));
+        out.push_back(code(kBlit));
+        out.push_back(code(kObjUpdateBack));
+        g_skipCalls.clear();
+        if (const char *e = getenv("WCTVSPLIT_SKIP")) for (const char *c = e; *c;) {
+            char *end;
+            const unsigned long v = strtoul(c, &end, 16);
+            if (end == c) break;
+            g_skipCalls.push_back((Bit32u)v);
+            out.push_back(code((Bit32u)v));
+            c = *end ? end + 1 : end;
+        }
+    }
 }
 
 bool tv_split_hook(Bit32u eip) {
@@ -180,9 +252,14 @@ bool tv_split_hook(Bit32u eip) {
 void tv_split_frame() {
     if (!tv_split_on()) return;
     const Bit32u level = (Bit32u)tv_level();
-    if (g_live < 0 || level != g_level) {
+    if (level != g_level) {
         g_level = level;
-        begin_split();
+        g_live = -1;
+        g_levelFrames = 0;
+    }
+    if (g_live < 0) {
+        // (a second into the level: its start has placed the ship by then)
+        if (++g_levelFrames == 60) begin_split();
         return;
     }
     // the pilot whose frame ends: its state kept, its keys as the keyboard (pilot 1) or we (pilot 2) left them
@@ -202,9 +279,69 @@ void tv_split_frame() {
     memcpy(g_keysWritten, keys, kKeyCount);
     g_live = now;
     use_half(now);
+    if (++g_n % 120 == 1)
+        wclog(1, "Terminal Velocity split: frame %u, pilot %d, screen h %u, start %08x, pilot 1 at %d %d %d, pilot 2 at %d %d %d", g_n, now,
+              (unsigned)tv_r32(data(0x64D38)), (unsigned)tv_r32(data(0x7CF44)), (int)state_r32(g_pilot[0], 0x7CA78),
+              (int)state_r32(g_pilot[0], 0x7CA7C), (int)state_r32(g_pilot[0], 0x7CA80), (int)state_r32(g_pilot[1], 0x7CA78),
+              (int)state_r32(g_pilot[1], 0x7CA7C), (int)state_r32(g_pilot[1], 0x7CA80));
+    if (g_n % 600 == 1) {
+        wclog(1, "Terminal Velocity split: objects' updates made for pilot 1 %u, pilot 2 %u, skipped %u", g_owned[0], g_owned[1], g_skipped);
+        g_owned[0] = g_owned[1] = g_skipped = 0;
+    }
 }
 
 int tv_split_live() { return g_live; }
+
+// The objects' owners: each object's update (its AI, its mover) is made in the frames of the pilot nearest it, given
+// two frames' time; in the other pilot's frames it is skipped (as a puppet's is in a net game).  An object changes
+// hands when the other pilot is a fifth nearer.
+namespace {
+// a pilot's place (the live pilot's from the game's own places, the other's kept)
+Bit32s pilot_pos(int who, int k) {
+    return (Bit32s)(who == g_live ? tv_r32(data(0x7CA78) + 4 * (Bit32u)k) : state_r32(g_pilot[who], 0x7CA78 + 4 * (Bit32u)k));
+}
+double dist2_to(const Bit32s at[3], int who) {
+    double d = 0;
+    for (int k = 0; k < 3; k++) {
+        const double v = ((double)at[k] - (double)pilot_pos(who, k)) / 65536.0;
+        d += v * v;
+    }
+    return d;
+}
+}  // namespace
+
+bool tv_split_update(int i) {
+    if (g_live < 0 || i < 0) return false;
+    if ((size_t)i >= g_owner.size()) g_owner.resize((size_t)i + 1, 0xFF);
+    const Bit32u o = tv_object_addr(i);
+    if (!o) return false;
+    Bit32s at[3];
+    for (int k = 0; k < 3; k++) at[k] = (Bit32s)tv_r32(o + 4 * (Bit32u)k);
+    const double d[2] = { dist2_to(at, 0), dist2_to(at, 1) };
+    Bit8u &w = g_owner[(size_t)i];
+    if (w > 1) w = d[1] < d[0] ? 1 : 0;
+    else if (d[1 - w] < 0.64 * d[w]) w = (Bit8u)(1 - w);
+    if (w != g_live) { g_skipped++; return true; }
+    g_owned[g_live]++;
+    if (g_dtPilot) {
+        g_dtObj = (Bit32s)tv_r32(data(0x7CF24));
+        tv_w32(data(0x7CF24), (Bit32u)g_dtPilot);
+    }
+    return false;
+}
+
+// At the place where the game's net mode draws its other players: the other pilot's ship, where it is (its model,
+// place and angles as its frame left them).
+void tv_split_draw() {
+    if (g_live < 0) return;
+    const Pilot &o = g_pilot[1 - g_live];
+    if (o.state.empty() || (Bit32s)state_r32(o, 0x7CED8) <= 0) return;
+    const Bit32u model = state_r32(o, 0x7CEC4);
+    if (!model) return;
+    std::vector<Bit32u> scratch(6);
+    for (int k = 0; k < 6; k++) scratch[k] = state_r32(o, 0x7CA78 + 4 * (Bit32u)k);
+    tv_queue_call(TV_AT_DRAW, tv_fn(TV_FN_DRAW_MODEL), { TV_SCRATCH, model, 0x10000 }, scratch, nullptr, 0);
+}
 
 void tv_split_key(int scan, bool down) {
     if (scan >= 0 && scan < (int)kKeyCount) g_pilot[1].keys[scan] = down ? 1 : 0;
