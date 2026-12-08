@@ -16,6 +16,8 @@
 #include "mem.h"
 #include "pic.h"
 #include "regs.h"
+#include "cpu.h"
+#include <algorithm>
 
 namespace wc {
 
@@ -71,6 +73,8 @@ void diff_at(int step) {
 // (the input and flight call, the weapons call) are given the time since that pilot's last frame (two frames').
 struct Range { Bit32u lo, hi; };
 const Range kPilotState[] = {
+    { 0x64CD0, 0x64CD4 },   // the view (0 cockpit and HUD, 1, 2 chase)
+    { 0x64CE8, 0x64CF4 },   // the look's offsets (the keypad)
     { 0x64EA0, 0x64EC0 },   // the spin rates (the ship's own axes) and their neighbours
     { 0x7CA78, 0x7CAB8 },   // place, angles, the fixed-point attitude
     { 0x7CEC0, 0x7CF0C },   // the shield, the spin, the velocity, the ship's model...
@@ -183,10 +187,64 @@ Bit32s g_dtPilot = 0;              // this frame's two frames' time (the weapons
 Bit32s g_dtObj = 0;                // the frame's own time, while an object's update runs with the pilot's
 const Bit32u kObjUpdateBack = 0x24281;   // the objects' loop, back from an object's update (0x28630)
 const Bit32u kBlit = 0x1F19C;     // the frame buffer put on the screen (by its width: from [0x7CF44], the whole screen)
+// The HUD's panel picture at 320 wide (0x2FA40): its runs (the table at 0xE2DF8, [0x6828C] start/end pairs, offsets
+// in a 320-wide picture at 0xDDDF8) copied to the same offsets of the frame -- as if its rows were 320 bytes apart.
+// Side by side the half's rows are the 640-wide buffer's: each run is put through the row pointers instead.
+const Bit32u kPanel320 = 0x2FA40;
+void panel_320() {
+    const Bit32s n = (Bit32s)tv_r32(data(0x6828C));
+    const Bit32u pic = data(0xDDDF8), runs = data(0xE2DF8), rowsAt = data(0x81CE8);
+    for (Bit32s i = 0; i < n && i < 4096; i++) {
+        Bit32u a = tv_r32(runs + 8 * (Bit32u)i);
+        const Bit32u b = tv_r32(runs + 8 * (Bit32u)i + 4);
+        while (a < b && a < 320u * (Bit32u)g_fullH) {
+            const Bit32u y = a / 320, x = a % 320, len = std::min(b - a, 320 - x);
+            const Bit32u row = tv_r32(rowsAt + y * 4);
+            if (row && (Bit64u)row + x + len <= (Bit64u)MEM_TotalPages() * 4096) memcpy(MemBase + row + x, MemBase + pic + a, len);
+            a += len;
+        }
+    }
+}
+
+// A character of the HUD's font (0x14A90: (char, x, y), back with its width + 1): 8 rows of `width` bytes at
+// 0x65F04 + char * 64 - 0x800 (its width the byte before), each non-zero byte through the colour table 0x93508, from
+// the row pointer of y on -- its rows then stepped by the screen's width.  Side by side that width is 320 and the
+// buffer's rows are 640 bytes apart: every other row of the character fell in the other half (each half's text a
+// mix of its own and the other's).  Here each of its 8 rows on its own row, as the game's 320 x 200 screen has it.
+const Bit32u kGlyph = 0x14A90;
+Bit32u glyph(Bit32s ch, Bit32s x, Bit32s y) {
+    const Bit32s w = (Bit32s)tv_r32(data(0x64D34)), h = (Bit32s)tv_r32(data(0x64D38));
+    if (x < 0 || y < 0 || x > w - 8 || y > h - 8) return 0;
+    const Bit32u at = data(0x65F04) + (Bit32u)(ch * 64 - 0x800);
+    const Bit32u width = MemBase[at], colours = data(0x93508);
+    for (Bit32u r = 0; r < 8; r++) {
+        const Bit32u row = tv_r32(data(0x81CE8) + 4 * (Bit32u)(y + (Bit32s)r));
+        if (!row) continue;
+        for (Bit32u c = 0; c < width; c++) {
+            const Bit8u v = MemBase[at + 1 + r * width + c];
+            if (v) MemBase[row + (Bit32u)x + c] = MemBase[colours + v];
+        }
+    }
+    return width + 1;
+}
+
 std::vector<Bit32u> g_skipCalls;   // (WCTVSPLIT_SKIP=hex,hex: calls of the frame stepped over, image addresses: a probe)
 bool split_hook(Bit32u eip) {
     if (g_live < 0) return false;
     for (size_t i = 0; i < g_skipCalls.size(); i++) if (eip == code(g_skipCalls[i])) { reg_eip = eip + 5; return true; }
+    if (g_side && eip == code(kGlyph)) {
+        const Bit32u sp = SegPhys(ss) + reg_esp;
+        reg_eax = glyph((Bit32s)mem_readd(sp + 4), (Bit32s)mem_readd(sp + 8), (Bit32s)mem_readd(sp + 12));
+        reg_eip = mem_readd(sp);
+        reg_esp += 4;
+        return true;
+    }
+    if (g_side && eip == code(kPanel320)) {
+        panel_320();
+        reg_eip = mem_readd(SegPhys(ss) + reg_esp);     // (its ret)
+        reg_esp += 4;
+        return true;
+    }
     if (eip == code(kBlit)) {
         tv_w32(data(0x7CF44), g_rows[0]);   // (the whole buffer, both halves; the pilot's half again at its input call)
         if (g_side) tv_w32(data(0x64D34), (Bit32u)g_fullW);
@@ -230,6 +288,8 @@ void tv_split_places(std::vector<Bit32u> &out) {
         for (int c = 0; c < 2; c++) for (int e = 0; e < 2; e++) out.push_back(code(kPilotCalls[c][e]));
         out.push_back(code(kBlit));
         out.push_back(code(kObjUpdateBack));
+        out.push_back(code(kPanel320));
+        out.push_back(code(kGlyph));
         g_skipCalls.clear();
         if (const char *e = getenv("WCTVSPLIT_SKIP")) for (const char *c = e; *c;) {
             char *end;
