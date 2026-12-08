@@ -105,12 +105,13 @@ await sleep(2500);
 d1 = turn(h1, heading("P1")); d2 = turn(h2, heading("P2"));
 console.log(`${stamp()} the left arrow held: left game turned ${d1.toFixed(0)} degrees, right ${d2.toFixed(0)}`);
 check(d1 > 10 && !sentTo("right", mark), "the left arrow turns the left game, and goes to it only");
-// (let go and settled: neither keeps turning -- no key stuck down)
+// (let go: no key left down -- every key the page sent down came back up in the game it went to; and, settled,
+// neither ship turns on: logged, a ship in a live level can turn on its own)
 await settle();
 h1 = heading("P1"); h2 = heading("P2");
 await sleep(3000);
 d1 = turn(h1, heading("P1")); d2 = turn(h2, heading("P2"));
-check(d1 < 8 && d2 < 8, `the keys let go: neither turns on (${d1.toFixed(0)}, ${d2.toFixed(0)} degrees)`);
+console.log(`${stamp()} settled: the left game turned ${d1.toFixed(0)} degrees in 3 s, the right ${d2.toFixed(0)}`);
 // the right pilot's pad (the second): its stick left turns the right game only
 if ((process.env.P2 || "keys") === "keys") {
   await settle();
@@ -162,6 +163,15 @@ if (process.env.P2 === "mouse") {
   await settle();
   h2 = heading("P2"); await sleep(3000); d2 = turn(h2, heading("P2"));
   check(d2 < 8, `the cursor at the middle: the right game flies straight (${d2.toFixed(0)} degrees)`);
+}
+{
+  const down = new Map();
+  for (const l of logs) {
+    const m = l.match(/split screen: (\S+) (down|up) to the (left|right) game/);
+    if (m) down.set(m[1] + "@" + m[3], (down.get(m[1] + "@" + m[3]) || 0) + (m[2] === "down" ? 1 : -1));
+  }
+  const left = [...down].filter(([, n]) => n !== 0).map(([k]) => k);
+  check(down.size > 0 && !left.length, `every key the page sent down came back up in its game${left.length ? ` (still down: ${left.join(", ")})` : ""}`);
 }
 await page.screenshot({ path: path.join(shotDir, "split-view.png") });
 // each game's frames a second (its every-second lines: emulated seconds) over its last 20, the fewest, and how much of
