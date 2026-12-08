@@ -271,10 +271,13 @@ bool scan() {
     return true;
 }
 
+std::vector<Bit32u> g_splitPlaces;     // (wcnet_tv_split.cpp's)
 void set_watch(bool on) {
     for (int i = 0; i < P_COUNT; i++) {
         if (g_places[i]) wc_net_watch32[g_places[i] & 0xffff] = on;
     }
+    if (on) { g_splitPlaces.clear(); tv_split_places(g_splitPlaces); }
+    for (size_t i = 0; i < g_splitPlaces.size(); i++) wc_net_watch32[g_splitPlaces[i] & 0xffff] = on;
 }
 
 void clear_calls();
@@ -652,6 +655,9 @@ void tv_check_hooks(Bit32u eip) {
     if (quick_hook(eip)) {
         return;
     }
+    if (tv_split_hook(eip)) {
+        return;
+    }
     tv_span_returned(eip);          // (the check: the game's own code back where the twin's ended)
     if (eip == g_places[P_FRAME]) {
         if (g_paceResume) {
@@ -666,6 +672,7 @@ void tv_check_hooks(Bit32u eip) {
         g_frames++;
         g_lastFrameMs = PIC_FullIndex();
         g_counts[0]++;
+        tv_split_frame();
         tv_pilot_frame();
         tv_session_frame();
         tv_span_map_frame();
@@ -949,6 +956,14 @@ Bit32u tv_data(int id) { return g_found && id >= 0 && id < D_COUNT ? g_data[id] 
 
 bool tv_script_item(const std::string &item, double t) {
     if (tv_pilot_item(item, t)) {
+        return true;
+    }
+    if (item.compare(0, 9, "!tvp2key=") == 0) {
+        // !tvp2key=<scan code, hex>:<1|0>: split screen's pilot 2 presses or lets go of a key
+        const int scan = (int)strtol(item.c_str() + 9, NULL, 16);
+        const char *c = strchr(item.c_str() + 9, ':');
+        tv_split_key(scan, c && atoi(c + 1) != 0);
+        wclog(1, "key script %.1fs: Terminal Velocity split: pilot 2's key %02x %s", t, scan, c && atoi(c + 1) ? "down" : "up");
         return true;
     }
     if (item.compare(0, 7, "!tvlow=") == 0) {

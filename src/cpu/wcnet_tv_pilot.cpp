@@ -114,6 +114,7 @@ void key(int scanDataId, bool down, bool &wrote) {
 }  // namespace
 
 void tv_pilot_frame() {
+    if (tv_split_live() == 1) return;           // (split screen: the rigs' pilot flies pilot 1)
     if (g_mode == M_OFF && !g_fire && !g_wroteFire && !g_wroteBurn && !g_god && PIC_FullIndex() >= g_burnUntil) return;
     TvShip s;
     if (!tv_player(&s)) return;

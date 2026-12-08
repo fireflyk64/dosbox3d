@@ -74,6 +74,14 @@ enum TvFn { TV_FN_FIRE = 0, TV_FN_DRAW_MODEL = 1, TV_FN_HIT = 2, TV_FN_LOAD_MODE
 Bit32u tv_fn(TvFn f);           // the function's linear address (0: none)
 Bit32u tv_data(int dataId);     // a tvsig::D_* address (0: none)
 
+// Split screen (wcnet_tv_split.cpp, WCTVSPLIT=1): two pilots at this machine.
+bool tv_split_on();
+void tv_split_frame();          // at a frame's top
+void tv_split_places(std::vector<Bit32u> &out);   // more places to watch (linear), once the program is found
+bool tv_split_hook(Bit32u eip);  // one of them reached (true: nothing more to do there)
+int tv_split_live();            // whose frame this is: 0 pilot 1, 1 pilot 2 (-1: no split)
+void tv_split_key(int scan, bool down);   // pilot 2's keys (the game's scan codes)
+
 // Key-script aids (wcnet_hooks.cpp): "!tv..." items; true when the item was one of ours.
 bool tv_script_item(const std::string &item, double t);
 
