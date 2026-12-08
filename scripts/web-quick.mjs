@@ -42,7 +42,7 @@ async function openPage(who, callsign, phone = false, hostNow = false, script = 
   page.on("console", (m) => {
     const t = m.text();
     logs.push(t);
-    if (/quick|Raptor: (HOST|GUEST|In |.*joined|everybody|the host's wave|the wave begins|Waiting)|lobby: (joined|player|asked)|could not|Aborted|RuntimeError|not a build|failed/.test(t)) {
+    if (/quick|Raptor: (HOST|GUEST|In |.*joined|everybody|the host's wave|the wave begins|Waiting)|lobby: (joined|player|asked)|could not|Aborted|RuntimeError|not a build|failed|about to be flown|the level done|level is done|past the farthest|level \d+ \(\S+\) flown, not/.test(t)) {
       console.log(`${stamp()} [${who}] ${t.slice(0, 190)}`);
     }
   });
@@ -249,7 +249,10 @@ if (process.env.DOSBOX) {
 }
 // (NEXT=1, Terminal Velocity: the first's level done -- its exit, !tvdone -- 90 s after its boot: both must fly the
 // campaign's next level, not the first again)
-const a = await openPage("first", "Alpha", false, false, process.env.NEXT && GAME === "tv" ? "1:!tvgod=1,90:!tvdone" : "");
+// (Space, each game's own key script, passes the level's end screen, its stats: Enter does nothing there, and the page's
+// keys do not reach a headless page's game)
+const NEXT_SPACE = [100, 104, 108, 112, 116, 120].map((t) => `${t}:space`).join(",");
+const a = await openPage("first", "Alpha", false, false, process.env.NEXT && GAME === "tv" ? `1:!tvgod=1,90:!tvdone,${NEXT_SPACE}` : "");
 // (/dosbox/'s own panels are not shown on a one-game page; its picture is not until the game runs)
 const shown = await a.page.evaluate(() => ["top", "deck", "pilotBar", "saves"].filter((id) => document.getElementById(id).offsetParent !== null));
 check(shown.length === 0, `first: the multiplayer page's own panels are not shown (${shown.join(", ") || "none"})`);
@@ -267,7 +270,7 @@ if (process.env.RACE) {
   check(/Waiting for other players/.test(await state(a)), "first: nobody to join: hosting, waiting for another pilot");
   check(await a.page.$eval("#qNow", (el) => !el.hidden), "first: Start now offered while alone");
   await shot(a, "quick-waiting.png");
-  b = await openPage("second", "Bravo", !!process.env.PHONE);
+  b = await openPage("second", "Bravo", !!process.env.PHONE, false, process.env.NEXT && GAME === "tv" ? `1:!tvgod=1,${NEXT_SPACE}` : "");
   await b.page.click("#qPlay");
 }
 // both pages' games start by themselves
@@ -291,6 +294,13 @@ if (GAME === "rap") {
 }
 // NEXT=1 (TV): after the first's level done, both games fly the campaign's second level (index 1), neither the first again
 if (process.env.NEXT && GAME === "tv") {
+  for (let i = 0; i < 60 && !all(a, /the level done/).length; i++) await sleep(1000);
+  console.log(`${stamp()} next: ${all(a, /the level done/).length ? "the first's level done" : "the first's level NOT done"}`);
+  for (let i = 0; i < 25; i++) {
+    await sleep(2000);
+    if ([a, b].every((p) => all(p, /Terminal Velocity: level 1 \(/).length)) break;
+  }
+  await sleep(5000);
   for (const p of [a, b]) {
     const lv = all(p, /Terminal Velocity: level \d+ \(\S+\) about to be flown/).map((l) => /level (\d+)/.exec(l)[1]);
     check(lv.length >= 2 && lv[lv.length - 1] === "1" && !lv.slice(lv.indexOf("1")).includes("0"),
