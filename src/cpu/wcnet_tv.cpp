@@ -645,6 +645,27 @@ static void detail_frame() {
 
 void tv_set_low_detail(bool on) { g_lowWanted = on ? 1 : 0; }
 
+// The next weapon with ammunition (the page's split screen: the right pilot's R key and middle button; the game has
+// only its number keys, 1-7 the slots 1-7, each taken by the weapons' frame only when its slot has ammunition): the
+// number key of the next such slot after the one chosen, pressed in the game's key table at the next frame's top (the
+// game lets it go itself as it takes it).
+static bool g_nextWeaponWanted = false;
+void tv_next_weapon() { g_nextWeaponWanted = true; }
+static void next_weapon_frame() {
+    if (!g_nextWeaponWanted) return;
+    g_nextWeaponWanted = false;
+    const Bit32u d = g_data[D_PLAYER_POS] - 0x7CA78;      // (the data object's place: the shareware's image address + d)
+    const int cur = (int)tv_r32(d + 0xAD8E4);
+    for (int k = 1; k <= 7; k++) {
+        const int slot = (cur >= 1 && cur <= 7 ? cur - 1 + k : k - 1) % 7 + 1;
+        if (slot != cur && (Bit32s)tv_r32(d + 0xA7984 + 8 * (Bit32u)slot) != 0) {
+            mem_writeb_checked(g_data[D_KEY_TABLE] + 1 + (Bit32u)slot, 1);
+            wclog(1, "Terminal Velocity: the next weapon: slot %d (from %d)", slot, cur);
+            return;
+        }
+    }
+}
+
 void tv_check_hooks(Bit32u eip) {
     if (!g_found) {
         return;
@@ -673,6 +694,7 @@ void tv_check_hooks(Bit32u eip) {
         g_lastFrameMs = PIC_FullIndex();
         g_counts[0]++;
         tv_split_frame();
+        next_weapon_frame();
         tv_pilot_frame();
         tv_session_frame();
         tv_span_map_frame();

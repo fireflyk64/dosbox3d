@@ -33,6 +33,9 @@ bool tv_found();
 // The page's Low detail (Shadows 486, Debris Off; off: Shadows Pentium, Debris Normal), written at the next frame's top.
 void tv_set_low_detail(bool on);
 
+// The next weapon with ammunition, chosen at the next frame (the page's split screen: the right pilot's R key).
+void tv_next_weapon();
+
 // The flight's facts (all 0 / false while not found).  Positions and angles are the game's: 32-bit world units,
 // angles 16-bit (0x10000 a turn) kept in 32-bit words.
 bool tv_in_flight();            // a level is being flown (frames seen within the last half second)

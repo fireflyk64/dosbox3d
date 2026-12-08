@@ -870,7 +870,13 @@ function tvPrepare(FS, root, opts = {}) {
   // makes them in flight: src/cpu/wcnet_tv.cpp's tv_set_low_detail)
   set("perspectiveFlag,", () => ["1", opts.lowDetail ? "1" : "2"]);
   set("textureResolution", () => ["1"]);
-  set("autoLevel,", (v) => { if (v.length > 4) v[4] = opts.lowDetail ? "0" : "1"; return v; });
+  set("autoLevel,", (v) => {
+    if (v.length > 4) v[4] = opts.lowDetail ? "0" : "1";
+    // (opts.mouse: the split screen's right pilot on the mouse -- the game's own Control: Mouse, mouseControl 1; the
+    // left pilot and everyone else as the game's file has it)
+    if (opts.mouse !== undefined && v.length > 1) v[1] = opts.mouse ? "1" : "0";
+    return v;
+  });
   let control = "";
   set("joystickActive,", (v) => {
     if (opts.joystick) { control = "the gamepad (built in)"; return ["2", "64", "64", v[3] || "0", v[4] || "0"]; }
@@ -879,6 +885,7 @@ function tvPrepare(FS, root, opts = {}) {
   });
   if (opts.joystick) set("xStickMin,", () => ["0", "0", "128", "128"]);
   FS.writeFile(`${root}/VOX.INI`, new TextEncoder().encode(lines.join("\r\n")));
+  if (opts.mouse) control = control ? control + ", the mouse steers" : "the mouse steers";
   said.push(`VOX.INI: 640 x 480, ${opts.lowDetail ? "low detail (Shadows 486, Debris Off)" : "the best detail but Debris Normal"}${control ? ", " + control : ""}${vox ? "" : " (made)"}`);
   return `Terminal Velocity's settings: ${said.join("; ")}`;
 }

@@ -571,52 +571,34 @@ docs/raptor.md section 11).
   the third joins the second's room: QUICK PAGE OK, each sees the other's marker); `scripts/web-tv.sh 320` (/dosbox's
   route through the menus: TV PAGE OK, the host's craft drawn by the guest's game).
 
-## 10. Split screen: two pilots at one machine (2026-12-08)
+## 10. Split screen: two games side by side (2026-12-08)
 
-The user: "Lets go option 3. We need to have this built into the game" -- after learning that the game has no split
-screen of its own (the shareware's and GOG's `GAME.EXE` both: net play only, `COMMIT.EXE`'s Dogfight, Team Dogfight
-and Base Defender on `multi%d.lvl`, one view a machine).  So the layer builds one into it
-(`src/cpu/wcnet_tv_split.cpp`, `WCTVSPLIT=1`; the page's "Play split screen" on /tv): one world, two ships, the
-screen in two, side by side (the user's pick over one above the other: each pilot keeps all 240 of the game's rows).
+The page's split screen (/tv?split, desktop only: hidden on phones and tablets, and without ?split -- the user: "it's
+not ready yet") is **two whole games, one a pilot**, each an ordinary Terminal Velocity at its full detail with its own
+keys, view, HUD and markers, side by side in one page and joined by the co-op of section 5.  Nothing of one game is the
+other's: no state shared or swapped.
 
-* **A frame is one pilot's.**  At the frame's top (0x2D0D7) the pilot whose frame ended has its state kept and the
-  other's put in the game's own places (`kPilotState`: place and attitude 0x7CA78.., the shield, spin and velocity
-  0x7CEC0-0x7CF0C, the flight's float attitude and keys' ramps 0x81C90.., the mouse buttons' actions 0x81C28..,
-  weapons 0xA7980.. and 0xAD8B4.., the throttle 0x64C94 and its least 0x7CE3C, the controls 0x64C88 / 0x64DD4..,
-  the view 0x64CD0, the look 0x64CE8.., the camera 0x64C7C, the death's time 0x64D10).  How they were found:
-  `WCTVSPLIT_DIFF=1` records which data each step of the frame writes (`split-diff.txt`).
-* **Its half of the screen.**  The game's screen is made 320 x 240 (`[0x64D34]`), its view window set to it
-  (0x14920), and the frame buffer's row pointers (0x81CE8) and start (`[0x7CF44]`) moved to the pilot's half; the
-  copy to the VGA (0x1F19C) is given the whole buffer's start.  The HUD is the game's own 320-wide one: its panel's
-  picture (0x2FA40: runs of a 320-wide picture) and its font's characters (0x14A90) stepped their rows by the
-  screen's width, 320, where the buffer's rows are 640 apart, so both are drawn natively through the row pointers.
-  `WCTVSPLIT_SIDE=0`: one above the other (640 x 120 each).
-* **Time.**  The world runs every frame at the frame's own time; the pilot's own steps (the input and flight call
-  0x2D7BF, the weapons call 0x2D0E6) get two frames' time.  Each object's update is made in the frames of the pilot
-  nearer it (a fifth nearer to change hands), with two frames' time, and skipped in the other's.
-* **The other pilot's ship** is drawn at the net mode's remote-ship place (0x2D0FF) from its kept state.
-* **Deaths.**  A pilot dead while the other flies flies again beside it after 4 s of its wreck (shield full); both
-  dead, the game's own end (5 s, GAME OVER, Retry Mission) on the whole screen.  The level loop's exits (0x2D915,
-  0x2D9DD) give the whole screen back with pilot 1's state; a level's start begins the split again.
-* **Tunnels.**  One pilot into a tunnel (or out) brings the other along, 8 units behind it (the world is one).
-* **Controls (the user's layout).**  Pilot 1 (left): the game's keys, Y a second afterburner key, = and - its speed
-  (A, its own speed key, is pilot 2's).  Pilot 2 (right): `WCTVSPLIT_P2=mouse` (the page's default; the game's own mouse
-  steering in its frames, left fires, right the afterburner, the middle button a click the next weapon and a drag
-  up or down the speed) or `keys`: W A S D, Q E roll, Shift fire, Tab afterburner, T G speed, R next weapon -- never
-  on the game's keyboard (`wc_net_key_filter`); on the page a second controller presses those keys.  The real
-  keyboard's keys are told apart from the game's own writes to its key table (`wc_net_key_scan`): pilot 2's mouse
-  buttons press its fire and afterburner keys there at its frame's end.
-* Rig aids: `!tvp2key=<scan hex>:<1|0>`, `!tvsplitdie=<1|2>`, `!tvsplitfuel=<n>`, `WCTVSPLIT_PILOT=2` (the rigs'
-  pilot flies pilot 2), `WCTVSPLIT_OFF=<right>,<up>` (pilot 2's start beside pilot 1), `WCTVSPLIT_SKIP=<calls>`.
-  Page test: `MJS=web-tv-split.mjs GAME=tv scripts/web-quick.sh` (TV SPLIT OK).
-* **Online (the default; the user: "make it on by default", "split machine is just one seat").**  Play split screen
-  finds or makes a room as Play does and flies at once when nobody else is there; its arrow's menu has "Play split
-  screen offline" (a room of one).  The machine is one seat; its second pilot is a second report of that seat
-  (`TvState.second`), which the others keep as the seat's wing (callsign + " 2"), draw, smooth and mark.  The owners
-  go by each seat's nearest pilot (a split screen's two both count), launches and the level's reinforcements count
-  both of its pilots (a group's craft put about each pilot in turn), each pilot's afterburner flame from its own fuel.
-  The session reads the machine's pilots through the split (`tv_split_ship`), never the game's live places (they are
-  whichever pilot's frame it is).  A split screen draws no markers (its views are halves).  The right pilot's
-  controller: the pad other than the page's choice, or the second pad, or the only one, claimed on the page's
-  controller channel so the page never picks it up for the left pilot.  Page tests: `SECOND=1` (a second page joins:
-  draws two ships a frame) and `OFFLINE=1`.
+* **The split view** (web/wc.js `openSplitView`): two frames of the /tv page itself (`?splitpilot=1|2`), each showing its
+  picture alone.  Online (Play split screen): pilot 1 hosts a room of the lobby server as Play would and pilot 2 joins it
+  by its code -- two seats; others can join.  Offline (its arrow's "Play split screen offline"): the two frames' own room,
+  `localGame` -- the lobby client's room as wc.js and src/wclobby_web.js use it (players, events, reliable and
+  best-effort sends) over a MessageChannel the parent hands them: no server, no WebRTC, static files only (the user:
+  "it works on a completely isolated computer static file serving only", "that way if pqrstuvw.xyz is down the
+  splitscreen works").  The two frames share their tab's sessionStorage: each keeps its own room token and its own
+  controller (`#1`, `#2`).
+* **The keyboard** is the parent's to share out, wherever the focus is (a frame hands its keys up): the right pilot's W A S
+  D, Q E, Shift, Tab, T G to the right game as its arrows, Home PgUp, Space, Alt, A Z (R: its next weapon with ammunition,
+  `wc_web_tv_next_weapon`); Y, = and - to the left game as Alt, A and Z; every other key to the left game.  A key comes
+  back up in the game it went down in; every key is let go when the page loses the focus.
+* **Controllers**: each game reads its own (the first pad the left pilot's, the second the right's; one pad alone the
+  right pilot's when it flies by keys and pad).  **The mouse** is the right game's when its pilot flies by it (VOX.INI
+  mouseControl 1): left fires, right the afterburner, the middle button a click the next weapon and a drag the speed.
+* Test: `scripts/web-tv-split.mjs` (`MJS=web-tv-split.mjs GAME=tv scripts/web-quick.sh`; `OFFLINE=1` with a lobby
+  address that is not there; `SECOND=1` a third page joins): both fly, each key in one game only, none stuck, the
+  second pad the right game's; each game's frames a second and its pictures as shown.  Measured (headless, this box):
+  both games 60 frames a second (the fewest 59-60); pictures shown 53-59 a second each against 69 for one game alone
+  (the emulated VGA's 70 Hz), the longest gap ~40 ms either way.
+* The first attempt -- one game flown by two pilots by turns, its player's state swapped each frame
+  (`src/cpu/wcnet_tv_split.cpp`, `WCTVSPLIT=1`, native only now) -- missed per-player state the game keeps (ground objects
+  missing for the second pilot, keys and forces on the wrong pilot, the 320 mode's shorter view): the user, "it's very
+  buggy ... can we come up with a design that isn't so bug prone".

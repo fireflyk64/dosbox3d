@@ -206,7 +206,9 @@ export function initControls(host) {
   const $ = (id) => document.getElementById(id);
   let cfg = loadConfig();
   let choice = null;            // padKey of this window's controller, NONE, or null (nothing chosen yet)
-  try { choice = sessionStorage.getItem(CHOICE_KEY); } catch (e) { /* per page load then */ }
+  // (host.storageSuffix: the split screen's two games share their tab's sessionStorage, each its own choice)
+  const choiceKey = CHOICE_KEY + (host.storageSuffix || "");
+  try { choice = sessionStorage.getItem(choiceKey); } catch (e) { /* per page load then */ }
   let capture = null;           // { kind: "button" | "axis", id, axes: [...], down: Set } while remapping
   let listed = "";              // the controllers the picker currently shows
   const held = new Map();       // action id -> true while its keys are down
@@ -244,7 +246,7 @@ export function initControls(host) {
     if (choice && choice !== NONE && channel && padOf(choice) !== padOf(key)) channel.postMessage({ t: "release", key: padOf(choice) });
     releaseAll();
     choice = key;
-    try { if (key) sessionStorage.setItem(CHOICE_KEY, key); else sessionStorage.removeItem(CHOICE_KEY); } catch (e) { /* fine */ }
+    try { if (key) sessionStorage.setItem(choiceKey, key); else sessionStorage.removeItem(choiceKey); } catch (e) { /* fine */ }
     capture = null;
     lastClaim = 0;
     listed = "";
@@ -545,9 +547,13 @@ export function initControls(host) {
   function tick() {
     const now = performance.now();
     const list = pads();
-    // Nothing chosen in this window yet: the first controller that presses a
-    // button while the window has the focus becomes its controller.
-    if (choice === null && document.hasFocus()) {
+    // The page says which controller is this window's (the split screen's two games: the first pad the left
+    // pilot's, the second the right's -- host.autoPad), or nothing chosen in this window yet: the first controller
+    // that presses a button while the window has the focus becomes its controller.
+    const wanted = host.autoPad ? host.autoPad(list) : undefined;
+    if (wanted !== undefined) {
+      if (wanted !== choice) choose(wanted, "the split screen's");
+    } else if (choice === null && document.hasFocus()) {
       const p = list.find((q) => !usedElsewhere(padKey(q)) && q.buttons.some((b) => b.pressed));
       if (p) choose(padKey(p), "picked up from its button press");
     }

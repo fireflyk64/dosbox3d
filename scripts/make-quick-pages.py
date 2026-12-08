@@ -95,6 +95,20 @@ STYLE = """
   #qSplitMore { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding-left: 8px; padding-right: 8px; }
   #qSplitMenu { position: absolute; top: 100%; left: 0; z-index: 20; margin-top: 4px; }
   #qSplitMenu button { white-space: nowrap; }
+  /* the split view: two games side by side (web/wc.js openSplitView), each a frame of this page */
+  #splitView { position: fixed; inset: 0; z-index: 1000; background: #000; display: flex; flex-direction: column; outline: none; }
+  #splitBar { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; padding: 4px 10px; font-size: 12px; color: var(--muted); }
+  #splitBar b { color: var(--green); }
+  #splitBar button { font-size: 12px; padding: 2px 10px; }
+  #splitState { margin-left: auto; color: var(--green); }
+  #splitPair { flex: 1; display: flex; min-height: 0; }
+  #splitPair iframe { flex: 1; border: 0; min-width: 0; background: #000; }
+  body.splitting { overflow: hidden; }
+  /* a split screen's game: its picture alone, as large as its frame allows */
+  body.splitpilot { overflow: hidden; background: #000; }
+  body.splitpilot #quick { visibility: hidden; }
+  body.splitpilot #screen { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 50; background: #000; }
+  body.splitpilot #canvas { width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; outline: none; }
   #qLow { width: 16px; height: 16px; margin: 0; accent-color: var(--green); cursor: pointer; }
   #qState { min-height: 1.5em; color: var(--green); font-size: 14px; }
   #qState[data-state="error"] { color: var(--red); }

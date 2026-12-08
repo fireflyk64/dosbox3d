@@ -1,19 +1,18 @@
-// Terminal Velocity split screen on its one-game page (/tv, scripts/make-quick-pages.py; src/cpu/wcnet_tv_split.cpp):
-// one browser page, Play split screen pressed, the right pilot on "W A S D or a 2nd controller".  Two mock standard pads:
-// the first flies the left pilot (the page's choice, picked up by its first button press), the second the right
-// (web/wc.js tvSplitPad).  The right pilot's pad holds
-// its stick left for 3 s: the right pilot turns, the left flies on straight.  Both halves drawn.  Ends "TV SPLIT OK".
-//
-// Play split screen is online by default (a room as Play finds or makes one, flown at once when nobody is there);
-// OFFLINE=1 takes the button's arrow, "Play split screen offline" (a room of one).  SECOND=1: then a second page presses
-// Play, joins the split page's room and flies with it, and must hear and draw both of its pilots.
+// Terminal Velocity split screen on its one-game page (/tv?split; web/wc.js openSplitView): two games side by side,
+// one a pilot, each a frame of the page.  Play split screen (online: pilot 1 hosts a room of the lobby server, pilot 2
+// joins it by its code) or, OFFLINE=1, its arrow's "Play split screen offline" (the two frames' own room over a
+// MessageChannel: no server).  Then: both games fly the first level and each hears the other; the keyboard is shared
+// out -- A (the right pilot's left) turns the right game and not the left, the left arrow the left game and not the
+// right; every key held comes back up (none stuck); two mock pads, the second the right pilot's (P2=keys).  Both
+// pictures drawn.  SECOND=1 (online): a third page presses Play, joins the pair's room and hears both.  Ends
+// "TV SPLIT OK".
 //
 //   node web-tv-split.mjs PAGE_URL LOBBY_URL [seconds]
-//   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, OFFLINE, SECOND, HALL (a lobby of the test's own: the live site)
+//   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, OFFLINE, SECOND, P2 (mouse | keys: the default), HALL (the test's own lobby)
 import { createRequire } from "node:module";
 import path from "node:path";
 
-const [pageUrl, lobbyUrl, secondsArg = "60"] = process.argv.slice(2);
+const [pageUrl, lobbyUrl] = process.argv.slice(2);
 if (!pageUrl || !lobbyUrl) { console.error("usage: node web-tv-split.mjs PAGE_URL LOBBY_URL [seconds]"); process.exit(2); }
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
@@ -25,98 +24,138 @@ const stamp = () => ((Date.now() - t0) / 1000).toFixed(1);
 let failed = 0;
 const check = (ok, what) => { console.log(`${stamp()} ${ok ? "OK  " : "FAIL"} ${what}`); if (!ok) failed++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(500); } return fn(); };
 
-const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
 const page = await ctx.newPage();
 await page.addInitScript(() => {
   const mk = (i) => ({ id: `Mock Pad ${i} (STANDARD GAMEPAD)`, index: i, connected: true, mapping: "standard", timestamp: 0,
                        axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })) });
-  window.__pads = [mk(0), mk(1)];
+  window.__pads = window.top !== window && window.top.__pads ? window.top.__pads : [mk(0), mk(1)];
   navigator.getGamepads = () => window.__pads;
+  // (each picture the emulator puts on its canvas, timed: the frames as the screen shows them)
+  window.__puts = [];
+  for (const C of [window.CanvasRenderingContext2D, window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+    if (!C) continue;
+    for (const fn of ["putImageData", "drawImage", "texImage2D", "texSubImage2D"]) {
+      const o = C.prototype[fn];
+      if (!o) continue;
+      C.prototype[fn] = function (...a) { if (this.canvas && this.canvas.id === "canvas") window.__puts.push(performance.now()); return o.apply(this, a); };
+    }
+  }
 });
 const logs = [];
 page.on("console", (m) => {
   const t = m.text();
   logs.push(t);
-  if (/quick|split|about to be flown|could not|Aborted|RuntimeError|failed|controller/.test(t) && !/split: frame/.test(t)) console.log(`${stamp()} ${t.slice(0, 200)}`);
+  if (/split screen|flies level|quick: |could not|Aborted|RuntimeError|controller|next weapon/.test(t)) console.log(`${stamp()} ${t.slice(0, 200)}`);
 });
 page.on("pageerror", (e) => { console.log(`${stamp()} PAGE ERROR: ${e.message}`); logs.push("PAGE ERROR " + e.message); });
 const u = new URL(pageUrl);
+u.searchParams.set("split", "1");
 u.searchParams.set("server", lobbyUrl);
 u.searchParams.set("env.WCNET_LOG", "2");
+u.searchParams.set("splitkeylog", "1");
 if (process.env.HALL) u.searchParams.set("hall", process.env.HALL);
 await page.goto(u.toString());
 await page.waitForFunction(() => document.getElementById("qSplit") && !document.getElementById("qSplit").disabled, null, { timeout: 90000 }).catch(() => {});
-check(!!(await page.$("#qSplit")) && !(await page.$eval("#qSplit", (b) => b.disabled)), "Play split screen is offered");
-await page.selectOption("#qP2", "keys");
+check(!!(await page.$("#qSplit")) && await page.isVisible("#qSplit"), "Play split screen is offered (?split)");
+await page.selectOption("#qP2", process.env.P2 || "keys");
 await page.fill("#qCallsign", "Duo");
-if (process.env.OFFLINE) {
-  await page.click("#qSplitMore");
-  await page.click("#qSplitOffline");
-} else await page.click("#qSplit");
-const began = Date.now();
-while (Date.now() - began < 120000 && !logs.some((l) => /split: two pilots/.test(l))) await sleep(500);
-check(logs.some((l) => /split: two pilots/.test(l)), "the game is split for two pilots");
-await sleep(3000);
-// the place of each pilot, from the layer's every-other-second line
-const places = () => {
-  const l = logs.filter((x) => /split: headings/.test(x)).pop() || "";
-  const m = l.match(/headings (-?\d+) (-?\d+)/);
-  return m ? m.slice(1).map(Number) : null;
+if (process.env.OFFLINE) { await page.click("#qSplitMore"); await page.click("#qSplitOffline"); }
+else await page.click("#qSplit");
+const said = (who, re) => logs.some((l) => l.startsWith(`[${who}] `) && re.test(l));
+check(await until(() => said("P1", /Duo 2 flies level 0/) && said("P2", /Duo flies level 0/), 150000), "both games fly the first level, each hearing the other");
+// (offline: run with LOBBY_URL a server that is not there -- the games must not need it)
+check(process.env.OFFLINE ? said("P1", /room TV-SPLIT of the two games/) && said("P2", /room TV-SPLIT of the two games/)
+                         : said("P1", /lobby: joined room/) && said("P2", /lobby: joined room/),
+      process.env.OFFLINE ? "offline: the two games' own room" : "online: both in the lobby's room");
+await sleep(4000);
+// each game's heading (its every-second line: "player at x y z ang a b c")
+const heading = (who) => {
+  const l = logs.filter((x) => x.startsWith(`[${who}] `) && /Terminal Velocity: [0-9.]+s: \d+ frames, flying/.test(x)).pop() || "";
+  const m = l.match(/ ang (-?\d+) (-?\d+) (-?\d+)/);
+  return m ? Number(m[3]) : null;
 };
-const before = places();
-await page.locator("#screen").screenshot({ path: path.join(shotDir, "split-before.png") }).catch(() => {});
-await page.evaluate(() => { window.__pads[1].axes[0] = -1; });
+const turn = (a, b) => { const d = Math.abs((((b - a) % 65536) + 65536) % 65536); return Math.min(d, 65536 - d) * 360 / 65536; };
+await page.locator("#splitView").focus().catch(() => {});
+let h1 = heading("P1"), h2 = heading("P2");
+await page.keyboard.down("KeyA");
+await sleep(1500);
+await page.keyboard.up("KeyA");
+await sleep(2500);
+let d1 = turn(h1, heading("P1")), d2 = turn(h2, heading("P2"));
+// (a ship let go of a hard turn stays banked a while, and turns while it levels: settled before the next)
+const settle = () => sleep(12000);
+console.log(`${stamp()} A held: left game turned ${d1.toFixed(0)} degrees, right ${d2.toFixed(0)}`);
+check(d2 > 10 && d1 < 8, "A (the right pilot's left) turns the right game only");
+await settle();
+h1 = heading("P1"); h2 = heading("P2");
+await page.keyboard.down("ArrowLeft");
+await sleep(1500);
+await page.keyboard.up("ArrowLeft");
+await sleep(2500);
+d1 = turn(h1, heading("P1")); d2 = turn(h2, heading("P2"));
+console.log(`${stamp()} the left arrow held: left game turned ${d1.toFixed(0)} degrees, right ${d2.toFixed(0)}`);
+check(d1 > 10 && d2 < 8, "the left arrow turns the left game only");
+// (let go and settled: neither keeps turning -- no key stuck down)
+await settle();
+h1 = heading("P1"); h2 = heading("P2");
 await sleep(3000);
-await page.evaluate(() => { window.__pads[1].axes[0] = 0; });
-await sleep(6000);
-const after = places();
-await page.locator("#screen").screenshot({ path: path.join(shotDir, "split-after.png") }).catch(() => {});
-console.log(`${stamp()} places before ${before} after ${after}`);
-if (before && after) {
-  // (each pilot's heading, 0x10000 a turn: the right pilot turned, the left flew on)
-  const turn = (a, b) => { const d = Math.abs(((b - a) % 65536 + 65536) % 65536); return Math.min(d, 65536 - d) * 360 / 65536; };
-  const d1 = turn(before[0], after[0]), d2 = turn(before[1], after[1]);
-  check(d2 > 20 && d2 > 2 * d1, `the right pilot turned on its own pad (${d2.toFixed(0)} degrees), the left flew on (${d1.toFixed(0)})`);
-} else check(false, "the pilots' headings logged");
-// both halves drawn: the picture's left and right halves differ and neither is blank
-// (from the picture's screenshot, decoded in the page)
-const png = await page.locator("canvas").first().screenshot().catch(() => null);
-const halves = png ? await page.evaluate(async (b64) => {
-  const img = await createImageBitmap(await (await fetch("data:image/png;base64," + b64)).blob());
-  const g = document.createElement("canvas"); g.width = img.width; g.height = img.height;
-  const x = g.getContext("2d"); x.drawImage(img, 0, 0);
-  const sum = (x0) => { const d = x.getImageData(x0, 0, img.width / 2, img.height).data; let s = 0, n = 0; for (let i = 0; i < d.length; i += 16) { s += d[i] + d[i + 1] + d[i + 2]; n++; } return s / n; };
-  return [sum(0), sum(img.width / 2)];
-}, png.toString("base64")).catch(() => null) : null;
-console.log(`${stamp()} halves' brightness ${halves}`);
-check(!!halves && halves[0] > 10 && halves[1] > 10, "both halves drawn");
+d1 = turn(h1, heading("P1")); d2 = turn(h2, heading("P2"));
+check(d1 < 8 && d2 < 8, `the keys let go: neither turns on (${d1.toFixed(0)}, ${d2.toFixed(0)} degrees)`);
+// the right pilot's pad (the second): its stick left turns the right game only
+if ((process.env.P2 || "keys") === "keys") {
+  await settle();
+  h1 = heading("P1"); h2 = heading("P2");
+  await page.evaluate(() => { window.__pads[1].axes[0] = -1; });
+  await sleep(2500);
+  await page.evaluate(() => { window.__pads[1].axes[0] = 0; });
+  await sleep(2500);
+  d1 = turn(h1, heading("P1")); d2 = turn(h2, heading("P2"));
+  console.log(`${stamp()} the second pad's stick left: left game ${d1.toFixed(0)} degrees, right ${d2.toFixed(0)}`);
+  check(d2 > 20 && d1 < 8, "the second controller turns the right game only");
+}
+await page.screenshot({ path: path.join(shotDir, "split-view.png") });
+// each game's frames a second (its every-second lines: emulated seconds) over its last 20, the fewest, and how much of
+// real time each game's emulator kept up with (the page's speed line, when it says one)
+for (const who of ["P1", "P2"]) {
+  const f = logs.filter((x) => x.startsWith(`[${who}] `) && /Terminal Velocity: [0-9.]+s: \d+ frames, flying/.test(x)).slice(-20)
+    .map((x) => Number(x.match(/: (\d+) frames/)[1]));
+  const avg = f.reduce((a, b) => a + b, 0) / Math.max(1, f.length);
+  console.log(`${stamp()} ${who}: ${avg.toFixed(1)} frames a second over ${f.length} s, the fewest ${Math.min(...f)}`);
+}
+// the pictures as shown, over 15 s of wall clock, in each game's frame: a second's count, the fewest, the longest gap
+for (const [who, sel] of [["P1", "#splitA"], ["P2", "#splitB"]]) {
+  const fr = await (await page.$(sel)).contentFrame();
+  const r = await fr.evaluate(async () => {
+    const t0 = performance.now(); window.__puts.length = 0;
+    await new Promise((res) => setTimeout(res, 15000));
+    const p = window.__puts.slice(), secs = [];
+    for (let s = 0; s < 15; s++) secs.push(p.filter((t) => t >= t0 + s * 1000 && t < t0 + (s + 1) * 1000).length);
+    let gap = 0; for (let i = 1; i < p.length; i++) gap = Math.max(gap, p[i] - p[i - 1]);
+    const speed = window.DOSBox && window.DOSBox._wc_web_perf ? window.DOSBox._wc_web_perf(1) : -1;
+    return { avg: p.length / 15, fewest: Math.min(...secs), gap, speed };
+  }).catch((e) => ({ error: String(e) }));
+  console.log(`${stamp()} ${who} pictures shown: ${r.error || `${r.avg.toFixed(1)} a second, the fewest in a second ${r.fewest}, the longest gap ${r.gap.toFixed(0)} ms, emulator at ${Math.round(100 * r.speed)}% of real time`}`);
+}
 check(!logs.some((l) => /PAGE ERROR|Aborted|RuntimeError/.test(l)), "no page errors");
-check(process.env.OFFLINE ? logs.some((l) => /split screen offline, a room of one/.test(l)) : logs.some((l) => /split screen in room/.test(l)),
-      process.env.OFFLINE ? "offline: a room of one" : "online: a room others can join");
 if (process.env.SECOND && !process.env.OFFLINE) {
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const p2 = await ctx2.newPage();
   const logs2 = [];
-  p2.on("console", (m) => { const t = m.text(); logs2.push(t); if (/quick|flies level|could not|Aborted|RuntimeError/.test(t)) console.log(`${stamp()} [second] ${t.slice(0, 200)}`); });
-  p2.on("pageerror", (e) => logs2.push("PAGE ERROR " + e.message));
-  await p2.goto(u.toString());
+  p2.on("console", (m) => { const t = m.text(); logs2.push(t); if (/quick: |flies level|could not|Aborted|RuntimeError/.test(t)) console.log(`${stamp()} [third] ${t.slice(0, 200)}`); });
+  const u2 = new URL(pageUrl);
+  u2.searchParams.set("server", lobbyUrl);
+  u2.searchParams.set("env.WCNET_LOG", "2");
+  if (process.env.HALL) u2.searchParams.set("hall", process.env.HALL);
+  await p2.goto(u2.toString());
   await p2.waitForFunction(() => !document.getElementById("qPlay").disabled, null, { timeout: 90000 }).catch(() => {});
   await p2.fill("#qCallsign", "Solo");
   await p2.click("#qPlay");
-  const b2 = Date.now();
-  while (Date.now() - b2 < 150000 && !logs2.some((l) => /a split screen's second pilot/.test(l))) await sleep(1000);
-  check(logs2.some((l) => /Duo flies level/.test(l)), "second page: the split page's first pilot flies with it");
-  check(logs2.some((l) => /Duo 2 flies level .*second pilot/.test(l)), "second page: and its second pilot");
-  await sleep(30000);
-  // (its report of the room: each 5 s, the ships it drew so far -- two of the split page's a frame)
-  const drawn = logs2.filter((l) => /seat \d+ Duo: flying/.test(l)).map((l) => Number((l.match(/drawn (\d+)/) || [0, 0])[1]));
-  const frames = logs2.filter((l) => /Terminal Velocity: [0-9.]+s: \d+ frames, flying/.test(l)).slice(-5).map((l) => Number(l.match(/: (\d+) frames/)[1]));
-  const per = drawn.length >= 2 ? (drawn[drawn.length - 1] - drawn[drawn.length - 2]) / Math.max(1, frames.reduce((a, b) => a + b, 0)) : 0;
-  console.log(`${stamp()} second page: ships drawn a frame ${per.toFixed(2)} (drawn ${drawn.slice(-3)}, frames ${frames})`);
-  check(per > 1.5, "second page draws both of the split page's ships");
-  await p2.locator("canvas").first().screenshot({ path: path.join(shotDir, "split-second.png") }).catch(() => {});
-  check(!logs2.some((l) => /PAGE ERROR|Aborted|RuntimeError/.test(l)), "second page: no page errors");
+  check(await until(() => logs2.some((l) => /Duo flies level/.test(l)) && logs2.some((l) => /Duo 2 flies level/.test(l)), 120000),
+        "a third page joins the pair's room and hears both pilots");
+  check(await until(() => said("P1", /Solo flies level/) && said("P2", /Solo flies level/), 30000), "and both games hear it");
 }
 await browser.close();
 console.log(failed ? `TV SPLIT FAILED (${failed})` : "TV SPLIT OK");

@@ -39,14 +39,22 @@ const query = new URLSearchParams(location.search);
 // its body's data-quick naming their game and a panel of their own over it: "" here, on /dosbox/, where none of what
 // that drives (the section "the one-game page" at the end) does anything.
 const QUICK = document.body.dataset.quick || "";
+// Split screen (/tv?split; the user, 2026-12-08: two games side by side, one a pilot, "one requirement is that it works
+// on a completely isolated computer static file serving only ... no webrtc", "in non-offline mode they should talk
+// through pqrstuvw.xyz as usual").  A page in one of the split view's two frames (openSplitView): its pilot (1 the
+// left, 2 the right), its room (online: the lobby server's, as Play's; local: the two frames alone, over a
+// MessageChannel the parent hands them -- localGame), the right pilot's controls (mouse, or keys and a controller).
+const SPLIT_PILOT = QUICK === "tv" ? Number(query.get("splitpilot")) || 0 : 0;
+const SPLIT_LOCAL = SPLIT_PILOT > 0 && query.get("splitnet") === "local";
+const SPLIT_P2 = query.get("p2") === "keys" ? "keys" : "mouse";
+const SPLIT_CODE = "TV-SPLIT";
+// (the two frames share their tab's sessionStorage: each its own room token, its own controller)
+const SPLIT_TAG = SPLIT_PILOT ? "#" + SPLIT_PILOT : "";
+if (SPLIT_PILOT) document.body.classList.add("splitpilot");
 // (the one-game page /tv's Low detail box, kept in this browser: Shadows 486 and Debris Off, at the launch (VOX.INI,
 // WCTVLOW) and in flight (wc_web_tv_low_detail); the reinforcing game on it adds fewer craft -- the user, 2026-12-07)
 const TV_LOW_KEY = "wcTvLowDetail";
-// Terminal Velocity split screen (the user, 2026-12-08: built into the game, "a button next to play solo be play
-// splitscreen"): two pilots at this computer, side by side, one game (src/cpu/wcnet_tv_split.cpp).  The right pilot on
-// the mouse or on W A S D -- which a second controller presses (tvSplitPad).
-const TV_P2_KEY = "wcTvSplitP2";
-let tvSplit = false;
+const TV_P2_KEY = "wcTvSplitP2";    // (the split screen's right pilot: mouse or keys, kept in this browser)
 const tvLowDetail = () => { try { return QUICK === "tv" && localStorage.getItem(TV_LOW_KEY) === "1"; } catch (e) { return false; } };
 let quickReady = false;      // (its section below has run: what it draws on is all there)
 // RetroVega, the registry's built-in game, is in every page's "Game" menu and
@@ -102,7 +110,7 @@ let logPending = [];
 let logTimer = 0;
 let logChars = 0;
 function log(line) {
-  console.log(line);
+  console.log(SPLIT_PILOT ? `[P${SPLIT_PILOT}] ${line}` : line);     // (a split screen's two games: which one said it)
   logPending.push(line);
   if (!logTimer) logTimer = setTimeout(logFlush, 250);
   noticeGameEnd(String(line));
@@ -2003,7 +2011,7 @@ async function resumeRoom() {
   const flying = rejoinsFlying();
   if (!old || old.solo || resuming || (running && !flying)) return;
   resuming = true;
-  const code = old.code, key = "wclobby-" + code;
+  const code = old.code, key = "wclobby-" + code + SPLIT_TAG;
   // (a connection that still looks open -- back from a sleep -- is closed first, without the leave that close() says:
   // the seat is ours to take again with its token; the server would end our new connection's seat on a late leave)
   try { if (old.ws && old.ws.readyState <= 1) old.ws.close(4000, "joining again"); } catch (e) { /* gone */ }
@@ -2145,7 +2153,7 @@ async function joinRoom({ create = true, game = null } = {}) {
   const solo = create && seatCount() === 1;
   status(solo ? `Making room ${code} for one…` : `Joining room ${code}…`);
   try {
-    const game = solo ? soloGame(code) : await connectRoom({
+    const game = solo ? soloGame(code) : SPLIT_LOCAL ? await localGame(code) : await connectRoom({
       server: serverUrl(),
       code,
       // A room code gets said out loud: nobody who hears it may take a
@@ -2164,7 +2172,7 @@ async function joinRoom({ create = true, game = null } = {}) {
       // when every seat is taken (connectRoom).
       create: !create ? undefined : roomOptions(seatCount()),
       storage: "session",
-      storageKey: "wclobby-" + code,
+      storageKey: "wclobby-" + code + SPLIT_TAG,
       forceRelay: $("relay").checked,
     });
     lobby.game = game;
@@ -3102,7 +3110,6 @@ async function start(fromGesture) {
     }
     if (together && roomPassword()) env.WCPASSWORD = roomPassword();
     if (isTv() && tvLowDetail()) env.WCTVLOW = "1";
-    if (isTv() && tvSplit) { env.WCTVSPLIT = "1"; env.WCTVSPLIT_P2 = ($("qP2") && $("qP2").value) || "mouse"; }
     env.WCGAME = source.game.id;     // (the game this run is for: the TIE demo's room lives from the boot on, wcnet_tiedemo.cpp)
     if (isTie()) env.WCNET_TIE_MOUSE = tfFlight();
     // (each flight starts with the lasers' recharge one step up, wcnet_tie_controls.cpp: a phone or a tablet has no F9,
@@ -3205,7 +3212,8 @@ async function start(fromGesture) {
     // (a game's own settings made fit for the browser: the registry's `prepare`, TIE Fighter's music)
     if (gameInfo() && gameInfo().prepare) {
       try {
-        const said = gameInfo().prepare(Module.FS, GAME_ROOT, { joystick: joystickPort, lowDetail: isTv() && tvLowDetail() });
+        const said = gameInfo().prepare(Module.FS, GAME_ROOT, { joystick: joystickPort, lowDetail: isTv() && tvLowDetail(),
+          mouse: SPLIT_PILOT ? SPLIT_PILOT === 2 && SPLIT_P2 === "mouse" : undefined });
         if (said) log(said);
       } catch (e) {
         log(`preparing ${source.game.title}'s settings: ${e.message || e}`);
@@ -3586,7 +3594,18 @@ const TV_PAD = {
   comms: { keys: ["0"], label: "Communications (Terminal Velocity: 0, the comms prompt)" },
 };
 const tvKeys = (id) => { const k = TV_PAD[id]; return !k ? null : typeof k.keys === "function" ? k.keys() : k.keys; };
+// (a split screen's game: its controller -- the first pad the left pilot's, the second the right's; one pad alone the
+// right pilot's when it flies by keys and pad, else the left's)
+function splitPad(list) {
+  const pads = [...list].sort((x, y) => (x.index || 0) - (y.index || 0)), key = (p) => `${p.index}:${p.id}`;
+  const rightPad = SPLIT_P2 === "keys";
+  if (SPLIT_PILOT === 1) return pads.length >= 2 || (pads.length === 1 && !rightPad) ? key(pads[0]) : "none";
+  if (!rightPad) return "none";
+  return pads.length >= 2 ? key(pads[1]) : pads.length === 1 ? key(pads[0]) : "none";
+}
 const controls = initControls({
+  storageSuffix: SPLIT_TAG,
+  autoPad: SPLIT_PILOT ? splitPad : undefined,
   module: () => (running && window.DOSBox) || null,
   inFlight: (M) => !!(M._wc_web_in_flight() || (isTv() && M._wc_web_tv_in_flight?.())),
   // (TIE Fighter: a controller steers through the emulator's stick, whatever the mouse does, rolls on the keypad's
@@ -3718,7 +3737,6 @@ async function quickPlay() {
   if (quick.busy || running || lobby.game) return;
   unlockAudio(true);
   quick.busy = true; quick.want = true; quick.said = ""; quick.pressedAt = Date.now(); quick.warned = false;
-  tvSplit = false;
   $("callsign").value = $("qCallsign").value.trim().slice(0, 11);
   keepName("callsign");
   hall.announce();
@@ -3754,104 +3772,260 @@ async function quickPlay() {
     quickRender();
   }
 }
-// Play split screen: two pilots at this computer, in a room as Play finds or makes one (the user, 2026-12-08: "make it on
-// by default" -- the machine is one seat of the room, its two pilots both in the game: TvState.second) and flown at
-// once when nobody else is there; offline (the button's arrow): a room of one, nobody told, nobody comes in.
-async function quickSplit(offline = false) {
-  log(`quick: Play split screen${offline ? " offline" : ""} pressed${quick.busy ? " (busy)" : ""}${running ? " (running)" : ""}`);
-  if (quick.busy || running || lobby.game) return;
+// -- split screen: two games side by side (the split view in this page; each game a page in a frame) -----------------
+//
+// The parent (/tv?split): Play split screen opens the split view -- two frames of this page, one a pilot -- and routes
+// the keyboard: the right pilot's keys (W A S D, Q E roll, Shift fire, Tab afterburner, T G speed, R the next weapon)
+// to the right game as its own (the arrows, Home and PgUp, Space, Alt, A and Z), Y (a second afterburner key) and = -
+// (speed: A is the right pilot's) to the left game as Alt, A and Z, every other key to the left game.  A key goes to
+// one game only and comes back up in the same one; every key is let go when the page loses the focus.  Each game
+// reads its own controller (the first pad the left pilot's, the second the right's: splitPad) and the right game the
+// mouse when its pilot flies by it.  Online (Play split screen): pilot 1 hosts a room of the lobby server as Play
+// would, and pilot 2 joins it by its code -- two seats, others welcome.  Offline (its arrow's menu): the two frames'
+// own room, no server at all.
+const SPLIT_RIGHT = { KeyW: "up", KeyS: "down", KeyA: "left", KeyD: "right", KeyQ: "home", KeyE: "pageup", ShiftLeft: "space",
+                      Tab: "leftalt", KeyT: "a", KeyG: "z" };
+const SPLIT_LEFT = { KeyY: "leftalt", Equal: "a", Minus: "z" };
+// (KeyboardEvent.code -> the emulator's key name, gamepad.js's KEY)
+function splitKeyName(code) {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^F([1-9]|1[0-2])$/.test(code)) return code.toLowerCase();
+  if (/^Numpad[0-9]$/.test(code)) return "kp" + code.slice(6);
+  return { Space: "space", Enter: "enter", Escape: "esc", Tab: "tab", Backspace: "backspace", ShiftLeft: "leftshift",
+           ShiftRight: "rightshift", ControlLeft: "leftctrl", ControlRight: "rightctrl", AltLeft: "leftalt", AltRight: "rightalt",
+           ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Home: "home", End: "end", PageUp: "pageup",
+           PageDown: "pagedown", Insert: "insert", Delete: "delete", Minus: "minus", Equal: "equals", Backquote: "grave",
+           BracketLeft: "leftbracket", BracketRight: "rightbracket", Semicolon: "semicolon", Quote: "quote", Comma: "comma",
+           Period: "period", Slash: "slash", Backslash: "backslash", CapsLock: "capslock", NumpadAdd: "kpplus",
+           NumpadSubtract: "kpminus", NumpadMultiply: "kpmultiply", NumpadDivide: "kpdivide", NumpadEnter: "kpenter",
+           NumpadDecimal: "kpperiod" }[code] || null;
+}
+let splitView = null;           // { el, a, b, local, held: Map(code -> { frame, name }), count: Map(frame:name -> n) }
+function splitSend(frame, name, down) {
+  let ok = false;
+  try { const M = frame.contentWindow.DOSBox; if (M && M._wc_web_key && KEY[name]) { M._wc_web_key(KEY[name], down ? 1 : 0); ok = true; } } catch (e) { /* not there yet */ }
+  if (query.get("splitkeylog")) log(`split screen: ${name} ${down ? "down" : "up"} to the ${frame === splitView.a ? "left" : "right"} game${ok ? "" : " (not there)"}`);
+}
+// A key of the keyboard, the parent's or a frame's (the frames hand theirs up): to one game.
+function splitKey(code, down, repeat) {
+  const v = splitView;
+  if (!v || repeat) return;
+  const held = v.held, slot = (f, n) => (f === v.a ? "a:" : "b:") + n;
+  if (!down) {
+    const h = held.get(code);
+    if (!h) return;
+    held.delete(code);
+    const k = slot(h.frame, h.name), n = (v.count.get(k) || 1) - 1;
+    if (n > 0) v.count.set(k, n); else { v.count.delete(k); splitSend(h.frame, h.name, false); }
+    return;
+  }
+  if (held.has(code)) return;
+  if (code === "KeyR") { try { v.b.contentWindow.DOSBox?._wc_web_tv_next_weapon?.(); } catch (e) { /* not there yet */ } return; }
+  const right = SPLIT_RIGHT[code];
+  const frame = right ? v.b : v.a, name = right || SPLIT_LEFT[code] || splitKeyName(code);
+  if (!name) return;
+  held.set(code, { frame, name });
+  const k = slot(frame, name), n = (v.count.get(k) || 0) + 1;
+  v.count.set(k, n);
+  if (n === 1) splitSend(frame, name, true);
+}
+function splitReleaseAll() {
+  const v = splitView;
+  if (!v) return;
+  for (const code of [...v.held.keys()]) splitKey(code, false, false);
+}
+window.tvSplitKey = splitKey;   // (the frames' keys, handed up: same origin)
+function openSplitView(local) {
+  if (splitView || running || lobby.game) return;
   unlockAudio(true);
-  quick.busy = true; quick.said = ""; quick.pressedAt = Date.now();
-  $("callsign").value = $("qCallsign").value.trim().slice(0, 11);
-  keepName("callsign");
-  quickRender();
+  const name = quickName() || "Pilot";
+  const p2 = $("qP2") && $("qP2").value === "keys" ? "keys" : "mouse";
+  const base = new URLSearchParams();
+  // (a test's server, its own lobby, its key scripts: passed on to the games)
+  for (const [k, val] of query) if (k.startsWith("env.") || ["server", "hall", "advertise"].includes(k)) base.set(k, val);
+  base.set("splitnet", local ? "local" : "online");
+  base.set("p2", p2);
+  if (local) base.set("lobby", "off");
+  const src = (n, cs) => { const q = new URLSearchParams(base); q.set("splitpilot", String(n)); q.set("callsign", cs); return location.pathname + "?" + q; };
+  const el = document.createElement("div");
+  el.id = "splitView";
+  const keysLeft = "arrows, Space fire, Alt or Y burn, = - speed, Home PgUp roll, 1-7 weapons";
+  const keysRight = p2 === "mouse" ? "mouse steers, left fires, right burns, middle: click next weapon, drag speed; W A S D too"
+    : "W A S D, Q E roll, Shift fire, Tab burn, T G speed, R next weapon, or a 2nd controller";
+  el.innerHTML = `<div id="splitBar"><span><b>${esc(name)}</b>: ${esc(keysLeft)}</span><span><b>${esc(name.slice(0, 9))} 2</b>: ${esc(keysRight)}</span>` +
+    `<span id="splitState">${local ? "offline: the two of you" : "online: others can join"}</span>` +
+    `<button type="button" class="secondary" id="splitFull">Full screen</button><button type="button" class="secondary" id="splitLeave">Leave</button></div>` +
+    `<div id="splitPair"><iframe id="splitA" title="Left pilot" allow="gamepad; fullscreen; autoplay"></iframe>` +
+    `<iframe id="splitB" title="Right pilot" allow="gamepad; fullscreen; autoplay; pointer-lock"></iframe></div>`;
+  document.body.appendChild(el);
+  document.body.classList.add("splitting");
+  const a = el.querySelector("#splitA"), b = el.querySelector("#splitB");
+  // (the left pilot is the keyboard's: its game never takes the mouse; the right one takes it when its pilot flies by it)
+  a.style.pointerEvents = "none";
+  if (p2 !== "mouse") b.style.pointerEvents = "none";
+  splitView = { el, a, b, local, held: new Map(), count: new Map(), ready: new Set() };
+  a.src = src(1, name.slice(0, 11));
+  b.src = src(2, `${name.slice(0, 9)} 2`);
+  el.querySelector("#splitFull").addEventListener("click", () => { (el.requestFullscreen || el.webkitRequestFullscreen).call(el); el.focus(); });
+  el.querySelector("#splitLeave").addEventListener("click", () => location.reload());
+  el.tabIndex = -1;
+  el.focus();
+  log(`split screen: ${local ? "offline (the two frames' own room)" : "online (the lobby's room)"}, the right pilot on ${p2}`);
+}
+if (QUICK && !SPLIT_PILOT) {
+  for (const type of ["keydown", "keyup"]) window.addEventListener(type, (e) => {
+    if (!splitView) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    splitKey(e.code, type === "keydown", e.repeat);
+  }, true);
+  // (the focus gone from the page and its frames: every key let go -- a key let go elsewhere never comes back up here)
+  window.addEventListener("blur", () => setTimeout(() => { if (splitView && !document.hasFocus()) splitReleaseAll(); }, 0));
+  document.addEventListener("visibilitychange", () => { if (document.hidden) splitReleaseAll(); });
+  window.addEventListener("message", (e) => {
+    const v = splitView, m = e.data || {};
+    if (!v || (e.source !== v.a.contentWindow && e.source !== v.b.contentWindow)) return;
+    if (m.t === "split-ready") {
+      v.ready.add(m.pilot);
+      // (offline: the two games' channel, one end each, once both are there)
+      if (v.local && v.ready.size === 2 && !v.channel) {
+        v.channel = new MessageChannel();
+        v.a.contentWindow.postMessage({ t: "split-port" }, location.origin, [v.channel.port1]);
+        v.b.contentWindow.postMessage({ t: "split-port" }, location.origin, [v.channel.port2]);
+        log("split screen: the two games' channel handed over");
+      }
+    } else if (m.t === "split-room" && m.code) {
+      // (online: pilot 1's room, for pilot 2 to join)
+      v.b.contentWindow.postMessage({ t: "split-join", code: m.code }, location.origin);
+      $("splitState") && ($("splitState").textContent = `online, room ${m.code}: others can join`);
+    } else if (m.t === "split-said" && m.text) {
+      $("splitState") && ($("splitState").textContent = m.text);
+    }
+  });
+}
+
+// -- a split screen's game (this page in one of the split view's frames) --
+let splitPort = null;            // (offline: this game's end of the two games' channel, from the parent)
+const splitPortWaiters = [];
+// A room of the two frames alone (offline): the lobby client's room as wc.js and src/wclobby_web.js use it -- its
+// players, its events, its reliable and best-effort sends -- over the parent's MessageChannel.  Seat 0 pilot 1's,
+// seat 1 pilot 2's.  Each says "hi" as it comes; the other is then in the room and linked.
+async function localGame(code) {
+  if (!splitPort) await new Promise((r) => splitPortWaiters.push(r));
+  const self = SPLIT_PILOT - 1, other = 1 - self, port = splitPort;
+  const handlers = new Set(), pending = [];
+  let here = false, said = false;
+  const emit = (ev) => {
+    if (!handlers.size) { pending.push(ev); return; }
+    for (const h of [...handlers]) { try { h(ev); } catch (e) { log(`split screen: ${e && e.stack ? e.stack : e}`); } }
+  };
+  const g = {
+    code, solo: false, local: true, selfId: self, maxPlayers: 2, iceServers: [], closedFlag: false,
+    players: [0, 1].map((id) => ({ id, occupied: id === self, connected: false })),
+    onEvent(fn) {
+      handlers.add(fn);
+      if (pending.length) setTimeout(() => { const evs = pending.splice(0); for (const ev of evs) emit(ev); }, 0);
+      return () => handlers.delete(fn);
+    },
+    sendReliable: async (to, data) => { if (here && !g.closedFlag) port.postMessage({ k: "r", d: data }); },
+    sendBestEffort: (to, data) => { if (here && !g.closedFlag) port.postMessage({ k: "b", d: data }); },
+    close() { if (g.closedFlag) return; g.closedFlag = true; try { port.postMessage({ k: "bye" }); } catch (e) { /* gone */ } },
+  };
+  const hi = () => { if (!said) { said = true; port.postMessage({ k: "hi" }); } };
+  port.onmessage = (e) => {
+    const m = e.data || {};
+    if (m.k === "hi") {
+      hi();
+      if (here) return;
+      here = true;
+      g.players[other].occupied = g.players[other].connected = true;
+      emit({ type: "player-joined", playerId: other });
+      emit({ type: "peer-state", playerId: other, state: "connected" });
+    } else if ((m.k === "r" || m.k === "b") && m.d) {
+      emit({ type: "message", from: other, kind: m.k === "r" ? "reliable" : "best-effort", data: m.d instanceof Uint8Array ? m.d : new Uint8Array(m.d) });
+    } else if (m.k === "bye") {
+      here = false;
+      g.players[other].occupied = g.players[other].connected = false;
+      emit({ type: "player-left", playerId: other, reason: "explicit-leave" });
+    }
+  };
+  hi();
+  log(`split screen: room ${code} of the two games, as player ${self} (no server)`);
+  return g;
+}
+const splitSay = (text) => { try { window.parent.postMessage({ t: "split-said", text }, location.origin); } catch (e) { /* alone */ } };
+async function splitJoin(code) {
+  if (lobby.game || running) return;
+  $("room").value = code;
+  await joinRoom({ create: false, game: QUICK });
+  if (!lobby.game) splitSay(`the right pilot could not join room ${code}: ${$("status").textContent}`);
+}
+async function splitPilotStart() {
+  const cs = (query.get("callsign") || "").trim().slice(0, 11);
+  if (cs) { $("qCallsign").value = cs; $("callsign").value = cs; }
+  window.parent.postMessage({ t: "split-ready", pilot: SPLIT_PILOT }, location.origin);
+  quick.busy = true; quick.want = true; quick.pressedAt = Date.now();
   try {
     if (!source || !runs(source, QUICK)) {
       const h = holderOf(QUICK);
-      quickStep(h ? `the game: ${h}` : "the game: fetching the free one");
       if (h) switchTo(h, QUICK);
       else if (demoOf(QUICK)) await getGame(demoOf(QUICK));
     }
-    if (!source || !runs(source, QUICK)) { quick.said = $("sourceStatus").textContent || "The game could not be loaded."; return; }
+    if (!source || !runs(source, QUICK)) { splitSay("the game could not be loaded"); return; }
     if (source.game.id !== QUICK && runs(source, QUICK)) setSource(source, QUICK);
-    tvSplit = true;
-    if (offline) {
-      $("room").value = "";
-      $("seats").value = "1";
-      roomScroll = false;
-      try { await joinRoom(); } finally { roomScroll = true; }
-      if (!soloRoom()) { tvSplit = false; quick.said = $("status").textContent || "The game could not start: press Play split screen again."; return; }
-      log(`quick: split screen offline, a room of one (${lobby.game.code}), the right pilot on ${$("qP2").value}`);
-      void start(true);
-      return;
-    }
-    quick.want = true;
-    $("private").checked = false; showPassword();
-    if (!lobby.game && query.get("quickhost") !== "1") {
-      quickStep("split screen: looking for an open room");
-      await joinOpenGame({ only: QUICK });
-    }
-    if (!lobby.game && !running) {
+    $("private").checked = false;
+    if (SPLIT_LOCAL) {
+      $("room").value = SPLIT_CODE;
+      $("seats").value = "2"; seatsSet = true;
+      await joinRoom({ create: SPLIT_PILOT === 1, game: QUICK });
+    } else if (SPLIT_PILOT === 1) {
       $("room").value = "";
       $("seats").value = String(maxSeats()); seatsSet = true;
-      quickStep("split screen: hosting a room");
       await hostRoom();
+      if (lobby.game) window.parent.postMessage({ t: "split-room", code: lobby.game.code }, location.origin);
+      else splitSay(`no room could be had: ${$("status").textContent}`);
     }
-    if (!lobby.game && !running) { tvSplit = false; quick.said = $("status").textContent || "No room could be had just now: press Play split screen again."; return; }
-    log(`quick: split screen in room ${lobby.game.code}, the right pilot on ${$("qP2").value}`);
-    // (nobody else there: flown at once, as Start now -- whoever comes joins the two of them)
-    if (!running && !quickOthers().length && !$("fly").disabled) fly(PHONE);
+    // (online, pilot 2: its room's code comes from the parent, split-join)
   } catch (e) {
-    tvSplit = false;
-    quick.said = `Something went wrong: ${e && e.message ? e.message : e}. Press Play split screen again.`;
-    log(`quick: Play split screen failed: ${e && e.stack ? e.stack : e}`);
+    log(`split screen: pilot ${SPLIT_PILOT}'s start failed: ${e && e.stack ? e.stack : e}`);
+    splitSay(`something went wrong: ${e && e.message ? e.message : e}`);
   } finally {
-    quick.busy = false; quick.step = "";
+    quick.busy = false;
     quickRender();
   }
 }
-// The right pilot's controller: a pad other than the page's own choice (the left pilot's); with none chosen there, the
-// second pad (the first is the left pilot's, picked up by its first button press), or the only one.  It is claimed on
-// the page's controller channel as a pad in use elsewhere, so the page never picks it up for the left pilot.  Its stick
-// and buttons press the right pilot's keys (W A S D, Q E roll, Shift fire, Tab burn, T G speed, R next weapon).
-const tvSplitPadHeld = new Set();
-let tvSplitPadKey = "", tvSplitClaimAt = 0, tvSplitChannel = null;
-try { tvSplitChannel = new BroadcastChannel("wcpad"); } catch (e) { /* no claims then */ }
-function tvSplitPad() {
-  const M = running && tvSplit && window.DOSBox;
-  const want = new Set();
-  if (M && M._wc_web_key && navigator.getGamepads) {
-    const mine = controls.choice ? String(controls.choice() || "").replace(/^joy\|/, "") : "";
-    const list = [...navigator.getGamepads()].filter((p) => p && p.connected).sort((a, b) => a.index - b.index);
-    const key = (p) => `${p.index}:${p.id}`;
-    let pad = list.find((p) => key(p) === tvSplitPadKey && key(p) !== mine) || null;
-    if (!pad) {
-      const others = list.filter((p) => key(p) !== mine);
-      pad = mine && mine !== "none" ? others[0] || null : (others.length > 1 ? others[1] : others[0] || null);
-      const k = pad ? key(pad) : "";
-      if (k !== tvSplitPadKey) { tvSplitPadKey = k; if (k) log(`split screen: the right pilot's controller is ${pad.id}`); }
-    }
-    if (pad && tvSplitChannel && Date.now() - tvSplitClaimAt > 2000) { tvSplitChannel.postMessage({ t: "claim", key: tvSplitPadKey }); tvSplitClaimAt = Date.now(); }
-    if (pad) {
-      const b = (i) => !!(pad.buttons[i] && (pad.buttons[i].pressed || pad.buttons[i].value > 0.5));
-      const ax = (i) => pad.axes[i] || 0;
-      if (ax(1) < -0.3 || b(12)) want.add("w");
-      if (ax(1) > 0.3 || b(13)) want.add("s");
-      if (ax(0) < -0.3 || b(14)) want.add("a");
-      if (ax(0) > 0.3 || b(15)) want.add("d");
-      if (ax(2) < -0.3) want.add("q");
-      if (ax(2) > 0.3) want.add("e");
-      if (b(0) || b(7)) want.add("leftshift");
-      if (b(1) || b(6)) want.add("tab");
-      if (b(2)) want.add("r");
-      if (b(5)) want.add("t");
-      if (b(4)) want.add("g");
-    }
+if (SPLIT_PILOT) {
+  window.addEventListener("message", (e) => {
+    if (e.source !== window.parent || !e.data) return;
+    if (e.data.t === "split-port" && e.ports && e.ports[0]) { splitPort = e.ports[0]; splitPortWaiters.splice(0).forEach((f) => f()); }
+    else if (e.data.t === "split-join" && e.data.code) void splitJoin(e.data.code);
+  });
+  // (the keyboard is the parent's to share out: a key pressed while this frame has the focus is handed up)
+  for (const type of ["keydown", "keyup"]) window.addEventListener(type, (e) => {
+    e.preventDefault(); e.stopImmediatePropagation();
+    try { window.parent.tvSplitKey(e.code, type === "keydown", e.repeat); } catch (err) { /* the parent gone */ }
+  }, true);
+  // (the right pilot on the mouse: its middle button the next weapon on a click, the speed when dragged up or down --
+  // a tap of the game's speed key, A or Z, each 6 counts of the drag; the drag does not steer)
+  if (SPLIT_PILOT === 2 && SPLIT_P2 === "mouse") {
+    let mid = false, moved = false, acc = 0;
+    const tap = (name) => { const M = window.DOSBox; if (!M || !M._wc_web_key) return; M._wc_web_key(KEY[name], 1); setTimeout(() => M._wc_web_key(KEY[name], 0), 35); };
+    window.addEventListener("mousedown", (e) => { if (e.button !== 1) return; e.preventDefault(); e.stopImmediatePropagation(); mid = true; moved = false; acc = 0; }, true);
+    window.addEventListener("mouseup", (e) => {
+      if (e.button !== 1) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (mid && !moved) window.DOSBox?._wc_web_tv_next_weapon?.();
+      mid = false;
+    }, true);
+    window.addEventListener("mousemove", (e) => {
+      if (!mid) return;
+      e.stopImmediatePropagation();
+      acc += e.movementY || 0;
+      while (Math.abs(acc) >= 6) { moved = true; const up = acc < 0; acc += up ? 6 : -6; tap(up ? "a" : "z"); }
+    }, true);
+    window.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); }, true);
   }
-  for (const k of tvSplitPadHeld) if (!want.has(k)) { if (M && M._wc_web_key) M._wc_web_key(KEY[k], 0); tvSplitPadHeld.delete(k); }
-  for (const k of want) if (!tvSplitPadHeld.has(k)) { M._wc_web_key(KEY[k], 1); tvSplitPadHeld.add(k); }
 }
-setInterval(tvSplitPad, 16);
 
 // A host alone: an open room of this game that is better to be in (above), moved into
 async function quickMerge() {
@@ -3892,7 +4066,7 @@ function quickTick() {
   const others = quickOthers();
   if (!others.length) {
     quick.goAt = 0;
-    if (!quick.busy) void quickMerge();
+    if (!quick.busy && !SPLIT_PILOT) void quickMerge();     // (a split screen's pilot 1 waits for its pilot 2)
   } else if (quickFlyer() >= 0 && !$("fly").disabled) {
     // (somebody flies: joined -- its game takes us in, wherever it is: Raptor's wave caught up with, Terminal
     // Velocity's level as it stands)
@@ -3925,13 +4099,15 @@ if (QUICK) {
   }
   // (not ready: shown only with ?split in the address -- the user, 2026-12-08, "hide the button unless you pass ?split
   // into the browser bar--it's not ready yet")
-  if ($("qSplit") && !query.has("split")) { $("qSplitGroup").style.display = "none"; $("qP2Label").style.display = "none"; }
+  // (and never on a phone or a tablet, ?split or not -- the user: "hide this mode on mobile which could otherwise be very
+  // confusing": one screen, no keyboard)
+  if ($("qSplit") && (!query.has("split") || PHONE)) { $("qSplitGroup").style.display = "none"; $("qP2Label").style.display = "none"; }
   if ($("qSplit")) {
-    $("qSplit").addEventListener("click", () => void quickSplit());
+    $("qSplit").addEventListener("click", () => openSplitView(false));
     const menu = $("qSplitMenu"), more = $("qSplitMore");
     const showMenu = (on) => { menu.hidden = !on; more.setAttribute("aria-expanded", on ? "true" : "false"); };
     more.addEventListener("click", (e) => { e.stopPropagation(); showMenu(menu.hidden); });
-    $("qSplitOffline").addEventListener("click", () => { showMenu(false); void quickSplit(true); });
+    $("qSplitOffline").addEventListener("click", () => { showMenu(false); openSplitView(true); });
     document.addEventListener("click", (e) => { if (!menu.hidden && !e.target.closest("#qSplitGroup")) showMenu(false); });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) showMenu(false); });
     try { $("qP2").value = localStorage.getItem(TV_P2_KEY) || "mouse"; } catch (e) { /* the default */ }
@@ -3947,6 +4123,7 @@ if (QUICK) {
   // (a room's link -- "Copy link" made it on any page of this game -- joins as /dosbox/'s does: then it is as Play)
   if (query.get("room")) quick.want = true;
   quickReady = true;
+  if (SPLIT_PILOT) void splitPilotStart();
   setInterval(quickTick, 1000);
   quickRender();
 }

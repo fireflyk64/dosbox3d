@@ -2473,6 +2473,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_tv_in_flight() {
 extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_tv_low_detail(int on) {
     wc::tv_set_low_detail(on != 0);
 }
+// the next weapon with ammunition (the split screen's right pilot: its R key, its mouse's middle button)
+extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_tv_next_weapon() {
+    wc::tv_next_weapon();
+}
 // the page's keys and mouse buttons, into DOSBox's keyboard and mouse driver: every game's (RetroVega's too)
 static void web_keys_and_buttons() {
     while (g_webKeyTail != g_webKeyHead) {
