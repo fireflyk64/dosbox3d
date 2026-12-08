@@ -120,7 +120,7 @@ if (process.env.DROPIN) {
 if (process.env.STUCK) {
   const a1 = await openPage("first", "Alpha", false, false, W.script);
   await a1.page.click("#qPlay");
-  await a1.page.waitForFunction(() => /Waiting for another pilot/.test(document.getElementById("qState").textContent), null, { timeout: 90000 }).catch(() => {});
+  await a1.page.waitForFunction(() => /Waiting for other players/.test(document.getElementById("qState").textContent), null, { timeout: 90000 }).catch(() => {});
   const roomA = (/room (\S+?)\)/.exec(await state(a1)) || [])[1] || "";
   const cdp = await a1.page.context().newCDPSession(a1.page);
   await cdp.send("Debugger.enable");
@@ -166,7 +166,7 @@ if (process.env.SHOTDOWN) {
   const b1 = await openPage("second", "Bravo", false, false, "1:!rapgod=1");
   await b1.page.selectOption("#qOut", rule === "all" ? "one" : "all");     // (the other word: the lowest seat's counts)
   await a1.page.click("#qPlay");
-  await a1.page.waitForFunction(() => /Waiting for another pilot/.test(document.getElementById("qState").textContent), null, { timeout: 90000 }).catch(() => {});
+  await a1.page.waitForFunction(() => /Waiting for other players/.test(document.getElementById("qState").textContent), null, { timeout: 90000 }).catch(() => {});
   await b1.page.click("#qPlay");
   for (let n = 0; n < 150 && !all(a1, /our ship blown up/).length; n++) await sleep(1000);
   check(all(a1, /Raptor: OPEN ROOM .*shot down: (only that pilot out|everybody out)/).some((l) => rule === "all" ? /everybody out/.test(l) : /only that pilot/.test(l)), `first: its word on the rule is ${rule}`);
@@ -260,9 +260,9 @@ if (process.env.RACE) {
   await Promise.all([a.page.click("#qPlay"), b.page.click("#qPlay")]);
 } else {
   await a.page.click("#qPlay");
-  await a.page.waitForFunction(() => /Waiting for another pilot/.test(document.getElementById("qState").textContent), null, { timeout: 90000 }).catch(() => {});
+  await a.page.waitForFunction(() => /Waiting for other players/.test(document.getElementById("qState").textContent), null, { timeout: 90000 }).catch(() => {});
   console.log(`${stamp()} first: ${await state(a)}`);
-  check(/Waiting for another pilot/.test(await state(a)), "first: nobody to join: hosting, waiting for another pilot");
+  check(/Waiting for other players/.test(await state(a)), "first: nobody to join: hosting, waiting for another pilot");
   check(await a.page.$eval("#qNow", (el) => !el.hidden), "first: Start now offered while alone");
   await shot(a, "quick-waiting.png");
   b = await openPage("second", "Bravo", !!process.env.PHONE);
@@ -286,6 +286,20 @@ if (GAME === "rap") {
   for (const p of [a, b]) check(all(p, /the wave begins/).length > 0 && all(p, /Joining .*wave|one run, theirs|our own run/).length > 0, `${p.who}: the first wave flown together`);
   const sum = (p, re) => all(p, /Raptor: [0-9.]+s: .* run [1-9]/).reduce((s, l) => s + Number((re.exec(l) || [0, 0])[1]), 0);
   for (const p of [a, b]) check(sum(p, /ships drawn (\d+)/) > 100, `${p.who}: the other's ship drawn (${sum(p, /ships drawn (\d+)/)} frames)`);
+}
+// LOW=1 (TV): the first page's Low detail box ticked in flight, then cleared: the game's two settings written each way
+// (src/cpu/wcnet_tv.cpp's tv_set_low_detail), the choice kept in the browser
+if (process.env.LOW && GAME === "tv") {
+  const g = a.page;
+  check(await g.evaluate(() => { const x = document.getElementById("qLow"); return !!x && x.offsetParent !== null && !x.checked; }), "low: the Low detail box shown in flight, clear");
+  await g.click("#qLow");
+  await sleep(3000);
+  check(all(a, /low detail: shadows 1, debris 0/).length > 0, `low: ticked, the game's shadows 486 and debris off (${(all(a, /low detail:/).pop() || "nothing said").slice(0, 90)})`);
+  await shot(a, "quick-first-low.png");
+  await g.click("#qLow");
+  await sleep(3000);
+  check(all(a, /the page's detail again: shadows 2, debris 1/).length > 0, "low: cleared, the page's shadows Pentium and debris normal again");
+  check(await g.evaluate(() => localStorage.getItem("wcTvLowDetail")) === "0", "low: the choice kept in the browser");
 }
 // PHONE=1 (Raptor): the second page's touch controls in the wave: Raptor's buttons, the pad its arrows, Fire its Ctrl
 if (process.env.PHONE && GAME === "rap") {

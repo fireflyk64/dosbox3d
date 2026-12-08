@@ -3692,7 +3692,7 @@ function quickRender() {
   else if (fetching.size) text = `Getting ${g.short || g.title}…`;
   else if (quick.busy && !lobby.game) text = seeking ? "Looking for pilots…" : "Getting a room…";
   else if (wrong) { text = wrong; state = "error"; }
-  else if (lobby.game && !others) text = `Waiting for another pilot (room ${lobby.game.code}): the game starts as soon as somebody joins. Or start now: whoever comes joins you.`;
+  else if (lobby.game && !others) text = `Waiting for other players (room ${lobby.game.code}): the game begins when someone joins. If you start now others can join the game in progress.`;
   else if (stuck && !$("fly").disabled) text = `Waited ${Math.round((Date.now() - quick.waitSince) / 1000)} s in room ${lobby.game.code} and the game has not started: Start alone flies now, and the others join you when they can.`;
   else if (lobby.game && quickFlyer() >= 0) text = `${lobby.names.get(quickFlyer()) || "A pilot"} is flying: joining…`;
   else if (lobby.game && quickLowest()) text = `${others + 1} pilots: starting…`;
