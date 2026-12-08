@@ -17,6 +17,8 @@
 #include "pic.h"
 #include "regs.h"
 #include "cpu.h"
+#include "keyboard.h"
+#include <string>
 #include <algorithm>
 
 namespace wc {
@@ -73,7 +75,9 @@ void diff_at(int step) {
 // (the input and flight call, the weapons call) are given the time since that pilot's last frame (two frames').
 struct Range { Bit32u lo, hi; };
 const Range kPilotState[] = {
+    { 0x64C88, 0x64C8C },   // the controls: joystickActive (0 keyboard or mouse, 1 gamepad, 2 joystick, 3 joystick and throttle...)
     { 0x64CD0, 0x64CD4 },   // the view (0 cockpit and HUD, 1, 2 chase)
+    { 0x64DD4, 0x64DDC },   // autoLevel, mouseControl (1: the mouse steers)
     { 0x64CE8, 0x64CF4 },   // the look's offsets (the keypad)
     { 0x64EA0, 0x64EC0 },   // the spin rates (the ship's own axes) and their neighbours
     { 0x7CA78, 0x7CAB8 },   // place, angles, the fixed-point attitude
@@ -92,7 +96,8 @@ struct Pilot {
 };
 Pilot g_pilot[2];
 int g_live = -1;                    // whose state is in the game's places (-1: the split not begun)
-Bit8u g_keysWritten[kKeyCount];     // the key table as we wrote it at the frame's top
+Bit8u g_keysWritten[kKeyCount];
+int g_pulse = 0;                    // a key pilot 2 presses for one of its frames (its next weapon's number)     // the key table as we wrote it at the frame's top
 Bit32u g_rows[480];
 Bit32s g_fullH = 0, g_fullW = 0;
 bool g_side = false;               // side by side (WCTVSPLIT_SIDE=1: each pilot 320 x 240, its rows all its own) or one over the other
@@ -165,6 +170,13 @@ void begin_split() {
     g_pilot[1] = g_pilot[0];
     memset(g_pilot[1].keys, 0, kKeyCount);
     load_state(g_pilot[1]);
+    // pilot 2's controls: WCTVSPLIT_P2=mouse (the default), keys, joy (the game port's stick)
+    {
+        const char *e = getenv("WCTVSPLIT_P2");
+        const std::string how = e ? e : "mouse";
+        tv_w32(data(0x64C88), how == "joy" ? 2 : 0);
+        tv_w32(data(0x64DD8), how == "mouse" ? 1 : 0);
+    }
     // (to pilot 1's right: the fixed-point attitude's first column, 1.0 = 0x10000)
     for (int k = 0; k < 3; k++) {
         const Bit32s right = (Bit32s)tv_r32(data(0x7CA94) + 4 * (Bit32u)(3 * k));
@@ -336,6 +348,7 @@ void tv_split_frame() {
     Pilot &b = g_pilot[now];
     load_state(b);
     memcpy(keys, b.keys, kKeyCount);
+    if (now == 1 && g_pulse) { keys[g_pulse] = 1; g_pulse = 0; }
     memcpy(g_keysWritten, keys, kKeyCount);
     g_live = now;
     use_half(now);
@@ -351,6 +364,51 @@ void tv_split_frame() {
 }
 
 int tv_split_live() { return g_live; }
+
+// The keyboard at one machine, two pilots (the user's layout, 2026-12-08): pilot 2 (the right half) W A S D to steer,
+// Q E to roll, Shift to fire, Tab the afterburner, T G speed up and down, R the next weapon; pilot 1 the game's own keys
+// (the arrows, Home PgUp, Space, Alt, the numbers), Y a second afterburner key, = and - its speed (A, its own speed key,
+// is pilot 2's now).  Pilot 2's keys never reach the game's keyboard: they are its own key table's.
+namespace {
+void p1_key(int scan, bool down) {
+    g_pilot[0].keys[scan] = down ? 1 : 0;
+    if (g_live == 0) MemBase[data(kKeyTable) + (Bit32u)scan] = down ? 1 : 0;
+}
+// the next weapon with ammunition after the pilot's (slots 1-7, the number keys 1-7: scan codes 2-8)
+void p2_next_weapon() {
+    const Pilot &p = g_pilot[1];
+    const int cur = (int)(g_live == 1 ? tv_r32(data(0xAD8E4)) : state_r32(p, 0xAD8E4));
+    for (int k = 1; k <= 7; k++) {
+        const int slot = (cur >= 1 && cur <= 7 ? cur - 1 + k : k - 1) % 7 + 1;
+        const Bit32s ammo = (Bit32s)(g_live == 1 ? tv_r32(data(0xA7984) + 8 * (Bit32u)slot) : state_r32(p, 0xA7984 + 8 * (Bit32u)slot));
+        if (ammo != 0 && slot != cur) { g_pulse = slot + 1; return; }
+    }
+}
+}  // namespace
+
+bool tv_split_key_filter(int kbd, bool pressed) {
+    if (g_live < 0 || !tv_in_flight()) return false;
+    int p2 = -1;
+    switch (kbd) {
+    case KBD_w: p2 = 0x48; break;
+    case KBD_s: p2 = 0x50; break;
+    case KBD_a: p2 = 0x4B; break;
+    case KBD_d: p2 = 0x4D; break;
+    case KBD_q: p2 = 0x47; break;
+    case KBD_e: p2 = 0x49; break;
+    case KBD_leftshift: p2 = 0x39; break;
+    case KBD_tab: p2 = 0x38; break;
+    case KBD_t: p2 = 0x1E; break;
+    case KBD_g: p2 = 0x2C; break;
+    case KBD_r: if (pressed) p2_next_weapon(); return true;
+    case KBD_y: p1_key(0x38, pressed); return true;
+    case KBD_equals: p1_key(0x1E, pressed); return true;
+    case KBD_minus: p1_key(0x2C, pressed); return true;
+    default: return false;
+    }
+    tv_split_key(p2, pressed);
+    return true;
+}
 
 // The objects' owners: each object's update (its AI, its mover) is made in the frames of the pilot nearest it, given
 // two frames' time; in the other pilot's frames it is skipped (as a puppet's is in a net game).  An object changes

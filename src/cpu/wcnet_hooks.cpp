@@ -2785,6 +2785,9 @@ bool wc_net_key_filter(int kbdKey, bool pressed) {
     if (arm_found() && arm_hires_key(kbdKey, pressed)) {
         return true;    // (Armada's Move Resources: + and - click a row's arrows and go on, wcnet_armada_hires.cpp)
     }
+    if (tv_split_key_filter(kbdKey, pressed)) {
+        return true;    // (Terminal Velocity split screen: pilot 2's keys, pilot 1's extra ones, wcnet_tv_split.cpp)
+    }
     if (priv_controls_key(kbdKey, pressed)) {
         return true;    // (Privateer's flight: the arrows ramped, wcnet_priv_controls.cpp)
     }
