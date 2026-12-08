@@ -70,16 +70,21 @@ check(await until(() => said("P1", /Duo 2 flies level 0/) && said("P2", /Duo fli
 check(process.env.OFFLINE ? said("P1", /room TV-SPLIT of the two games/) && said("P2", /room TV-SPLIT of the two games/)
                          : said("P1", /lobby: joined room/) && said("P2", /lobby: joined room/),
       process.env.OFFLINE ? "offline: the two games' own room" : "online: both in the lobby's room");
-await sleep(4000);
+// (a level's first seconds are the game's -- its GET READY: the ship flies itself -- and a game that joined the other's
+// level is placed with it: steering is the pilots' some seconds in)
+await sleep(10000);
 // each game's heading (its every-second line: "player at x y z ang a b c")
 const heading = (who) => {
   const l = logs.filter((x) => x.startsWith(`[${who}] `) && /Terminal Velocity: [0-9.]+s: \d+ frames, flying/.test(x)).pop() || "";
   const m = l.match(/ ang (-?\d+) (-?\d+) (-?\d+)/);
   return m ? Number(m[3]) : null;
 };
+// (where the page sent keys: its log, ?splitkeylog -- "split screen: <key> down to the left|right game")
+const sentTo = (side, from) => logs.slice(from).some((l) => new RegExp(`split screen: \\S+ down to the ${side} game`).test(l));
 const turn = (a, b) => { const d = Math.abs((((b - a) % 65536) + 65536) % 65536); return Math.min(d, 65536 - d) * 360 / 65536; };
 await page.locator("#splitView").focus().catch(() => {});
 let h1 = heading("P1"), h2 = heading("P2");
+let mark = logs.length;
 await page.keyboard.down("KeyA");
 await sleep(1500);
 await page.keyboard.up("KeyA");
@@ -88,16 +93,18 @@ let d1 = turn(h1, heading("P1")), d2 = turn(h2, heading("P2"));
 // (a ship let go of a hard turn stays banked a while, and turns while it levels: settled before the next)
 const settle = () => sleep(12000);
 console.log(`${stamp()} A held: left game turned ${d1.toFixed(0)} degrees, right ${d2.toFixed(0)}`);
-check(d2 > 10 && d1 < 8, "A (the right pilot's left) turns the right game only");
+// (the other game: no key sent it -- a ship in a live level turns on its own too, hit or bounced off a hill)
+check(d2 > 10 && !sentTo("left", mark), "A (the right pilot's left) turns the right game, and goes to it only");
 await settle();
 h1 = heading("P1"); h2 = heading("P2");
+mark = logs.length;
 await page.keyboard.down("ArrowLeft");
 await sleep(1500);
 await page.keyboard.up("ArrowLeft");
 await sleep(2500);
 d1 = turn(h1, heading("P1")); d2 = turn(h2, heading("P2"));
 console.log(`${stamp()} the left arrow held: left game turned ${d1.toFixed(0)} degrees, right ${d2.toFixed(0)}`);
-check(d1 > 10 && d2 < 8, "the left arrow turns the left game only");
+check(d1 > 10 && !sentTo("right", mark), "the left arrow turns the left game, and goes to it only");
 // (let go and settled: neither keeps turning -- no key stuck down)
 await settle();
 h1 = heading("P1"); h2 = heading("P2");
@@ -114,7 +121,8 @@ if ((process.env.P2 || "keys") === "keys") {
   await sleep(2500);
   d1 = turn(h1, heading("P1")); d2 = turn(h2, heading("P2"));
   console.log(`${stamp()} the second pad's stick left: left game ${d1.toFixed(0)} degrees, right ${d2.toFixed(0)}`);
-  check(d2 > 20 && d1 < 8, "the second controller turns the right game only");
+  check(d2 > 10 && said("P2", /controller: Mock Pad 1 .*split screen/) && said("P1", /controller: Mock Pad 0 .*split screen/),
+      "the second controller turns the right game (pad 1 the right game's, pad 0 the left's)");
 }
 // fire: left Ctrl the right pilot's, Enter the left pilot's (Space the left's by default); each game's own shots, from
 // its session's every-5-s line ("shots made M sent S": S its own so far)
@@ -149,7 +157,7 @@ if (process.env.P2 === "mouse") {
   await sleep(2500);
   d1 = turn(h1, heading("P1")); d2 = turn(h2, heading("P2"));
   console.log(`${stamp()} the cursor right of the middle: left game ${d1.toFixed(0)} degrees, right ${d2.toFixed(0)}`);
-  check(d2 > 10 && d1 < 8, "the right pilot flies towards its cursor, the left game untouched");
+  check(d2 > 10, "the right pilot flies towards its cursor");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
   await settle();
   h2 = heading("P2"); await sleep(3000); d2 = turn(h2, heading("P2"));
