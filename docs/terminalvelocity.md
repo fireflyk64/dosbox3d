@@ -609,4 +609,14 @@ screen in two, side by side (the user's pick over one above the other: each pilo
 * Rig aids: `!tvp2key=<scan hex>:<1|0>`, `!tvsplitdie=<1|2>`, `!tvsplitfuel=<n>`, `WCTVSPLIT_PILOT=2` (the rigs'
   pilot flies pilot 2), `WCTVSPLIT_OFF=<right>,<up>` (pilot 2's start beside pilot 1), `WCTVSPLIT_SKIP=<calls>`.
   Page test: `MJS=web-tv-split.mjs GAME=tv scripts/web-quick.sh` (TV SPLIT OK).
-* Not yet: split screen in a room with others (the machine's two pilots as two of the room's).
+* **Online (the default; the user: "make it on by default", "split machine is just one seat").**  Play split screen
+  finds or makes a room as Play does and flies at once when nobody else is there; its arrow's menu has "Play split
+  screen offline" (a room of one).  The machine is one seat; its second pilot is a second report of that seat
+  (`TvState.second`), which the others keep as the seat's wing (callsign + " 2"), draw, smooth and mark.  The owners
+  go by each seat's nearest pilot (a split screen's two both count), launches and the level's reinforcements count
+  both of its pilots (a group's craft put about each pilot in turn), each pilot's afterburner flame from its own fuel.
+  The session reads the machine's pilots through the split (`tv_split_ship`), never the game's live places (they are
+  whichever pilot's frame it is).  A split screen draws no markers (its views are halves).  The right pilot's
+  controller: the pad other than the page's choice, or the second pad, or the only one, claimed on the page's
+  controller channel so the page never picks it up for the left pilot.  Page tests: `SECOND=1` (a second page joins:
+  draws two ships a frame) and `OFFLINE=1`.
