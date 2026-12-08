@@ -785,6 +785,7 @@ void tv_check_hooks(Bit32u eip) {
             mem_writed(SegPhys(ss) + reg_esp + 4, g_data[D_LEVEL_NAMES] + (Bit32u)index * 0x28);
         }
         g_counts[6]++;
+        tv_split_level();
         g_level = (int)tv_r32(g_data[D_LEVEL_INDEX]);
         g_levelName = tv_level_name();
         wclog(1, "Terminal Velocity: level %d (%s) about to be flown, difficulty %d", g_level, g_levelName.c_str(),
@@ -957,6 +958,11 @@ Bit32u tv_data(int id) { return g_found && id >= 0 && id < D_COUNT ? g_data[id] 
 
 bool tv_script_item(const std::string &item, double t) {
     if (tv_pilot_item(item, t)) {
+        return true;
+    }
+    if (item.compare(0, 12, "!tvsplitdie=") == 0) {
+        tv_split_kill(atoi(item.c_str() + 12));
+        wclog(1, "key script %.1fs: Terminal Velocity split: pilot %d's shield gone", t, atoi(item.c_str() + 12));
         return true;
     }
     if (item.compare(0, 9, "!tvp2key=") == 0) {

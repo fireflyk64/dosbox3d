@@ -75,8 +75,10 @@ void diff_at(int step) {
 // (the input and flight call, the weapons call) are given the time since that pilot's last frame (two frames').
 struct Range { Bit32u lo, hi; };
 const Range kPilotState[] = {
+    { 0x64C7C, 0x64C80 },   // the camera (2 while dead)
     { 0x64C88, 0x64C8C },   // the controls: joystickActive (0 keyboard or mouse, 1 gamepad, 2 joystick, 3 joystick and throttle...)
     { 0x64CD0, 0x64CD4 },   // the view (0 cockpit and HUD, 1, 2 chase)
+    { 0x64D10, 0x64D14 },   // the time since the ship died (the level ends 5 s after)
     { 0x64DD4, 0x64DDC },   // autoLevel, mouseControl (1: the mouse steers)
     { 0x64CE8, 0x64CF4 },   // the look's offsets (the keypad)
     { 0x64EA0, 0x64EC0 },   // the spin rates (the ship's own axes) and their neighbours
@@ -148,6 +150,68 @@ void use_half(int who) {
     tv_w32(startAt, g_rows[off]);
 }
 
+// The level loop left (the level done, a death of both, a quit): the whole screen again, pilot 1's state the game's.
+const Bit32u kLoopExits[] = { 0x2D915, 0x2D9DD };
+void end_split(const char *why) {
+    if (g_live < 0) return;
+    if (g_live == 1) {
+        save_state(g_pilot[1]);
+        load_state(g_pilot[0]);
+        memcpy(MemBase + data(kKeyTable), g_pilot[0].keys, kKeyCount);
+    }
+    for (int y = 0; y < g_fullH; y++) tv_w32(data(0x81CE8) + (Bit32u)y * 4, g_rows[y]);
+    tv_w32(data(0x7CF44), g_rows[0]);
+    tv_w32(data(0x64D34), (Bit32u)g_fullW);
+    tv_w32(data(0x64D38), (Bit32u)g_fullH);
+    // (the view: as 0x156B0 sets it, from the whole screen)
+    tv_queue_call(TV_AT_FRAME, code(0x14920), { 0, 0, (Bit32u)(g_fullW - 1), (Bit32u)(g_fullH - 1) }, {}, nullptr, 0);
+    g_live = -1;
+    g_levelFrames = 0;
+    wclog(1, "Terminal Velocity split: the level loop left (%s): the whole screen again", why);
+}
+
+// A pilot dead while the other flies: some 4 s of its wreck, then it flies again beside the other (its place,
+// attitude and speed, 15 units above), its shield full.  Both dead: the game's own end (5 s, Retry Mission).
+void respawn_if_dead(int who) {
+    const Bit32s shield = (Bit32s)tv_r32(data(0x7CED8)), since = (Bit32s)tv_r32(data(0x64D10));
+    const Pilot &o = g_pilot[1 - who];
+    if (shield > 0 || since < 0x40000 || (Bit32s)state_r32(o, 0x7CED8) <= 0) return;
+    for (Bit32u a = 0x7CA78; a < 0x7CAB8; a += 4) tv_w32(data(a), state_r32(o, a));
+    for (Bit32u a = 0x81C90; a < 0x81CBC; a += 4) tv_w32(data(a), state_r32(o, a));
+    for (Bit32u a = 0x7CF00; a < 0x7CF0C; a += 4) tv_w32(data(a), state_r32(o, a));
+    for (Bit32u a = 0x7CEEC; a < 0x7CEF8; a += 4) tv_w32(data(a), 0);
+    for (int k = 0; k < 3; k++) {
+        const Bit32s up = (Bit32s)tv_r32(data(0x7CA94) + 4 * (Bit32u)(3 * k + 1));
+        tv_w32(data(0x7CA78) + 4 * (Bit32u)k, tv_r32(data(0x7CA78) + 4 * (Bit32u)k) + (Bit32u)(up * 15));
+    }
+    tv_w32(data(0x7CED8), 0xFFFF);
+    tv_w32(data(0x64D10), 0);
+    tv_w32(data(0x81CD0), 0);
+    tv_w32(data(0x64C7C), 0);
+    wclog(1, "Terminal Velocity split: pilot %d flies again beside pilot %d", who + 1, 2 - who);
+}
+
+// The pilot `from` (whose frame just ended) went into a tunnel or out of one: the world is the tunnel's (or the
+// outdoors') for both, so the other comes along -- its place, attitude and speed the other's, 8 units behind it.
+int g_space = -1;
+void bring_along(int from) {
+    Pilot &to = g_pilot[1 - from];
+    const Pilot &f = g_pilot[from];
+    // (written through the game's places and kept again: the other pilot's state is loaded for a moment)
+    save_state(g_pilot[from]);
+    load_state(to);
+    for (Bit32u a = 0x7CA78; a < 0x7CAB8; a += 4) tv_w32(data(a), state_r32(f, a));
+    for (Bit32u a = 0x81C90; a < 0x81CBC; a += 4) tv_w32(data(a), state_r32(f, a));
+    for (Bit32u a = 0x7CF00; a < 0x7CF0C; a += 4) tv_w32(data(a), state_r32(f, a));
+    for (int k = 0; k < 3; k++) {
+        const Bit32s fwd = (Bit32s)tv_r32(data(0x7CA94) + 4 * (Bit32u)(3 * k + 2));
+        tv_w32(data(0x7CA78) + 4 * (Bit32u)k, tv_r32(data(0x7CA78) + 4 * (Bit32u)k) - (Bit32u)(fwd * 8));
+    }
+    save_state(to);
+    load_state(f);
+    wclog(1, "Terminal Velocity split: pilot %d went %s: pilot %d brought along", from + 1, tv_space() ? "into a tunnel" : "outdoors", 2 - from);
+}
+
 void begin_split() {
     const Bit32u hAt = data(0x64D38);
     const Bit32s w = (Bit32s)tv_r32(data(0x64D34));
@@ -186,6 +250,7 @@ void begin_split() {
     save_state(g_pilot[1]);
     load_state(g_pilot[0]);
     g_live = 0;
+    g_space = tv_space();
     g_owner.clear();
     g_dtPrev[0] = g_dtPrev[1] = 0;
     wclog(1, "Terminal Velocity split: two pilots, the screen %dx%d made two of %dx%d", w, g_fullH, w, g_fullH / 2);
@@ -263,6 +328,7 @@ bool split_hook(Bit32u eip) {
         return true;
     }
     if (eip == code(kPilotCalls[0][0])) use_half(g_live);
+    for (int k = 0; k < 2; k++) if (eip == code(kLoopExits[k])) { end_split(k ? "a restore or a quit" : "the level's end"); return false; }
     if (eip == code(kObjUpdateBack)) {
         if (g_dtObj) tv_w32(data(0x7CF24), (Bit32u)g_dtObj);
         g_dtObj = 0;
@@ -302,6 +368,7 @@ void tv_split_places(std::vector<Bit32u> &out) {
         out.push_back(code(kObjUpdateBack));
         out.push_back(code(kPanel320));
         out.push_back(code(kGlyph));
+        for (int k = 0; k < 2; k++) out.push_back(code(kLoopExits[k]));
         g_skipCalls.clear();
         if (const char *e = getenv("WCTVSPLIT_SKIP")) for (const char *c = e; *c;) {
             char *end;
@@ -338,6 +405,10 @@ void tv_split_frame() {
     const int was = g_live, now = 1 - was;
     Pilot &a = g_pilot[was];
     save_state(a);
+    if (tv_space() != g_space) {
+        if (g_space >= 0) bring_along(was);
+        g_space = tv_space();
+    }
     Bit8u *keys = MemBase + data(kKeyTable);
     if (was == 0) {
         memcpy(a.keys, keys, kKeyCount);
@@ -347,6 +418,7 @@ void tv_split_frame() {
     }
     Pilot &b = g_pilot[now];
     load_state(b);
+    respawn_if_dead(now);
     memcpy(keys, b.keys, kKeyCount);
     if (now == 1 && g_pulse) { keys[g_pulse] = 1; g_pulse = 0; }
     memcpy(g_keysWritten, keys, kKeyCount);
@@ -364,6 +436,27 @@ void tv_split_frame() {
 }
 
 int tv_split_live() { return g_live; }
+
+// A level about to be flown (the level function's entry): the split begun again in it.
+void tv_split_level() {
+    if (g_live >= 0) end_split("a new level");
+    g_level = 0xFFFFFFFF;
+}
+
+// !tvsplitdie=<1|2>: a pilot's shield gone (a rig's)
+void tv_split_kill(int pilot) {
+    if (g_live < 0 || pilot < 1 || pilot > 2) return;
+    if (g_live == pilot - 1) tv_w32(data(0x7CED8), 0);
+    else {
+        Pilot &p = g_pilot[pilot - 1];
+        size_t off = 0;
+        for (int r = 0; r < kNRanges; r++) {
+            if (0x7CED8 >= kPilotState[r].lo && 0x7CED8 < kPilotState[r].hi) { off += 0x7CED8 - kPilotState[r].lo; break; }
+            off += kPilotState[r].hi - kPilotState[r].lo;
+        }
+        for (int i = 0; i < 4; i++) p.state[off + (size_t)i] = 0;
+    }
+}
 
 // The keyboard at one machine, two pilots (the user's layout, 2026-12-08): pilot 2 (the right half) W A S D to steer,
 // Q E to roll, Shift to fire, Tab the afterburner, T G speed up and down, R the next weapon; pilot 1 the game's own keys

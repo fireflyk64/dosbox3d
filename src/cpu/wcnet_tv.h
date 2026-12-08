@@ -82,6 +82,8 @@ bool tv_split_hook(Bit32u eip);  // one of them reached (true: nothing more to d
 int tv_split_live();            // whose frame this is: 0 pilot 1, 1 pilot 2 (-1: no split)
 void tv_split_key(int scan, bool down);
 void tv_split_draw();
+void tv_split_level();          // a level about to be flown
+void tv_split_kill(int pilot);  // (a rig's: !tvsplitdie=<1|2>)
 bool tv_split_key_filter(int kbdKey, bool pressed);   // a key of the keyboard: true when it was a pilot's of ours
 bool tv_split_update(int obj);   // an object's update about to be made: true to skip it (the other pilot's frame flies it)           // at the remote ships' place: the other pilot's ship   // pilot 2's keys (the game's scan codes)
 
