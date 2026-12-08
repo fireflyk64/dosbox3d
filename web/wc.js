@@ -3923,6 +3923,9 @@ if (QUICK) {
       $("qLow").blur();     // (the keys go back to the game)
     });
   }
+  // (not ready: shown only with ?split in the address -- the user, 2026-12-08, "hide the button unless you pass ?split
+  // into the browser bar--it's not ready yet")
+  if ($("qSplit") && !query.has("split")) { $("qSplitGroup").style.display = "none"; $("qP2Label").style.display = "none"; }
   if ($("qSplit")) {
     $("qSplit").addEventListener("click", () => void quickSplit());
     const menu = $("qSplitMenu"), more = $("qSplitMore");
