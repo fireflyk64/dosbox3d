@@ -223,8 +223,7 @@ figure.dia, figure.chart { max-width: 760px; }
   <a href="#hires">10 · Twice the pixels</a>
   <a href="#frames">11 · Every frame</a>
   <a href="#bugs">12 · Privateer's own bugs</a>
-  <a href="#ships">13 · Ships Origin never sold</a>
-  <a href="#end">14 · Conclusion</a>
+  <a href="#end">13 · Conclusion</a>
 </nav>
 
 <h2 id="sector"><span class="n">01</span>A sector, not a mission</h2>
@@ -413,17 +412,7 @@ figure.dia, figure.chart { max-width: 760px; }
 <p>Each of these functions was rewritten natively in DOSBox, and they were made to modify the exact same registers, memory, and stack that the original functions modified. This made them very easy to unit test, especially since many of the functions take only a small number of bits of input, such as square root, and can be checked exhaustively. To validate the rest, we compared them on random inputs over hundreds of millions of calls and noted no difference.</p>
 <p>For instance, when a planet was on the screen, the routine that rotated a sprite onto the screen took 53% of DOSBox's emulated instructions. The optimized version runs in DOSBox's own code and doesn't increment the instruction counter at all.</p>
 <!-- from the draft's bullets, not dictated: the game caps itself at 28.57 frames a second (21 ticks of its 600 Hz clock); in a fight it fell to 21, and with eight pilots to 17; the cause was not drawing: once a frame the game reads the joystick port without checking that a stick exists, and with none it waits 16,383 reads, 704,000 of a frame's 1,051,000 emulated cycles (the two charts below). -->
-<figure class="chart" id="fig-cycles"><div class="figscroll">
-<!-- fig:cycles -->
-<svg class="chart" viewBox="0 0 720 150" role="img" aria-label="One frame&#x27;s emulated cycles at the page&#x27;s speed, 1,051,000: 704,000 of them spent waiting on an empty joystick port" style="min-width:520px"><defs><marker id="mOneframese115" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><rect class="bar s3" x="20" y="40" width="454.49" height="44" rx="4"/><rect class="bar s1" x="476.49" y="40" width="223.51" height="44" rx="4"/><text class="val in" x="30" y="67">reading an empty joystick port: 704,000 (67%)</text><text class="val in" x="485.49" y="67">the rest: 347,000</text><text class="lab" x="20" y="26">one frame at the page&#x27;s 30,000 cycles a millisecond: 1,051,000 cycles</text><text class="ts" x="20" y="116">The game asks the port for a stick 16,383 times a frame when there is none: its timeout,</text><text class="ts" x="20" y="134">never calibrated, because no stick was found at the start.</text></svg>
-<!-- /fig:cycles -->
-</div></figure>
 <!-- from the draft's bullets, not dictated: the fix: if no stick was found at startup, the read is skipped (an empty port always reads the same); a fight is back to 28.57. -->
-<figure class="chart" id="fig-fps"><div class="figscroll">
-<!-- fig:fps -->
-<svg class="chart" viewBox="0 0 720 250" role="img" aria-label="Frames a second before and after the empty port fix: one pilot in a fight 21.7 to 28.57; eight pilots together 17.2 to 19.8 before, 25.6 to 27.9 after; the game&#x27;s own cap is 28.57" style="min-width:520px"><defs><marker id="mFramesasec179" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><line class="grid" x1="190" y1="34" x2="190" y2="214"/><text class="tick" x="190" y="232" text-anchor="middle">0</text><line class="grid" x1="273.333" y1="34" x2="273.333" y2="214"/><text class="tick" x="273.333" y="232" text-anchor="middle">5</text><line class="grid" x1="356.667" y1="34" x2="356.667" y2="214"/><text class="tick" x="356.667" y="232" text-anchor="middle">10</text><line class="grid" x1="440" y1="34" x2="440" y2="214"/><text class="tick" x="440" y="232" text-anchor="middle">15</text><line class="grid" x1="523.333" y1="34" x2="523.333" y2="214"/><text class="tick" x="523.333" y="232" text-anchor="middle">20</text><line class="grid" x1="606.667" y1="34" x2="606.667" y2="214"/><text class="tick" x="606.667" y="232" text-anchor="middle">25</text><line class="grid" x1="690" y1="34" x2="690" y2="214"/><text class="tick" x="690" y="232" text-anchor="middle">30</text><line class="ref" x1="666.167" y1="26" x2="666.167" y2="214"/><text class="lab" x="662.167" y="22" text-anchor="end">the game&#x27;s cap, 28.57</text><text class="lab" x="178" y="82" text-anchor="end">one pilot, a fight</text><rect class="bar s3" x="190" y="52" width="361.667" height="24" rx="4"><title>one pilot, a fight, the game's port read: 21.7</title></rect><text class="val in" x="543.667" y="69" text-anchor="end">21.7</text><rect class="bar s1" x="190" y="82" width="476.167" height="24" rx="4"><title>one pilot, a fight, fixed: 28.57</title></rect><text class="val in" x="658.167" y="99" text-anchor="end">28.57</text><text class="lab" x="178" y="168" text-anchor="end">eight pilots together</text><rect class="bar s3" x="190" y="138" width="330" height="24" rx="4"><title>eight pilots together, the game's port read: 17.2-19.8</title></rect><rect class="bartip s3" x="476.667" y="138" width="43.3333" height="24"/><text class="val in" x="512" y="155" text-anchor="end">17.2-19.8</text><rect class="bar s1" x="190" y="168" width="465" height="24" rx="4"><title>eight pilots together, fixed: 25.6-27.9</title></rect><rect class="bartip s1" x="616.667" y="168" width="38.3333" height="24"/><text class="val in" x="647" y="185" text-anchor="end">25.6-27.9</text><rect class="bar s3" x="190" y="244" width="12" height="0"/></svg><div class="legend"><span><i class="s3"></i>the game&#x27;s port read</span><span><i class="s1"></i>with the fix</span></div>
-<!-- /fig:fps -->
-</div><figcaption>Frames a second, natively at the page's speed (for eight pilots, the range over the eight machines).</figcaption></figure>
 <!-- from the draft's bullets, not dictated: the twins were checked against the original instructions run in a separate CPU emulator (unicorn); with the turned-shape twin the browser holds 28-29 frames a second with a planet in view; at a base the game asks DOS for a key 62,000 times a second, and those polls now let the emulated CPU idle. -->
 
 <h2 id="bugs"><span class="n">12</span>Privateer's own bugs</h2>
@@ -444,20 +433,10 @@ figure.dia, figure.chart { max-width: 760px; }
 <!-- /fig:crash -->
 </div><figcaption>The crash after a jump, and its fix.</figcaption></figure>
 
-<h2 id="ships"><span class="n">13</span>Ships Origin never sold</h2>
-<ul class="facts">
-  <li>A Stiletto from Admiral Terrell once the campaign is won, and a Demon from the bartender at Tuck's.</li>
-  <li>They are flown on the Centurion's hull with their own look, guns and cockpits. Their files are added by answering the game's reads of its archive.</li>
-  <li>Terrell's offer is stitched together from his own recorded words.</li>
-</ul>
-<figure id="fig-ships">
-<img src="ships.png" width="1290" height="810" alt="Above, the Stiletto on Oxford's landing pad and its own cockpit in flight, a narrow canopy hoop with the speeds in it and two screens; below, the Demon on the same pad and its cockpit, a raised dash between two screens" loading="lazy">
-<figcaption>The Stiletto (above) and the Demon on Oxford's pad, and their own cockpits in flight.</figcaption>
-</figure>
-
-<h2 id="end"><span class="n">14</span>Conclusion</h2>
+<h2 id="end"><span class="n">13</span>Conclusion</h2>
 <p>In conclusion, I still can't get over how much sharper the universe looks at 640x400, and I continue to get joy from flying around Gemini with friends and family. I think the gaming industry needs more of these casual, peer-to-peer, MMO-style games, where players bring their save game with them, play for a little while in a shared location, and then continue at another time.</p>
 <p>SubSpace Continuum, released in 1995, was one of the original games designed in this manner, with peer-to-peer combat and easy hop-in, hop-out play, and it still has many active players more than 30 years later.</p>
+<p>Two bases, at the right time, have substantial Easter eggs, so talk to everyone, even at Tuck's.</p>
 <p>I hope that this inspires you to dust off your grandfather's old Tarsus and spend some time in the Gemini sector, with friends.</p>
 </main>
 <footer>Addresses are those of GOG's <code>PRCD.EXE</code> (the program's own segments, as <code>scripts/wcexe.py</code> numbers them). The pictures and clips are frames from native multiplayer runs at the page's settings, each machine recorded by its own emulated time, the two paired by the wall clock.</footer>
