@@ -4699,7 +4699,7 @@ void station_shot_before(int tag) {
     s.seat = mem_readb(w + kWeaponsSeat);
     mem_writeb(w + kWeaponsSeat, (Bit8u)s.station);
     s.view = priv_r8(kView);
-    mem_writeb(ds_at(kView), (Bit8u)(3 + s.station));      // (the bolts' way: that turret's attitude)
+    mem_writeb(ds_at(kView), (Bit8u)(s.station ? 3 + s.station : 0));      // (the bolts' way: that turret's attitude, or the nose's)
     for (int i = 0; i < n; i++) {
         s.on[i] = mem_readb(guns[i] + kGunOn);
         s.energy[i] = mem_readw(guns[i] + kGunEnergy);
@@ -4768,7 +4768,7 @@ void station_shot_done(int tag, Bit16u ax, Bit16u dx) {
             }
         }
     }
-    if (made && station && cost > 0) {
+    if (made && station && cost > 0 && s.station) {     // (the pilot's own guns in a gunner's game: the pilot's game paid)
         // The turret's guns draw on the ship's one pool, as the game's own turret does (seg120:0004: a gun's +0x33 x 256
         // from the energy object's +0xC): the call was free so that the bolts always show (the gunner's game, its copy
         // drawing on the pilot's pool as told, decided the shot), the volley's energy taken here after it, never below 0.
@@ -4817,7 +4817,9 @@ static bool weapons_args_ok(const PrivCall &c) {
 
 bool priv_fire_station(int station, const PrivVolleyData *v) {
     const Bit16u ship = priv_r16(kPlayerShip);
-    if (!ship || !priv_ship_is_alive(ship) || station < 1 || station > 2 || g_calls.size() >= 8) return false;
+    // (station 0, the pilot's seat: only in a crew gunner's game, its copy of the pilot's ship firing the pilot's forward
+    // guns as the pilot's game says it fired -- the user, 2026-12-09: the turret's shots and the pilot's "should cross")
+    if (!ship || !priv_ship_is_alive(ship) || station < (priv_crew_gunner() ? 0 : 1) || station > 2 || g_calls.size() >= 8) return false;
     const Bit16u off = priv_r16((Bit16u)(ship + kShipWeapons)), seg = priv_r16((Bit16u)(ship + kShipWeapons + 2));
     if (!seg) return false;
     for (size_t i = 0; i < g_calls.size(); i++) {

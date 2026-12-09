@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")/.."
 CAP=${CAP:-$HOME/.cache/privblog}; WHAT=${1:-all}
-CREWAT=${CREWAT:-87 100 96.0}   # (the crew clip's window and poster: a Talon blown up at the pilot's cross, then both on the next one at 1700 m, both firing)
+CREWAT=${CREWAT:-83 97.5 83.85}   # (the crew clip's window and poster: both on one Talon at 590 m, the pilot's Ion bolts in the turret's view at 90, the turret's in the pilot's at 97)
 C="python3 ../makingtv/tools/clips.py"
 want() { [ "$WHAT" = all ] || [ "$WHAT" = "$1" ]; }
 pair() {   # name from to poster-at label1=dir1 label2=dir2 [more clips.py options]
@@ -16,9 +16,9 @@ pair() {   # name from to poster-at label1=dir1 label2=dir2 [more clips.py optio
   $C still /tmp/$n-t.png tall $p "$l1" "$l2" --nomarks --scale 0.75 "$@" && python3 -c "from PIL import Image; Image.open('/tmp/$n-t.png').convert('RGB').save('$n-tall.jpg', quality=82)"
   rm -f $n-wide.jpg.tmp /tmp/$n-w.png /tmp/$n-t.png
 }
-want comm && pair comm 30.5 42 33.5 "Host's screen=$CAP/hello/host/lab" "Guest's screen=$CAP/hello/guest1/lab"
+want comm && pair comm 29.5 41.5 33.5 "Host's screen=$CAP/hello/host/lab" "Guest's screen=$CAP/hello/guest1/lab"
 want pod && pair pod 76.5 87.5 83 "Host's screen=$CAP/duo/host/lab" "Guest's screen=$CAP/duo/guest1/lab"
-want fight && pair hero 61 74 67.0 "Host's screen=$CAP/fight/host/lab" "Guest 1's screen=$CAP/fight/guest1/lab"
+want fight && pair hero 70 83 67.0 "Host's screen=$CAP/fight/host/lab" "Guest 1's screen=$CAP/fight/guest1/lab"
 want fight && pair wing 86 98.5 89.6 "Host's screen=$CAP/fight/host/lab" "Guest 1's screen=$CAP/fight/guest1/lab"
 if want hires; then
   # the 320 / 640 pictures of one instant of the Oxford fight (capture.sh hires), a Talon at 751 m

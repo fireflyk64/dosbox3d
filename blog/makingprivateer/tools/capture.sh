@@ -36,8 +36,8 @@ if want hello; then
   R=$OUT/hello; rm -rf "$R"; mkdir -p "$R/host/lab" "$R/guest1/lab"
   OUT=$R PORT=${PORT0:-13563} GUEST_LAG=2 LINES_EACH=0 \
     HOSTENV="WCLAB=$R/host/lab WCPRIVHIRES=1 WCPRIVFACE=CON_SA:33" GUESTENV="WCLAB=$R/guest1/lab WCPRIVHIRES=1 WCPRIVFACE=BOU_AA:-1" \
-    "$ROOT/scripts/privnet.sh" 50 "26:backspace,28:!privturn=ship:60:6,38:!say=WELCOME_TO_TROY_HUNTER" \
-    "26:backspace,27:!privgopilot=0:400,27.3:!privturn=ship:60:6,30:!say=HELLO_THERE_HOST"
+    "$ROOT/scripts/privnet.sh" ${HELLO_DUR:-50} "26:backspace,28:!privturn=ship:60:${HTURN:-6}$STEADY,${HSAY:-38}:!say=WELCOME_TO_TROY_HUNTER" \
+    "26:backspace,27:!privgopilot=0:400,27.3:!privturn=ship:60:${HTURN:-6}$STEADY,${GSAY:-30}:!say=HELLO_THERE_HOST"
 fi
 
 if want duo; then

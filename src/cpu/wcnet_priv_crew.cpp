@@ -283,6 +283,8 @@ void soak_keys_step() {
     g_soakKeyUpAt = now + 100;
 }
 
+// (a Galaxy turret's pitch limits as the soak's log saw them: the sight stops there)
+const Bit32s kTurretPitchMin = -2560, kTurretPitchMax = 12800;
 // A gunner's bot: !privsoakgunner[=off] -- the turret turned by the stick (the page's, as a pad's) round and round until a
 // ship (any but ours) within 10 km comes within 25 degrees of its sight, then held on it, led, the guns fired when it is
 // within 3 degrees and 8 km (the ships about a jump point pass at 4-7 km: fired at only within 3 km, none was); another found when it dies, goes past 12 km or 90 degrees off, or the sight cannot be
@@ -307,6 +309,11 @@ struct GunBot {
     // seek similarly to the main host's view ... both players collaborating on shooting the same target"): the target is
     // the hostile nearest the ship's nose (the pilot's), and with none the sight is held along the nose
     bool assist;
+    // (assist: the sight pinned at a pitch limit, still off its aim -- the Galaxy's turret is mounted tilted, so a way it
+    // cannot pitch to may be reached by turning: the sight turned one way while easing off the limit, the other way when
+    // that made it worse)
+    int escapeDir;
+    double escapeAt, escapeOff;
 } g_bot;
 unsigned bot_rand() {
     g_bot.rng = g_bot.rng * 1103515245u + 12345u;
@@ -1542,6 +1549,21 @@ void soak_gunner_frame(double now) {
     }
     sx = sx < -1 ? -1 : sx > 1 ? 1 : sx;
     sy = sy < -1 ? -1 : sy > 1 ? 1 : sy;
+    if (b.assist) {
+        const bool pinned = (pitch <= kTurretPitchMin + 64 && sy < -0.2) || (pitch >= kTurretPitchMax - 64 && sy > 0.2);
+        if (pinned && off > 0.05) {
+            if (!b.escapeDir) { b.escapeDir = 1; b.escapeAt = now; b.escapeOff = off; }
+            if (now - b.escapeAt > 600) {
+                if (off > b.escapeOff - 0.005) b.escapeDir = -b.escapeDir;      // (no better in 0.6 s: the other way)
+                b.escapeAt = now;
+                b.escapeOff = off;
+            }
+            sx = b.escapeDir;
+            sy = pitch <= kTurretPitchMin + 64 ? 0.4 : -0.4;
+        } else if (off < 0.05) {
+            b.escapeDir = 0;
+        }
+    }
     if (b.steady && now > b.frameAt && now - b.frameAt < 250) {
         const double a = 1 - exp(-(now - b.frameAt) / 120.0);
         sx = b.sx + (sx - b.sx) * a;

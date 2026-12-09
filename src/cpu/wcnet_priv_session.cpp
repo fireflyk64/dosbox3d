@@ -2727,6 +2727,14 @@ void take_shot(int seat, const PrivShot &sh) {
     static unsigned shots;
     if (g_net->shots.size() >= 32) return;          // (a list has a cap)
     const Bit32u id = sh.id();
+    if (g_net->crew) {
+        // a crew's room has no puppets: the pilot's own guns (seat 0) are fired by a gunner's copy of the pilot's ship,
+        // as the pilot's game fires a gunner's turret -- harmless copies, the pilot's game decides their hits
+        if (id == 0 && seat == 0 && priv_crew_gunner() && priv_fire_station(0, NULL) && ++shots % 20 == 1) {
+            wclog(2, "Privateer: crew: the pilot's guns fired here (%u times so far)", shots);
+        }
+        return;
+    }
     const PrivNet::ShotCopy c = { seat, id, (int)sh.groups(), sh.has_target_seat() ? (int)sh.target_seat() : -1, sh.target_id() };
     if (id == 0) {
         // the pilot's own ship's guns (its puppet here)
