@@ -79,6 +79,7 @@ Bit32u tv_fn(TvFn f);           // the function's linear address (0: none)
 Bit32u tv_data(int dataId);     // a tvsig::D_* address (0: none)
 
 // Split screen (wcnet_tv_split.cpp, WCTVSPLIT=1): two pilots at this machine.
+int tv_narrow_view();          // the narrow view (WCTVNARROW=1) in force: first column * 1000 + last, else 0
 bool tv_split_on();
 void tv_split_frame();          // at a frame's top
 void tv_split_places(std::vector<Bit32u> &out);   // more places to watch (linear), once the program is found

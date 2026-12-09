@@ -866,6 +866,9 @@ function tvPrepare(FS, root, opts = {}) {
   // Pentium (perspective), Shadows Pentium, Texture High Detail (12 MB free: the machine has 32); but Debris Normal
   // (the user, 2026-11-16: "can you set debris to be normal but keep shadows max", "max debris looks bad")
   set("skyTextureFlag", () => ["1"]);
+  // (opts.music false: the split screen's second game plays its effects only, the first the music for both -- the
+  // user, 2026-12-09: "Full one game effects only in second")
+  if (opts.music !== undefined) set("musicFlag", () => [opts.music ? "1" : "0"]);
   // (opts.lowDetail, the one-game page's Low detail, the user, 2026-12-07: Shadows 486 and Debris Off, as its button
   // makes them in flight: src/cpu/wcnet_tv.cpp's tv_set_low_detail)
   set("perspectiveFlag,", () => ["1", opts.lowDetail ? "1" : "2"]);
@@ -886,6 +889,7 @@ function tvPrepare(FS, root, opts = {}) {
   if (opts.joystick) set("xStickMin,", () => ["0", "0", "128", "128"]);
   FS.writeFile(`${root}/VOX.INI`, new TextEncoder().encode(lines.join("\r\n")));
   if (opts.mouse) control = control ? control + ", the mouse steers" : "the mouse steers";
+  if (opts.music === false) control = control ? control + ", no music" : "no music";
   said.push(`VOX.INI: 640 x 480, ${opts.lowDetail ? "low detail (Shadows 486, Debris Off)" : "the best detail but Debris Normal"}${control ? ", " + control : ""}${vox ? "" : " (made)"}`);
   return `Terminal Velocity's settings: ${said.join("; ")}`;
 }

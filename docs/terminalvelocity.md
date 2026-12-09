@@ -608,6 +608,25 @@ other's: no state shared or swapped.
   second pad the right game's; each game's frames a second and its pictures as shown.  Measured (headless, this box):
   both games 60 frames a second (the fewest 59-60); pictures shown 53-59 a second each against 69 for one game alone
   (the emulated VGA's 70 Hz), the longest gap ~40 ms either way.
+* **Lighter games, a narrower view (2026-12-09).**  Two games on the page's one thread were "slow as molasses"; the
+  user: "could we narrow the screens a bit...so they were 512 wide instead of 640? that could help them fit side by
+  side", "maybe only one game had any sound", "a lower number of cycles and low shadows and no particles (still large
+  view distance)", then "Full one game effects only in second. Don't need 0 to talk thing for split screen", "the left
+  of the status bar is unimportant--it can be cropped", "sect dist and nav are 3 kinda useless things--just crop 'em".
+  Each split game now: 30,000 cycles (`SPLIT_CYCLES`; 55,000 otherwise), Low detail (section 3's: Shadows 486, Debris
+  Off), the music in the left game only (VOX.INI `musicFlag` 0 in the right: `tvPrepare`'s `opts.music`; both play
+  their effects), no chat hint (`WCNET_NOHINT`) and the 0 key sent to neither game.  **The narrow view**
+  (`WCTVNARROW=1`, `src/cpu/wcnet_tv_split.cpp`): the game's view call (0x14920: x1, y1, x2, y2) asked for the whole
+  640-wide screen gets columns 128..639; back from it (its ret, 0x14A31) the horizontal scale `[0x7CF30]` is put back
+  to the 640-wide view's ((640 / 2 - 1) << 16: the call makes it half the view's width, always 90 degrees across, which
+  shows the wide picture squeezed thin) -- so the narrow view is the wide one with its sides cut off, its middle
+  column 384.  The HUD draws as ever; its left 128 columns (sect, dist, nav) are off the frame.  The page
+  (`splitNarrowTick`, `wc_web_tv_narrow` = first column * 1000 + last while a level is flown) shows those columns
+  only, as large as they fit the frame (two 512 x 480 pictures side by side: on a 1920-wide screen 960 x 900 each,
+  against 960 x 720 for 640 x 480); menus and briefings whole.  The partner's marker follows (`make_markers`: the
+  view's middle).  Only where the program has the view call as the shareware's layout says (`narrow_fits`: its
+  first bytes, its ret, the two operands), else the whole picture.  The settings-file fields `gameX1..gameY2` do
+  nothing in flight (tried: 64,0,575,239).  The test's waits stretch by the games' measured speed (a loaded machine).
 * The first attempt -- one game flown by two pilots by turns, its player's state swapped each frame
   (`src/cpu/wcnet_tv_split.cpp`, `WCTVSPLIT=1`, native only now) -- missed per-player state the game keeps (ground objects
   missing for the second pilot, keys and forces on the wrong pilot, the 320 mode's shorter view): the user, "it's very

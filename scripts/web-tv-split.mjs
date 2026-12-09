@@ -23,7 +23,19 @@ const t0 = Date.now();
 const stamp = () => ((Date.now() - t0) / 1000).toFixed(1);
 let failed = 0;
 const check = (ok, what) => { console.log(`${stamp()} ${ok ? "OK  " : "FAIL"} ${what}`); if (!ok) failed++; };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// (once both fly, a wait is the games' time too: on a loaded machine a game second is several real ones, and a key held
+// 1.5 s would be a moment to the game -- so each wait lasts until both games' own clocks (their every-second lines)
+// have gone on by as much, 12 times the wait at most)
+let gameClock = null, slow = 1;
+const sleep = async (ms) => {
+  const from = gameClock ? gameClock() : null, end = Date.now() + ms * 12;
+  const w0 = Date.now();
+  // (a short wait -- a key's tap -- by the last long wait's measure)
+  await new Promise((r) => setTimeout(r, ms < 1000 ? ms * slow : ms));
+  if (!from || ms < 1000) return;
+  while (Date.now() < end && gameClock().some((t, i) => t - from[i] < ms / 1000)) await new Promise((r) => setTimeout(r, 250));
+  if (ms >= 3000) slow = Math.max(1, (Date.now() - w0) / ms);
+};
 const until = async (fn, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(500); } return fn(); };
 
 const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
@@ -72,7 +84,38 @@ check(process.env.OFFLINE ? said("P1", /room TV-SPLIT of the two games/) && said
       process.env.OFFLINE ? "offline: the two games' own room" : "online: both in the lobby's room");
 // (a level's first seconds are the game's -- its GET READY: the ship flies itself -- and a game that joined the other's
 // level is placed with it: steering is the pilots' some seconds in)
-await sleep(10000);
+{
+  const at = (who) => { const l = logs.filter((x) => x.startsWith(`[${who}] `) && /Terminal Velocity: [0-9.]+s: \d+ frames, flying/.test(x)).pop(); return l ? Number(l.match(/Velocity: ([0-9.]+)s/)[1]) : 0; };
+  const a = [at("P1"), at("P2")], w0 = Date.now();
+  gameClock = () => [at("P1"), at("P2")];
+  await sleep(10000);
+  console.log(`${stamp()} 10 game seconds took ${((Date.now() - w0) / 1000).toFixed(0)} s (the games' clocks went on ${(at("P1") - a[0]).toFixed(0)} and ${(at("P2") - a[1]).toFixed(0)} s)`);
+}
+// (2026-12-09, the user: each game at Low detail and fewer cycles, the music in the first game only, the view the right
+// 512 columns of the game's 640 -- the left of the status bar off the frame -- and no chat hint or key)
+check(said("P1", /low detail \(Shadows 486, Debris Off\)/) && said("P2", /low detail \(Shadows 486, Debris Off\).*no music/) && !said("P1", /no music/),
+      "both games at Low detail, the music in the left game only");
+check(said("P1", /narrow view \(columns 128\.\.639\) on/) && said("P2", /narrow view \(columns 128\.\.639\) on/), "both games draw the narrow view");
+for (const [who, id] of [["P1", "splitA"], ["P2", "splitB"]]) {
+  const f = page.frames().find((x) => new RegExp(`splitpilot=${who[1]}`).test(x.url()));
+  const r = f ? await f.evaluate(() => {
+    const c = document.getElementById("canvas").getBoundingClientRect();
+    return { v: window.DOSBox._wc_web_tv_narrow(), narrow: document.body.classList.contains("splitnarrow"), left: c.left, right: c.right, top: c.top, bottom: c.bottom,
+             w: innerWidth, h: innerHeight, cw: document.getElementById("canvas").width };
+  }) : null;
+  const u = r ? (r.right - r.left) / 640 : 0;
+  console.log(`${stamp()} ${who}'s picture: ${JSON.stringify(r)}`);
+  // (columns 128..639 fill the frame's width or height, column 128 at the shown picture's left edge)
+  check(!!r && r.v === 128639 && r.narrow && Math.abs((r.left + 128 * u) - (r.w - 512 * u) / 2) < 1.5 && (Math.abs(512 * u - r.w) < 1.5 || Math.abs(r.bottom - r.top - r.h) < 1.5),
+        `${who}: the frame shows columns 128..639 only, as large as they fit`);
+}
+{
+  const m0 = logs.length;
+  await page.locator("#splitView").focus().catch(() => {});
+  await page.keyboard.down("Digit0"); await sleep(150); await page.keyboard.up("Digit0");
+  await sleep(500);
+  check(!logs.slice(m0).some((l) => /split screen: 0 down/.test(l)), "0 (the chat's key) goes to neither game");
+}
 // each game's heading (its every-second line: "player at x y z ang a b c")
 const heading = (who) => {
   const l = logs.filter((x) => x.startsWith(`[${who}] `) && /Terminal Velocity: [0-9.]+s: \d+ frames, flying/.test(x)).pop() || "";
@@ -83,6 +126,7 @@ const heading = (who) => {
 const sentTo = (side, from) => logs.slice(from).some((l) => new RegExp(`split screen: \\S+ down to the ${side} game`).test(l));
 const turn = (a, b) => { const d = Math.abs((((b - a) % 65536) + 65536) % 65536); return Math.min(d, 65536 - d) * 360 / 65536; };
 await page.locator("#splitView").focus().catch(() => {});
+await sleep(8000);     // (the joined game's placing, well past)
 let h1 = heading("P1"), h2 = heading("P2");
 let mark = logs.length;
 await page.keyboard.down("KeyA");
@@ -212,8 +256,9 @@ if (process.env.SECOND && !process.env.OFFLINE) {
   await p2.click("#qPlay");
   check(await until(() => logs2.some((l) => /Duo flies level/.test(l)) && logs2.some((l) => /Duo 2 flies level/.test(l)), 120000),
         "a third page joins the pair's room and hears both pilots");
-  check(await until(() => said("P1", /Solo flies level/) && said("P2", /Solo flies level/), 30000), "and both games hear it");
+  check(await until(() => said("P1", /Solo flies level/) && said("P2", /Solo flies level/), 240000), "and both games hear it");
 }
 await browser.close();
+if (process.env.LOGFILE) (await import("node:fs")).writeFileSync(process.env.LOGFILE, logs.join("\n"));     // (every line the page said)
 console.log(failed ? `TV SPLIT FAILED (${failed})` : "TV SPLIT OK");
 process.exit(failed ? 1 : 0);

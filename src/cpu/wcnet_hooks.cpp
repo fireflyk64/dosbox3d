@@ -2474,6 +2474,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_tv_low_detail(int on) {
     wc::tv_set_low_detail(on != 0);
 }
 // the next weapon with ammunition (the split screen's right pilot: its R key, its mouse's middle button)
+// (a split screen's narrow view: the columns the page shows, first * 1000 + last; 0 = the whole picture)
+extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_tv_narrow() {
+    return wc::tv_narrow_view();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_tv_next_weapon() {
     wc::tv_next_weapon();
 }

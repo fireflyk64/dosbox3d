@@ -109,6 +109,9 @@ STYLE = """
   body.splitpilot #quick { visibility: hidden; }
   body.splitpilot #screen { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 50; background: #000; }
   body.splitpilot #canvas { width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; outline: none; }
+  /* the narrow view (web/wc.js splitNarrowTick): the flown level's right 512 columns only, the rest off the frame */
+  body.splitnarrow #screen { overflow: hidden; }
+  body.splitnarrow #canvas { position: absolute; max-width: none; max-height: none; object-fit: fill; }
   /* the right pilot's cursor (web/wc.js splitCursor): a crosshair it flies towards, a dot where the middle is */
   #splitCursor, #splitCentre { position: absolute; pointer-events: none; transform: translate(-50%, -50%); z-index: 5; }
   #splitCursor svg { display: block; filter: drop-shadow(0 0 2px #000); }

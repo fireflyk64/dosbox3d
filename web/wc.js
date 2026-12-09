@@ -52,6 +52,9 @@ const SPLIT_CODE = "TV-SPLIT";
 // place the stick's: splitCursor)
 const SPLIT_CURSOR = SPLIT_PILOT === 2 && SPLIT_P2 === "mouse";
 // (the two frames share their tab's sessionStorage: each its own room token, its own controller)
+// (each split game's emulated CPU: two of them on the page's one thread, which runs some 64,000 in all; at Low detail
+// a crowded fight wants ~35,000 for 60 frames a second, ordinary flight under half that)
+const SPLIT_CYCLES = 30000;
 const SPLIT_TAG = SPLIT_PILOT ? "#" + SPLIT_PILOT : "";
 if (SPLIT_PILOT) document.body.classList.add("splitpilot");
 // (the one-game page /tv's Low detail box, kept in this browser: Shadows 486 and Debris Off, at the launch (VOX.INI,
@@ -3112,7 +3115,11 @@ async function start(fromGesture) {
       env.WCQUICK = "1"; env.WCCALLSIGN = cfg.callsign || myName();
     }
     if (together && roomPassword()) env.WCPASSWORD = roomPassword();
-    if (isTv() && tvLowDetail()) env.WCTVLOW = "1";
+    // (a split screen's two games share this page's one thread: each at Low detail (the user, 2026-12-09: "a lower
+    // number of cycles and low shadows and no particles (still large view distance)"), and without the chat's hint
+    // and key ("Don't need 0 to talk thing for split screen"))
+    if (isTv() && (tvLowDetail() || SPLIT_PILOT)) env.WCTVLOW = "1";
+    if (SPLIT_PILOT) { env.WCNET_NOHINT = "1"; env.WCTVNARROW = "1"; }
     env.WCGAME = source.game.id;     // (the game this run is for: the TIE demo's room lives from the boot on, wcnet_tiedemo.cpp)
     if (isTie()) env.WCNET_TIE_MOUSE = tfFlight();
     // (each flight starts with the lasers' recharge one step up, wcnet_tie_controls.cpp: a phone or a tablet has no F9,
@@ -3215,8 +3222,8 @@ async function start(fromGesture) {
     // (a game's own settings made fit for the browser: the registry's `prepare`, TIE Fighter's music)
     if (gameInfo() && gameInfo().prepare) {
       try {
-        const said = gameInfo().prepare(Module.FS, GAME_ROOT, { joystick: joystickPort, lowDetail: isTv() && tvLowDetail(),
-          mouse: SPLIT_PILOT ? false : undefined });
+        const said = gameInfo().prepare(Module.FS, GAME_ROOT, { joystick: joystickPort, lowDetail: isTv() && (tvLowDetail() || !!SPLIT_PILOT),
+          mouse: SPLIT_PILOT ? false : undefined, music: SPLIT_PILOT === 2 ? false : undefined });
         if (said) log(said);
       } catch (e) {
         log(`preparing ${source.game.title}'s settings: ${e.message || e}`);
@@ -3255,7 +3262,7 @@ async function start(fromGesture) {
     // automatic cycles, up to its value: as many as this computer runs in
     // real time with room left for the browser's sound and picture.
     const askedCycles = query.get("cycles");
-    const cycles = Number(askedCycles) || (gameInfo() && gameInfo().cycles) || 0;
+    const cycles = Number(askedCycles) || (SPLIT_PILOT && SPLIT_CYCLES) || (gameInfo() && gameInfo().cycles) || 0;
     const autoCycles = askedCycles === "max" || (!Number(askedCycles) && !!(gameInfo() && gameInfo().cyclesAuto));
     const args = ["-c", `mount c ${GAME_ROOT}`];
     // The game's disc, where it comes with one (the registry's image): drive D.
@@ -3838,6 +3845,7 @@ function splitKey(code, down, repeat) {
     if (n === 1) splitSend(frame, name, true);
   };
   const sends = [];
+  if (code === "Digit0") return;     // (the chat's key: not in a split screen, the user, 2026-12-09)
   if (SPLIT_BOTH[code]) { sends.push({ frame: v.a, name: SPLIT_BOTH[code] }, { frame: v.b, name: SPLIT_BOTH[code] }); }
   if (code === "Space") sends.push({ frame: v.space === "right" ? v.b : v.a, name: "space" });
   else if (SPLIT_RIGHT[code]) sends.push({ frame: v.b, name: SPLIT_RIGHT[code] });
@@ -4024,8 +4032,34 @@ if (SPLIT_PILOT) {
     try { window.parent.tvSplitKey(e.code, type === "keydown", e.repeat); } catch (err) { /* the parent gone */ }
   }, true);
   if (SPLIT_CURSOR) splitCursor();
+  setInterval(splitNarrowTick, 200);
+  window.addEventListener("resize", splitNarrowTick);
 }
 
+// A split game's narrow view (src/cpu/wcnet_tv_split.cpp, WCTVNARROW; the user, 2026-12-09: "could we narrow the
+// screens a bit...so they were 512 wide instead of 640? that could help them fit side by side", "the left of the status
+// bar is unimportant--it can be cropped"): while a level is flown the game draws its view in the right 512 columns of
+// its 640, and the frame shows those columns only, as large as they fit; the menus and the rest whole.
+let splitNarrow = null;         // { first, last, of }: the columns shown of the picture's width
+function splitNarrowTick() {
+  const canvas = $("canvas"), M = window.DOSBox;
+  let v = 0;
+  try { v = (M && M._wc_web_tv_narrow && M._wc_web_tv_narrow()) || 0; } catch (e) { v = 0; }
+  const cw = canvas.width || 640, ch = canvas.height || 480;
+  const next = v && cw === 640 ? { first: Math.floor(v / 1000), last: v % 1000, of: cw } : null;
+  const sw = window.innerWidth, sh = window.innerHeight;
+  const key = next ? `${next.first}-${next.last}-${sw}x${sh}-${ch}` : "";
+  if (key === splitNarrowTick.key) return;
+  splitNarrowTick.key = key;
+  splitNarrow = next;
+  document.body.classList.toggle("splitnarrow", !!next);
+  if (!next) { for (const k of ["width", "height", "left", "top"]) canvas.style[k] = ""; return; }
+  const cols = next.last - next.first + 1, scale = Math.min(sw / cols, sh / ch);
+  canvas.style.width = `${cw * scale}px`;
+  canvas.style.height = `${ch * scale}px`;
+  canvas.style.left = `${(sw - cols * scale) / 2 - next.first * scale}px`;
+  canvas.style.top = `${(sh - ch * scale) / 2}px`;
+}
 // The right pilot's cursor (the user: "can we make a cursor like in wing commander and it flies to the cursor", "the
 // mouse to always go towards the cursor without flipping control"): a crosshair over its picture that the mouse moves
 // (its movement while the picture holds the pointer, else the pointer's own place), and the ship turns towards it --
@@ -4049,6 +4083,10 @@ function splitCursor() {
     const r = canvas.getBoundingClientRect(), sr = $("screen").getBoundingClientRect();
     const aspect = (canvas.width || 640) / (canvas.height || 400);
     let w = r.width, h = r.height;
+    if (splitNarrow) {     // (the canvas's box is its picture; the view the columns shown)
+      const u = w / splitNarrow.of;
+      return { x: r.left - sr.left + splitNarrow.first * u, y: r.top - sr.top, w: (splitNarrow.last - splitNarrow.first + 1) * u, h };
+    }
     if (w / h > aspect) w = h * aspect; else h = w / aspect;
     return { x: r.left - sr.left + (r.width - w) / 2, y: r.top - sr.top + (r.height - h) / 2, w, h };
   };

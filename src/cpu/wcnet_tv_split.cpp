@@ -368,12 +368,68 @@ bool split_hook(Bit32u eip) {
 
 }  // namespace
 
+// -- The narrow view (WCTVNARROW=1): a split screen's two whole games side by side, each 512 columns of its 640 ------
+// The user, 2026-12-09: "could we narrow the screens a bit...so they were 512 wide instead of 640? that could help them
+// fit side by side", and of the HUD, one strip 640 wide: "the left of the status bar is unimportant--it can be
+// cropped", "sect dist and nav are 3 kinda useless things--just crop 'em".  So the right 512 columns: the game's own
+// view call (0x14920: x1, y1, x2, y2) asked for the whole 640-wide screen gets columns 128..639 instead, the HUD draws
+// as it always does, and the page shows those columns only while a level is flown (wc_web_tv_narrow).
+const Bit32u kViewSet = 0x14920, kViewSetRet = 0x14A31;
+const int kNarrowL = 128, kNarrowR = 639;
+int g_narrow = -1;
+bool g_narrowed = false;
+Bit32u g_viewWAt = 0, g_viewScaleAt = 0;     // the view's width and horizontal scale: where the view call's own code has them
+bool narrow_on() {
+    if (g_narrow < 0) { const char *e = getenv("WCTVNARROW"); g_narrow = e && e[0] == '1'; }
+    return g_narrow == 1;
+}
+// The picture's scale stays the whole screen's: the view call makes the horizontal one half the view's width (always
+// 90 degrees across: 512 columns would show the 640's picture squeezed thin), so back from it the 640-wide view's
+// own ((640 / 2 - 1) << 16 at 0x7CF30) is put there -- the narrow view is the wide one with its sides cut off.
+bool narrow_hook(Bit32u eip) {
+    if (eip == code(kViewSetRet)) {
+        if (g_narrowed) tv_w32(g_viewScaleAt, (Bit32u)(319 << 16));
+        g_narrowed = false;
+        return false;
+    }
+    const Bit32u sp = SegPhys(ss) + reg_esp;
+    g_narrowed = false;
+    if (tv_r32(g_viewWAt) == 640 && (Bit32s)mem_readd(sp + 4) <= 0 && (Bit32s)mem_readd(sp + 12) >= 639) {
+        mem_writed(sp + 4, (Bit32u)kNarrowL);
+        mem_writed(sp + 12, (Bit32u)kNarrowR);
+        g_narrowed = !getenv("WCTVNARROW_SQUEEZE");
+    }
+    return false;
+}
+
 bool tv_split_on() {
     if (g_on < 0) { const char *e = getenv("WCTVSPLIT"); g_on = e && e[0] == '1'; }
     return g_on == 1;
 }
 
+// The narrow view's place, only where this program has the view call as the shareware has it (its first bytes, its
+// ret, the instructions that read the view's width and write its scale); the two addresses are those instructions'
+// own (the registered game's data lies elsewhere).
+bool narrow_fits() {
+    static const Bit8u view[] = { 0x53, 0x56, 0x57, 0x55, 0x8B, 0x6C, 0x24, 0x14 };
+    const Bit64u top = (Bit64u)MEM_TotalPages() * 4096;
+    if ((Bit64u)code(kViewSetRet) + 64 > top) return false;
+    if (memcmp(MemBase + code(kViewSet), view, sizeof(view)) || MemBase[code(kViewSetRet)] != 0xC3) return false;
+    if (MemBase[code(0x14940)] != 0xA1 || MemBase[code(0x14989)] != 0x89 || MemBase[code(0x14989) + 1] != 0x15) return false;
+    g_viewWAt = host_readd(MemBase + code(0x14940) + 1);
+    g_viewScaleAt = host_readd(MemBase + code(0x14989) + 2);
+    return (Bit64u)g_viewWAt + 4 <= top && (Bit64u)g_viewScaleAt + 4 <= top && g_viewWAt > 0x1000 && g_viewScaleAt > 0x1000;
+}
+bool g_narrowLive = false;
+// (the page's question: columns first * 1000 + last while the narrow view is in force, else 0)
+int tv_narrow_view() { return g_narrowLive && tv_in_flight() && tv_r32(g_viewWAt) == 640 ? kNarrowL * 1000 + kNarrowR : 0; }
+
 void tv_split_places(std::vector<Bit32u> &out) {
+    if (narrow_on()) {
+        g_narrowLive = narrow_fits();
+        wclog(1, "Terminal Velocity: the narrow view (columns %d..%d) %s", kNarrowL, kNarrowR, g_narrowLive ? "on" : "not for this program: the whole picture");
+        if (g_narrowLive) { out.push_back(code(kViewSet)); out.push_back(code(kViewSetRet)); }
+    }
     if (g_diff < 0) { const char *e = getenv("WCTVSPLIT_DIFF"); g_diff = e && e[0] == '1'; }
     if (g_diff == 1) for (int k = 0; k < kNSteps; k++) out.push_back(code(kSteps[k]));
     if (tv_split_on()) {
@@ -396,6 +452,7 @@ void tv_split_places(std::vector<Bit32u> &out) {
 }
 
 bool tv_split_hook(Bit32u eip) {
+    if (g_narrowLive && (eip == code(kViewSet) || eip == code(kViewSetRet))) return narrow_hook(eip);
     if (tv_split_on() && split_hook(eip)) return true;
     if (g_diff != 1) return false;
     for (int k = 0; k < kNSteps; k++) if (eip == code(kSteps[k])) { diff_at(k); return k != 0; }

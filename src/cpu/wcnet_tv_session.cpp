@@ -1974,6 +1974,10 @@ void make_markers(double now) {
         if (e) sscanf(e, "%lf:%lf:%lf", &f, &cx, &cy);
     }
     const double aspect = 640.0 / 480.0;
+    // (a split screen's narrow view, wcnet_tv_split.cpp: the picture's right columns, its middle theirs, its scale the
+    // whole picture's)
+    const int narrow = tv_narrow_view();
+    const double left = narrow ? (narrow / 1000) / 640.0 : 0, mid = (left + 1) / 2, half = (1 - left) / 2;
     TvShip me;
     tv_player(&me);
     const Bit32u m = tv_data(tvsig::D_PLAYER_POS) + 0x1c;
@@ -1996,10 +2000,10 @@ void make_markers(double now) {
         snprintf(mk.label, sizeof(mk.label), "%s %.0f", r.callsign.empty() ? "PILOT" : r.callsign.c_str(), dist);
         double sx = 0, sy = 0;
         if (z > 0.3) {
-            sx = cx + x / z * f;
+            sx = cx + (mid - 0.5) + x / z * f;
             sy = cy - y / z * f * aspect;
         }
-        mk.onScreen = z > 0.3 && sx > 0.02 && sx < 0.98 && sy > 0.08 && sy < 0.98;
+        mk.onScreen = z > 0.3 && sx > left + 0.02 && sx < 0.98 && sy > 0.08 && sy < 0.98;
         if (mk.onScreen) {
             mk.x = sx;
             mk.y = sy;
@@ -2010,8 +2014,8 @@ void make_markers(double now) {
             if (z <= 0.3 && fabs(ax) < 1e-6 && fabs(ay) < 1e-6) ay = -1;
             const double len = sqrt(ax * ax + ay * ay);
             ax /= len; ay /= len;
-            const double k = std::min(0.45 / std::max(fabs(ax), 1e-6), 0.42 / std::max(fabs(ay), 1e-6));
-            mk.x = 0.5 + ax * k;
+            const double k = std::min(0.9 * half / std::max(fabs(ax), 1e-6), 0.42 / std::max(fabs(ay), 1e-6));
+            mk.x = mid + ax * k;
             mk.y = 0.53 - ay * k;
             mk.size = 0.03;
         }
