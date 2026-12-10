@@ -734,7 +734,8 @@ export function initHall(opts) {
     gog.href = "https://www.gog.com/en/game/wing_commander_35th_anniversary_edition";
     gog.target = "_blank";
     gog.rel = "noopener";
-    line("sys", "Please download Wing Commander from ", gog,
+    if (opts.greeting) sys(opts.greeting);      // (a site with a heading of its own: web/site.js's TITLE)
+    else line("sys", "Please download Wing Commander from ", gog,
          " or start a room to play Retro Vega. Click advertise to post your room here for others to join.");
     if (net.code !== code) sys(`This is the lobby ${net.code}: the ones before it are full.`);
     if (!typedName().ok && typedName().why !== "empty") sys(`Your callsign is not shown here (${whyText(typedName().why)}): you are ${myName()}.`);

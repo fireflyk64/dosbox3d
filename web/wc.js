@@ -19,6 +19,7 @@ import { initVoice } from "./voice.js";
 import { loadSo3 } from "./so3.js";
 import { readZip, extractInstaller, looksLikeInstaller, identifyGame, installFiles, expandSplitZips, expandInnerZips, expandCdImages, ISO_LAYOUTS,
          saveGame, loadGames, forgetGame, totalSize, gameById, gameByTag, programsIn, knownBuild, legacyOf, legacyAdvice, GAMES } from "./gamefiles.js";
+import { DEFAULT_GAME, LOBBY, TITLE } from "./site.js";
 import { newRoomCode, normalizeCode, roomTag, GAME_TAGS, MAX_CHARS, CALLSIGNS, pickCallsign, givesWay, sameName } from "./chatfilter.js";
 import { initHall, OTHER_SERVER, serverDown } from "./hall.js";
 import { createSetProvider, readTarGz } from "./rvsets.js";
@@ -472,7 +473,7 @@ function askedGame() {
   const named = gameParam(query.get("game"));
   if (named) return named;
   for (const [k, v] of query) if (k !== "game" && (v === "1" || v === "")) { const id = gameParam(k); if (id) return id; }
-  return null;
+  return gameParam(DEFAULT_GAME);   // (the site's own start, web/site.js: none on ours)
 }
 // The "Game" menu, the one place a game is picked (the user, 2026-11-17: "it now gets really confusing to figure out
 // which game you've selected"; "the idea of installing demos can be abstracted away"): every program of every game
@@ -3462,9 +3463,16 @@ function steeringPointer() {
 // user, 2026-11-03: "We have to have a unified lobby...splitting people in an
 // almost abandoned service will not help it grow"; the roster tags each pilot
 // with their game); ?hall=CODE is another one, for tests.
-const lobbyName = query.get("hall") || undefined;
+// (a site's own heading: web/site.js)
+if (TITLE) {
+  document.title = `${TITLE}: cooperative multiplayer in the browser`;
+  const h = document.querySelector("header h1") || document.querySelector("h1");
+  if (h) h.textContent = TITLE;
+}
+const lobbyName = query.get("hall") || LOBBY || undefined;   // (a site's own lobby: web/site.js)
 if (lobbyName) for (const el of document.querySelectorAll("code.lobbyName")) el.textContent = lobbyName + (el.dataset.n || "");
 const hall = initHall({
+  greeting: TITLE ? "Pick a game and host a room, or join an open one. Click advertise to post your room here for others to join." : "",
   code: lobbyName,
   server: serverUrl,
   link: roomLink,

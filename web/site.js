@@ -15,3 +15,16 @@
 // the publishers' archives, checked, into web/demos; the build copies them).  Without the archives the games still
 // play from a player's own files.
 export const EXTRA_GAMES = [];
+
+// DEFAULT_GAME: the game a plain visit starts with (a registry id: "doom"), as a link's ?game= would name it; fetched
+// then if it is one of the free ones.  Empty: the page's own start (Wing Commander where this browser holds it, else
+// the built-in RetroVega).
+export const DEFAULT_GAME = "";
+
+// LOBBY: the name of this site's public lobby on the lobby server ("DOOM-LOBBY"), where its visitors meet and its
+// rooms are offered.  Empty: the lobby every site shares, WC-LOBBY.  A link's ?hall= still names another.
+export const LOBBY = "";
+
+// TITLE: the page's heading and its tab's title on this site ("DOOM"); with one, the lobby's greeting speaks of the
+// site's free games and not of Wing Commander.  Empty: Wing Commander, the page's own.
+export const TITLE = "";

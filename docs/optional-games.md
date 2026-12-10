@@ -27,6 +27,11 @@ welcome to have them.
    step and the games are listed under "Your own files": a player drops a zip of the game's folder (or GOG's
    Wolfenstein 3-D installer) on the page.
 
+   Three more lines of `web/site.js`, if the site is about these games: `DEFAULT_GAME = "doom"` (a plain visit starts
+   with it, fetched at once), `LOBBY = "DOOM-LOBBY"` (a public lobby of the site's own on the lobby server, in
+   place of the one every site shares) and `TITLE = "DOOM"` (the page's heading in place of Wing Commander).
+   `scripts/site-variant.sh` makes such a site's folder from a built page without editing `web/site.js`.
+
 3. Build and publish as usual: `scripts/build-web.sh` copies `web/site.js` and `web/demos/*.zip` into `web/dist`.
    Nothing of the emulator changes: the same `dosbox.wasm` serves a site with them and a site without.
 
