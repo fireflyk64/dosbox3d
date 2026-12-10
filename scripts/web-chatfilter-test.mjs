@@ -5,7 +5,7 @@
 // What pilots of this game say must pass (ships, systems, callsigns, file
 // names, room codes), and links, the word list and its usual disguises must
 // not.
-import { checkMessage, checkName, hasLink, isProfane, makeBucket, splitCodes, roomTag, normalizeCode, newRoomCode, retagRoomCode, lobbyCode, isLobbyCode, lineEvery, RATE, MAX_CHARS, CALLSIGNS, pickCallsign, givesWay, sameName } from "../web/chatfilter.js";
+import { GAME_TAGS, checkMessage, checkName, hasLink, isProfane, makeBucket, splitCodes, roomTag, normalizeCode, newRoomCode, retagRoomCode, lobbyCode, isLobbyCode, lineEvery, RATE, MAX_CHARS, CALLSIGNS, pickCallsign, givesWay, sameName } from "../web/chatfilter.js";
 
 let failed = 0;
 const check = (ok, what) => { if (!ok) { failed++; console.log("FAIL: " + what); } };
@@ -104,7 +104,7 @@ check(codes("WC-1234, SM2-0001 or SO1-9999/SO2-0000") === "WC-1234,SM2-0001,SO1-
 check(codes("(WC1-4821).") === "WC1-4821" && codes("WC1-4821-") === "WC1-4821", "punctuation around a code");
 check(codes("WC-FALCON and WC-Falcon7") === "WC-FALCON,WC-Falcon7", "codes of a pilot's own making");
 check(codes("WC2-style, WC1-x and SO1-only are codes") === "WC2-style,WC1-x,SO1-only", "a short code, and talk that looks like one, are codes: " + codes("WC2-style, WC1-x and SO1-only are codes"));
-check(codes("XWC1-1234, WC3-1234, WC1-, WC1--, WC1_1234 and WC1 1234 are not") === "", "not a code: " + codes("XWC1-1234, WC3-1234, WC1-, WC1--, WC1_1234 and WC1 1234 are not"));
+check(codes("XWC1-1234, WC9-1234, WC1-, WC1--, WC1_1234 and WC1 1234 are not") === "", "not a code: " + codes("XWC1-1234, WC9-1234, WC1-, WC1--, WC1_1234 and WC1 1234 are not"));
 check(codes("meet in WC-LOBBY or WC1-0007", ["WC-LOBBY"]) === "WC1-0007", "the lobby's own code is not a room");
 check(splitCodes("a WC1-4821 b").map((p) => p.text || `<${p.code}>`).join("") === "a <WC1-4821> b", "the text around a code is kept");
 // The lobby's own codes: a row of them, none a room.
@@ -126,7 +126,15 @@ check(newRoomCode("junk").startsWith("WC-") && newRoomCode("SO1").startsWith("SO
 // the lobby takes, for every mission of every game in the registry.
 {
   const { GAMES } = await import("../web/gamefiles.js");
-  check(GAMES.filter((g) => g.multiplayer).map((g) => g.tag).sort().join() === "ARM,PG,PRF,PRV,RAP,RV,SM2,SO1,SO2,SO3,TF,TFD,TV,WC1,WC2", "the registry's tags: " + GAMES.map((g) => g.tag));
+  // (the optional games, DOOM and Wolfenstein 3-D, are in neither list unless web/site.js turns them on)
+  const tags = GAMES.filter((g) => g.multiplayer).map((g) => g.tag).sort().join();
+  check(tags === "ARM,PG,PRC,PRF,PRV,RAP,RFC,RV,SM2,SO1,SO2,SO3,TF,TFD,TV,WC1,WC2,WC3,WC4,XW" || GAMES.some((g) => g.optional), "the registry's tags: " + tags);
+  // every multiplayer game's tag is one the lobby knows (a game added to the registry and not to GAME_TAGS: its rooms'
+  // codes are plain words there), and no tag is left over
+  const missing = GAMES.filter((g) => g.multiplayer && !GAME_TAGS.includes(g.tag)).map((g) => g.tag);
+  check(!missing.length, "the registry's tags the lobby does not know: " + (missing.join() || "none"));
+  const stale = GAME_TAGS.filter((t) => !GAMES.some((g) => g.tag === t));
+  check(!stale.length, "the lobby's tags of no game: " + (stale.join() || "none"));
   for (const g of GAMES) {
     for (const s of (g.campaign ? g.campaign.series : [])) {
       // (a campaign that words its own missions, DOOM's skills and levels: the words the offer carries)
