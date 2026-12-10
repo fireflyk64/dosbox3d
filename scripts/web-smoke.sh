@@ -7,8 +7,12 @@
 #   scripts/web-smoke.sh [seconds] [mission] [series]
 #   NATIVE_HOST=1 scripts/web-smoke.sh [seconds] [mission] [series]
 #   scripts/web-smoke.sh pad      # a controller's stick in a Hornet and a Rapier (scripts/web-pad.mjs)
+#   scripts/web-smoke.sh wc1hires # WC1 at 640 x 400: the box, the levels and ` on the page (scripts/web-wc1-hires.mjs)
+#   scripts/web-smoke.sh wc1hiresperf # WC1 at 640 x 400 in a room of two at half speed: frames per wall second against the game's own (scripts/web-wc1-hires-perf.mjs)
+#   scripts/web-smoke.sh wc1keys  # WC1's arrows let go with Space held, and the Controller list's Original keyboard (scripts/web-wc1-keys.mjs)
 #   scripts/web-smoke.sh voice    # voice between two pages (scripts/web-voice.mjs)
 #   scripts/web-smoke.sh hall     # the public lobby and room codes (scripts/web-hall.mjs; scripts/web-chatfilter-test.mjs first)
+#   scripts/web-smoke.sh skew     # pages of different builds: the older told to reload, in the lobby and a room (scripts/web-build-skew.mjs)
 #   scripts/web-smoke.sh rv [s]   # RetroVega with no game files: lobby, a flight alone, a host and a wingman (scripts/web-rv.mjs)
 #   scripts/web-smoke.sh rvdrop [s]   # a wingman's page closed in a shared flight: the host's pace after (scripts/web-rv-drop.mjs)
 #   scripts/web-smoke.sh rvtrio   # three pilots, a room of three: mission 1 flown together to its asteroid field (scripts/web-rv-trio.mjs)
@@ -62,6 +66,18 @@ if [ "${1:-}" = pad ]; then
     PLAYWRIGHT_DIR="$PW" SHOT_DIR="$OUT" node "$ROOT/scripts/web-pad.mjs" "http://localhost:$PORT/" "http://127.0.0.1:$LOBBY_PORT" wc1 2>&1 | tee "$OUT/pad.log"
     exit "${PIPESTATUS[0]}"
 fi
+if [ "${1:-}" = wc1hires ]; then
+    PLAYWRIGHT_DIR="$PW" OUT="$OUT" node "$ROOT/scripts/web-wc1-hires.mjs" "http://localhost:$PORT/" "http://127.0.0.1:$LOBBY_PORT" 2>&1 | tee "$OUT/wc1hires.log"
+    exit "${PIPESTATUS[0]}"
+fi
+if [ "${1:-}" = wc1hiresperf ]; then
+    PLAYWRIGHT_DIR="$PW" OUT="$OUT" node "$ROOT/scripts/web-wc1-hires-perf.mjs" "http://localhost:$PORT/" "http://127.0.0.1:$LOBBY_PORT" 2>&1 | tee "$OUT/wc1hiresperf.log"
+    exit "${PIPESTATUS[0]}"
+fi
+if [ "${1:-}" = wc1keys ]; then
+    PLAYWRIGHT_DIR="$PW" OUT="$OUT" node "$ROOT/scripts/web-wc1-keys.mjs" "http://localhost:$PORT/" "http://127.0.0.1:$LOBBY_PORT" 2>&1 | tee "$OUT/wc1keys.log"
+    exit "${PIPESTATUS[0]}"
+fi
 if [ "${1:-}" = voice ]; then
     PLAYWRIGHT_DIR="$PW" node "$ROOT/scripts/web-voice.mjs" "http://localhost:$PORT/" "http://127.0.0.1:$LOBBY_PORT" 2>&1 | tee "$OUT/voice.log"
     exit "${PIPESTATUS[0]}"
@@ -82,6 +98,11 @@ if [ "${1:-}" = rvtrio ]; then
 fi
 if [ "${1:-}" = rv ]; then
     PLAYWRIGHT_DIR="$PW" SHOT_DIR="$OUT" node "$ROOT/scripts/web-rv.mjs" "http://localhost:$PORT/" "http://127.0.0.1:$LOBBY_PORT" "${2:-30}" 2>&1 | tee "$OUT/rv.log"
+    exit "${PIPESTATUS[0]}"
+fi
+
+if [ "${1:-}" = skew ]; then
+    PLAYWRIGHT_DIR="$PW" node "$ROOT/scripts/web-build-skew.mjs" "http://localhost:$PORT/" "http://127.0.0.1:$LOBBY_PORT" 2>&1 | tee "$OUT/skew.log"
     exit "${PIPESTATUS[0]}"
 fi
 

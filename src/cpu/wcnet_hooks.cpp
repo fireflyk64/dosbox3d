@@ -6,8 +6,10 @@
  *  to a single table lookup; only when IP matches do we read the overlay
  *  stubs to confirm the segment.
  */
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "wc_fprof.h"
 #include <string.h>
 #include <ctype.h>
 #include <signal.h>
@@ -33,8 +35,17 @@
 #include "wcnet_priv.h"
 #include "wcnet_tv.h"
 #include "wcnet_rap.h"
-#include "wcnet_doom.h"
+#include "wcnet_wc3.h"
+#include "wcnet_priv_hires.h"
+#include "wcnet_wch.h"
 #include "wcnet_tiedemo.h"
+#include "wcnet_xw.h"
+#include "wcnet_xw640.h"
+#include "wcnet_armada.h"
+#include "wcnet_armada_hires.h"
+#include "wcnet_ipx.h"
+#include "wcnet_tie640.h"
+#include "wcnet_doom.h"
 #include "wcnet_wolf.h"
 #include "paging.h"
 #include "callback.h"
@@ -50,8 +61,13 @@
 extern std::string incoming_text;
 
 bool wc_net_watch[0x10000];   // IPs with a hook, whatever the segment (tested in line by the CPU cores)
+Bit16u wc_net_watch_cs[0x10000];   // the segment a watched IP is watched in (0: any), wc::watch_at
 bool wc_net_watch32[0x10000]; // ... and the low words of a 32-bit program's EIPs (TIE Fighter: wcnet_tie.cpp)
 Bit32s wc_net_countdown = 0;  // instructions until the next periodic call
+
+bool W32_Active();                                  // (the Win32 layer, src/w32)
+bool W32_Screenshot(const std::string &path);
+std::string W32_Backtrace(int max);
 
 namespace wc {
 
@@ -60,7 +76,16 @@ static bool g_watchReady = false;
 static int g_asyncCounter = 0;
 static bool g_skipBarracks = false;
 
-static void watch(Bit16u ip) { g_watch[ip] = true; }
+static void watch(Bit16u ip) { g_watch[ip] = true; wc_net_watch_cs[ip] = 0; }
+// ... in one code segment only; a second segment asking for the same IP (or a plain watch) makes it any segment's
+void watch_at(Bit16u seg, Bit16u ip) {
+    if (!g_watch[ip]) {
+        g_watch[ip] = true;
+        wc_net_watch_cs[ip] = seg;
+    } else if (wc_net_watch_cs[ip] != seg) {
+        wc_net_watch_cs[ip] = 0;
+    }
+}
 
 // Between "mission about to start" and "mission ended", and once the first
 // in-flight frame has run: what the test aids mean by "in space".  It does
@@ -72,7 +97,13 @@ static bool g_frameSeen = false;
 static int g_flightCount = 0;  // missions that reached their first frame
 static bool in_flight() { return g_inMission && g_frameSeen; }
 // ... for the key script's clock and its "wait" item: a game module's flight counts too (the TIE demo's)
-static bool script_in_flight() { return in_flight() || (tdm_found() && tdm_in_flight()); }
+static bool script_in_flight() { return in_flight() || (tdm_found() && tdm_in_flight()) || (xw_found() && xw_in_flight()) || (wc3_found() && wc3_flying()); }
+// A key script's "!until=" condition: room=<n> (Wing Commander III's and IV's gameflow idle in that room), flight.
+static bool script_condition(const std::string &cond) {
+    if (cond.compare(0, 5, "room=") == 0) return wc3_found() && wc3_room_idle() && wc3_room() == atoi(cond.c_str() + 5);
+    if (cond == "flight") return script_in_flight();
+    return true;
+}
 // The page's stick steers in a flight and moves a pointer in a menu.  A simulator's flight is flown like any other but is no
 // mission (the hooks stand aside for it: in_simulation, g_rvSimulator), and in_flight says no: so the stick drifted the
 // pointer like a mouse's, a turn that never stopped (WC1's TrainSim, RetroVega's simulator).  WC1's simulator has screens
@@ -283,6 +314,9 @@ static int rock_onto(int target) {
 // shows of video memory: TIE Fighter's 640x480).  A text mode goes to the
 // same name with .txt instead: its 80 x 25 characters.
 static bool write_screenshot(const std::string &path) {
+    if (::W32_Active()) return ::W32_Screenshot(path);           // (a Windows program's screen: src/w32)
+    if (wc::xw640_on()) return wc::xw640_shot(path);       // (X-Wing's)
+    if (wc::tie640_on()) return wc::tie640_shot(path);     // (the TIE demo's 640x400 picture; !low= the game's own)
     if (vga.mode == M_TEXT) {
         std::string txt = path.size() > 4 && path.compare(path.size() - 4, 4, ".ppm") == 0 ? path.substr(0, path.size() - 4) + ".txt" : path + ".txt";
         FILE *f = fopen(txt.c_str(), "wb");
@@ -327,6 +361,8 @@ static bool write_screenshot(const std::string &path) {
     fclose(f);
     return true;
 }
+
+bool hooks_screenshot(const std::string &path) { return write_screenshot(path); }
 
 // Test aid: with WCNET_AUTOKEYS=1 press Enter every 1.5 s so a headless
 // instance advances through the briefing on its own (scripts/wcnet-smoke.sh).
@@ -389,7 +425,7 @@ static void auto_keys() {
 // "!tail=<slot|npc|foe>[:<km>]", which puts our ship that far behind that one, facing its way
 // (a slot: a number, "npc" the first other ship, "foe" the first of another side),
 // "!say=<text>", which sends a comms message or command ("_" for a space),
-// "!where", which logs where the program is and who called it,
+// "!where", which logs where the program is and who called it, "!quit", which ends the emulator (a rig's script done),
 // "!steer", which logs how the game reads its steering pointer (WC2),
 // "!mem", which logs how much of its heap the game has free (WC2),
 // "!joystick=<1|0>", which puts stick A on the game port or takes it off,
@@ -408,10 +444,12 @@ static KBD_KEYS script_key(const std::string &name) {
     static const struct { const char *name; KBD_KEYS key; } kNamed[] = {
         { "enter", KBD_enter }, { "esc", KBD_esc }, { "space", KBD_space }, { "tab", KBD_tab },
         { "f1", KBD_f1 }, { "f2", KBD_f2 }, { "f3", KBD_f3 }, { "f4", KBD_f4 }, { "f12", KBD_f12 },
+        { "f5", KBD_f5 }, { "f6", KBD_f6 }, { "f7", KBD_f7 }, { "f8", KBD_f8 }, { "f9", KBD_f9 }, { "f10", KBD_f10 },
         { "backspace", KBD_backspace }, { "up", KBD_up }, { "down", KBD_down }, { "left", KBD_left },
         { "right", KBD_right }, { "comma", KBD_comma }, { "period", KBD_period }, { "equals", KBD_equals },
         { "minus", KBD_minus }, { "backslash", KBD_backslash }, { "kp0", KBD_kp0 }, { "kpperiod", KBD_kpperiod },
         { "kpmultiply", KBD_kpmultiply }, { "bracketleft", KBD_leftbracket }, { "bracketright", KBD_rightbracket },
+        { "grave", KBD_grave },         // (Privateer's high-resolution picture flipped)
         { "alt", KBD_leftalt },         // (+alt, a letter, -alt: RetroVega's Alt+C cloak)
         { "ctrl", KBD_leftctrl }, { "shift", KBD_rightshift },     // (Raptor's fire and mega bomb)
     };
@@ -671,9 +709,19 @@ static int joystick_state() {
 // the travel, step 1 from the first movement on, and the reading is put in
 // the middle of its step (where it truncates to that step whatever the
 // rounding).  Until the game reads the stick, as it is.
+// Any other game reading the untimed port (Privateer, Terminal Velocity) counts its 64 + 64 x reads, truncated: a
+// stick a little right of the centre read 64, as at rest, a little left 63.  So a stick off the centre is a read off it
+// at least, each way the same: 64 + ceil(64 x) right, 64 - ceil(64 |x|) left (Privateer's JOYA.DAT as the page writes
+// it then has step 1 from the first movement past the page's dead zone).  Armada reads the stick itself, exact
+// (wcnet_armada.cpp joy_read): as it is.
+static double port_off_centre(double v) {
+    if (v == 0 || arm_found()) return v;
+    const double k = ceil(fabs(v) * 64 - 1e-9);
+    return (v > 0 ? k + 0.5 : 0.5 - k) / 64.0;
+}
 static double joystick_port_value(double v, int axis) {
     if (joystick_state() != 2 || !ds::known(ds::joyPerStep)) {
-        return v;
+        return port_off_centre(v);
     }
     const int range = (Bit16s)rd16((Bit16u)(ds::joyRange + 2 * axis));
     const int centre = (Bit16s)rd16((Bit16u)(ds::joyCentre + 2 * axis));
@@ -709,7 +757,7 @@ static void key_script() {
     static size_t next = 0;
     static double startMs = -1;
     static KBD_KEYS held = KBD_NONE;
-    static bool heldShift = false;  // ("shift+<key>": Shift held with it, let go after it)
+    static KBD_KEYS heldShift = KBD_NONE;  // ("shift+<key>", "alt+<key>", "ctrl+<key>": that held with it, let go after it)
     static double releaseAt = 0;
     if (!parsed) {
         parsed = 1;
@@ -739,14 +787,15 @@ static void key_script() {
         if (now >= releaseAt) {
             KEYBOARD_AddKey(held, false);
             held = KBD_NONE;
-            if (heldShift) {
-                KEYBOARD_AddKey(KBD_leftshift, false);
-                heldShift = false;
+            if (heldShift != KBD_NONE) {
+                KEYBOARD_AddKey(heldShift, false);
+                heldShift = KBD_NONE;
             }
         }
         return;
     }
     static int waitingSince = -1;  // flight count when a "wait" item ran
+    static std::string untilCond;  // an "!until=<condition>" item's, until it holds (script_condition): the clock from 0 then
     static bool skipping = false;  // ... a "skip" item: Esc is tapped meanwhile (a "waitkey=<key>" item: that key)
     static KBD_KEYS skipKey = KBD_esc;
     static bool clicking = false;  // ... a "clickskip" item: the pointer is put on a spot and clicked meanwhile
@@ -780,6 +829,12 @@ static void key_script() {
         waitingSince = -1;
         startMs = now;
         wclog(1, "key script: next mission in space, clock restarted (t=%.1f)", now / 1000.0);
+    }
+    if (!untilCond.empty()) {
+        if (!script_condition(untilCond)) return;
+        wclog(1, "key script: %s, clock restarted (t=%.1f)", untilCond.c_str(), now / 1000.0);
+        untilCond.clear();
+        startMs = now;
     }
     if (startMs < 0) {
         // WCNET_KEYSCRIPT_FROM=boot starts the clock with the program instead
@@ -828,6 +883,11 @@ static void key_script() {
               skipping ? ", tapping " : clicking ? ", clicking through the scenes and the barracks" : "",
               skipping ? (skipKey == KBD_esc ? "Esc through the scenes" : item.c_str() + 8) : "");
         waitingSince = g_flightCount;
+    } else if (item.compare(0, 7, "!until=") == 0) {
+        // !until=<condition>: the script held until it holds, its clock from 0 then (a route that waits for the game,
+        // not for a time: a loaded machine's game is late). room=<n>: WC3/WC4's gameflow idle in that room
+        untilCond = item.substr(7);
+        wclog(1, "key script %.1fs (t=%.1f): until %s", t, now / 1000.0, untilCond.c_str());
     } else if (item.compare(0, 7, "!mouse=") == 0) {
         // !mouse=<x>:<y>, fractions of the mouse range (0.5:0.5 is the centre)
         double fx = atof(item.c_str() + 7);
@@ -835,6 +895,20 @@ static void key_script() {
         double fy = colon == std::string::npos ? 0.5 : atof(item.c_str() + colon + 1);
         wclog(2, "key script %.1fs (t=%.1f): pointer to %.2f, %.2f", t, now / 1000.0, fx, fy);
         set_pointer(fx, fy);
+    } else if (item == "!quit") {
+        // the emulator ends here (a rig's script done: its timeout can be generous for a loaded machine)
+        wclog(1, "key script %.1fs (t=%.1f): quit", t, now / 1000.0);
+        fflush(stderr);
+        _exit(0);
+    } else if (item.compare(0, 8, "!cycles=") == 0) {
+        // !cycles=<n>: the emulated CPU fixed at n cycles a millisecond from now (a test aid: a slow machine's game)
+        ::CPU_CycleAutoAdjust = false;
+        ::CPU_CycleMax = std::max(200, atoi(item.c_str() + 8));
+        wclog(1, "key script %.1fs (t=%.1f): cycles set to %d", t, now / 1000.0, (int)::CPU_CycleMax);
+    } else if (item == "!cycles") {
+        // the emulated CPU's speed now (DOSBox's automatic cycles move it: where they settle) and the real time
+        wclog(1, "key script %.1fs (t=%.1f): cycles %d (%s, limit %d, %d%%), real time %.0f ms", t, now / 1000.0, (int)::CPU_CycleMax,
+              ::CPU_CycleAutoAdjust ? "automatic" : "fixed", (int)::CPU_CycleLimit, (int)::CPU_CyclePercUsed, perf_now_ms());
     } else if (item.compare(0, 8, "!button=") == 0) {
         // !button=<0 left, 1 right>:<1 down, 0 up>
         int button = atoi(item.c_str() + 8);
@@ -1022,6 +1096,9 @@ static void key_script() {
         std::string path = std::string(dir && dir[0] ? dir : ".") + "/" + item.substr(7) + ".ppm";
         wclog(1, "key script %.1fs (t=%.1f): the window's picture %s%s", t, now / 1000.0, path.c_str(),
               GFX_DumpLastFrame(path.c_str()) ? "" : " failed");
+    } else if (item == "!ipx") {
+        // !ipx: the room's IPX network as this machine sees it (wcnet_ipx.cpp)
+        wclog(1, "key script %.1fs (t=%.1f): %s", t, now / 1000.0, ipx_room_line());
     } else if (item.compare(0, 8, "!mickey=") == 0) {
         // !mickey=<dx>:<dy> moves the mouse by that much (host pixels) without moving the pointer
         double dx = 0, dy = 0;
@@ -1039,13 +1116,16 @@ static void key_script() {
         // !tietarget=<obj> makes that object our TIE Fighter craft's target; !tietarget=nearest:<ship index>[-<last>], the
         // nearest moving craft of those ship indexes on another side (5: a T/F, 5-9 the Empire's fighters; the game's R
         // takes craft yet to launch too)
-        if (!item.compare(11, 8, "nearest:")) {
+        if (!item.compare(11, 8, "nearest:") || !item.compare(11, 4, "any:")) {
+            // (any:<ship index>[-<last>]: the nearest of those, still or moving, on any side: a friendly reload craft)
+            const bool any = !item.compare(11, 4, "any:");
             int first = 0, last = 0;
-            const int n = sscanf(item.c_str() + 19, "%d-%d", &first, &last);
-            const int o = tie_nearest(first, n == 2 ? last : first);
+            const int n = sscanf(item.c_str() + (any ? 15 : 19), "%d-%d", &first, &last);
+            const int o = tie_nearest(first, n == 2 ? last : first, any);
             if (o >= 0) {
                 tie_target(o);
             }
+            wclog(1, "key script %.1fs (t=%.1f): our target obj %d", t, now / 1000.0, o);
         } else {
             tie_target(atoi(item.c_str() + 11));
         }
@@ -1058,6 +1138,13 @@ static void key_script() {
         // button held while the lead point is within 2 degrees and <km> (default 1.0); !tiesteer=off stops (the video
         // rig's pilot: turns as the craft turns, where !tieface snaps)
         tie_controls_steer(item.substr(10));
+    } else if (item.compare(0, 9, "!tieammo=") == 0) {
+        // !tieammo=<n>: our TIE Fighter craft's warheads, each slot holding any, set to n (a reload craft's rearming tested)
+        const int n = atoi(item.c_str() + 9);
+        wclog(1, "key script %.1fs (t=%.1f): our warheads set to %d in %d slots", t, now / 1000.0, n, tie_session_set_ammo(n));
+    } else if (item == "!tiecraft") {
+        // every craft of this TIE Fighter flight: slot, identity, group, type, place (two machines' tables compared)
+        wclog(1, "key script %.1fs (t=%.1f): TIE craft:%s", t, now / 1000.0, tie_session_craft_list().c_str());
     } else if (item.compare(0, 9, "!tieface=") == 0) {
         // !tieface=<obj> turns our TIE Fighter craft to face that object; !tieface=target, where a laser fired now meets
         // our target; !tieface=target:<km>, and the fire button held while the target is that near, let go beyond (step
@@ -1204,15 +1291,23 @@ static void key_script() {
         wr16(ds::missionStatus, (Bit16u)status);
     } else if (tv_script_item(item, t)) {
         // (Terminal Velocity's aids: wcnet_tv.cpp)
-    } else if (rap_script_item(item, t) || tdm_script_item(item, t) || doom_script_item(item, t) || wolf_script_item(item, t)) {
+    } else if ((xw_found() && xw_script_item(item, t)) || rap_script_item(item, t) || tdm_script_item(item, t) || xw_script_item(item, t)
+               || doom_script_item(item, t) || wolf_script_item(item, t)) {
         // (Raptor's aids: wcnet_rap.cpp; the TIE Fighter demo's: wcnet_tiedemo.cpp)
     } else if (priv_script_item(item, t)) {
         // (Privateer's aids: wcnet_priv.cpp)
+    } else if (arm_script_item(item, t)) {
+        // (Armada's: wcnet_armada.cpp)
+    } else if (wc3_script_item(item, t)) {
+        // (Wing Commander III's: wcnet_wc3.cpp)
     } else if (lab_script_item(item, t)) {
         // (the walkthrough recorder's items: wcnet_lab.cpp)
     } else {
-        const bool shift = item.compare(0, 6, "shift+") == 0;     // (shift+s: TIE Fighter's reinforcements)
-        std::string name = shift ? item.substr(6) : item;
+        // (shift+s: TIE Fighter's reinforcements; alt+o: Privateer's options)
+        const KBD_KEYS shift = item.compare(0, 6, "shift+") == 0 ? KBD_leftshift
+                             : item.compare(0, 4, "alt+") == 0   ? KBD_leftalt
+                             : item.compare(0, 5, "ctrl+") == 0  ? KBD_leftctrl : KBD_NONE;
+        std::string name = shift == KBD_NONE ? item : item.substr(item.find('+') + 1);
         double holdMs = 150;                                        // (<key>*<seconds>: held that long)
         const size_t star = name.find('*');
         if (star != std::string::npos) {
@@ -1224,9 +1319,9 @@ static void key_script() {
             wclog(0, "key script: unknown key \"%s\"", item.c_str());
         } else {
             wclog(1, "key script %.1fs (t=%.1f): press %s", t, now / 1000.0, item.c_str());
-            if (shift) {
-                KEYBOARD_AddKey(KBD_leftshift, true);
-                heldShift = true;
+            if (shift != KBD_NONE) {
+                KEYBOARD_AddKey(shift, true);
+                heldShift = shift;
             }
             KEYBOARD_AddKey(k, true);
             held = k;
@@ -1249,7 +1344,10 @@ static void build_watch_list() {
     if (priv_found()) {
         priv_watch_list(watch);
     }
+    xw_watch_list(watch);       // (X-Wing Collector's CD's, wcnet_xw.cpp)
     tdm_watch_list(watch);      // (the TIE Fighter demo's, wcnet_tiedemo.cpp)
+    arm_watch_list(watch);      // (Armada's arrows, wcnet_armada.cpp)
+    wch_watch(watch);           // (Wing Commander 1 at 640 x 400 once the page's box allows it, wcnet_wch.cpp; else nothing)
     wolf_watch_list(watch);     // (Wolfenstein 3-D's, wcnet_wolf.cpp)
     g_watchReady = true;
 }
@@ -1754,9 +1852,69 @@ static void rv_publish_role() {
     }
 }
 
+// WC1's arrows, a turn axis at a time (code::steerKeysHeld, once a frame).
+// The game zeroes the turn the keys built up (steerInput: pitch, yaw, roll)
+// only in a frame with no key down at all, so an arrow let go while Space,
+// Tab or any other key was held kept the ship turning at its last step until
+// that key came up too.  Here an axis none of whose keys is down is zeroed
+// first, as RetroVega's and the other ports' ramps do; the game's own rules
+// stand while the stick or the mouse steers (it zeroes nothing then either)
+// and when no key is down (it zeroes all three itself).  The keys are the
+// game's: its keyboard interrupt keeps a byte per scan code, the E0 prefix
+// ignored (WC.EXE seg022:0356), and its ramp (seg001:0945) turns by 8/2 and
+// the keypad's 7 9 1 3 (both axes), 4/6, Ins/Del and , . (roll).
+// WCNET_TURNLATCH=1 at the launch, or wc_web_turn_latch(1) since (the page's
+// Controller list, "Original keyboard"), keeps the game's own behaviour.
+static int g_turnLatch = -1;
+
+static bool turn_latch() {
+    if (g_turnLatch < 0) {
+        const char *env = getenv("WCNET_TURNLATCH");
+        g_turnLatch = (env && env[0] == '1') ? 1 : 0;
+    }
+    return g_turnLatch != 0;
+}
+
+static void steer_keys_held() {
+    if (turn_latch() || !ds::known(ds::steerKeyHeld) || DS == 0) {
+        return;
+    }
+    Bit16u tablePara, tableOff;
+    if (g_build == BUILD_WC1) {
+        tablePara = 0x08EE, tableOff = 0x0122;   // (seg070:06C7 scans it: mov ax,8EEh / di = 1A1h down to 123h)
+    } else if (g_build == BUILD_SM2) {
+        tablePara = 0x08AC, tableOff = 0x011E;   // (SM2.EXE seg001:0911: the shifts at 148h and 154h)
+    } else {
+        return;
+    }
+    if (rd16(ds::steerKeyHeld) == 0 || rd16(ds::steerStickEvent) != 0 || rd16(ds::steerByPointer) != 0) {
+        return;
+    }
+    const PhysPt table = PhysMake((Bit16u)(g_loadSeg + tablePara), tableOff);
+    auto down = [table](Bit8u scan) { return mem_readb(table + scan) != 0; };
+    const bool diagonal = down(0x47) || down(0x49) || down(0x4F) || down(0x51);
+    const bool pitch = diagonal || down(0x48) || down(0x50);
+    const bool yaw = diagonal || down(0x4B) || down(0x4D);
+    const bool roll = down(0x52) || down(0x53) || down(0x33) || down(0x34);
+    static const char *const kAxis[3] = { "pitch", "yaw", "roll" };
+    const bool held[3] = { pitch, yaw, roll };
+    for (int i = 0; i < 3; i++) {
+        const Bit16u at = (Bit16u)(ds::steerInput + 2 * i);
+        if (!held[i] && rd16(at) != 0) {
+            wclog(2, "turn keys: %s step %d let go with another key down: stopped", kAxis[i], (Bit16s)rd16(at));
+            wr16(at, 0);
+        }
+    }
+}
+
 static void check_hooks_slow() {
+    check_hit_return();
     if (at_location(code::cockpitPointer) && pointer_off()) {
         reg_eip += 4;
+        return;
+    }
+    if (at_location(code::steerKeysHeld)) {
+        steer_keys_held();
         return;
     }
     if (at_function(code::rvHello)) {
@@ -2029,6 +2187,10 @@ static void check_hooks_solo() {
         reg_eip += 4;
         return;
     }
+    if (at_location(code::steerKeysHeld)) {
+        steer_keys_held();
+        return;
+    }
     if (at_location(code::missionStarting) || at_location(code::missionStartingDirect)) {
         g_inMission = true;
         g_frameSeen = false;
@@ -2089,8 +2251,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE double wc_web_emulated_ms() {
 // The flight loop's performance over the last interval (wcnet_perf.h):
 // 0 fps, 1 emulator speed against real time, 2 ms per frame waiting for the
 // network, 3 cycles, 4 the longest frame in ms, 5 the share of the time the
-// game was working; -1 before the first interval.
+// game was working; -1 before the first interval.  Running totals, at any
+// time: 6 flight frames since the start, 7 wall ms spent drawing Wing
+// Commander 1 at 640 x 400 (wcnet_wch.cpp).
 extern "C" EMSCRIPTEN_KEEPALIVE double wc_web_perf(int what) {
+    if (what == 6) return wc::perf_flight_frames();
+    if (what == 7) return wc::wch_cost_ms();
     const wc::PerfSample &p = wc::perf_last();
     if (!p.valid) {
         return -1;
@@ -2100,6 +2266,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE double wc_web_perf(int what) {
 // How the game reads its steering pointer (steer_info above).
 extern "C" EMSCRIPTEN_KEEPALIVE double wc_web_steer(int what, int i) {
     return wc::steer_info(what, i);
+}
+// The room's IPX network as this machine sees it (wcnet_ipx.cpp: Wing Commander Armada's NetBIOS rides it), for
+// the page's line under the picture: "" when IPX is not on the room.
+extern "C" EMSCRIPTEN_KEEPALIVE const char *wc_web_ipx_line() {
+    return wc::ipx_room_line();
 }
 // One byte of the game's data segment, for checks from the page.
 extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_ds_byte(int off) {
@@ -2144,6 +2315,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_pointer_off(int off) {
     }
     return wc::pointer_off() ? 1 : 0;
 }
+// Every key and button the game holds let go, as when the window loses the focus (the page calls it when the window or
+// the canvas loses the focus, the tab is hidden, or the pointer lock is lost): a key or button whose release never
+// reached the game stays held for it -- Privateer's jump waits for the keys to be let go, and froze on a dark picture
+// for as long as one was held (the user, 2026-12-04: "I think the key press problem was real--we should unpress keys
+// when the window loses focus entirely")
+void GFX_LosingFocus(void);     // (src/gui/sdlmain.cpp: the mapper's keys let go, as on a window's lost focus)
+static bool g_webReleaseWanted = false;
+static Bit8u g_webKeyHeld[KBD_LAST];
+extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_release_input() {
+    g_webReleaseWanted = true;
+    wc_net_countdown = 0;
+}
 extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_mouse_button(int button, int pressed) {
     if (button < 0 || button > 2) {
         return;
@@ -2170,8 +2353,72 @@ extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_joystick(int on) {
 extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_tie_mouse(int mode) {
     wc::tie_controls_set_mouse(mode);
 }
+// Armada's right-button drag (wcnet_armada.cpp): -1..1 each way, right and down positive; on 0 when let go.
+extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_arm_steer(double x, double y, int on) {
+    wc::arm_steer(x, y, on != 0);
+}
 extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_stick(double x, double y) {
     wc::tie_controls_stick(x, y);
+    wc::priv_controls_stick(x, y);      // (Privateer's: wcnet_priv_controls.cpp, priv_controls_join)
+}
+// Privateer's pointer (the page's "Kbd + mouse (shown)" or "Keyboard + mouse"): 1 a ring in flight and a white one on
+// the options screen, 0 the game's own (none, black); a negative value only asks.
+// Armada's 640x400 flight (the page's "High resolution (2x)" while flying; WCARMHIRES at the launch): 0 off, 1 on; a
+// negative value only asks.  The level shown now (0: the game's own).
+extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_arm_hires(int level) {
+    if (level >= 0) {
+        wc::arm_hires_set(level);
+    }
+    return wc::arm_hires_level();
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_priv_hires(int on) {
+    if (on >= 0) {
+        wc::priv_hires_set(on);         // (the page's two boxes' level, while flying: 0, 1 space alone, 2 all; WCPRIVHIRES at the launch)
+    }
+    return wc::priv_hires_on() ? 1 : 0;
+}
+
+// Wing Commander 1's keyboard: 1 the game's own (a turn goes on after its arrow is let go while another key is held),
+// 0 an arrow let go stops its turn (steer_keys_held); a negative value only asks.
+extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_turn_latch(int original) {
+    if (original >= 0) {
+        wc::g_turnLatch = original ? 1 : 0;
+    }
+    return wc::turn_latch() ? 1 : 0;
+}
+// Wing Commander 1 at 640 x 400 (the page's box): 2 all, 1 the space alone, 0 off; -1 only asks; the page's test
+// asks -2 how many times the gunsight and lock cross were drawn as line art, -3 how many of the cockpit's letters, -4
+// how many of the VDUs' pictures and -5 how many of the KPS / SET labels the last picture drew in the finer way.
+extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_wc_hires(int on) {
+    if (on == -2) {
+        return wc::wch_marker_draws();
+    }
+    if (on == -3) {
+        return wc::wch_letters_shown();
+    }
+    if (on == -4) {
+        return wc::wch_arts_shown();
+    }
+    if (on == -5) {
+        return wc::wch_labels_shown();
+    }
+    if (on >= 0) {
+        wc::wch_set(on);
+    }
+    return wc::wch_level();
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_priv_pointer(int shown) {
+    if (shown >= 0) {
+        wc::priv_pointer_set(shown != 0);
+    }
+    return wc::priv_pointer_shown() ? 1 : 0;
+}
+// Privateer's "Invert mouse": 1 the game's own (the mouse pushed up dives), 0 pushed up climbs; a negative value only asks.
+extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_priv_mouse_invert(int inverted) {
+    if (inverted >= 0) {
+        wc::priv_mouse_invert_set(inverted != 0);
+    }
+    return wc::priv_mouse_inverted() ? 1 : 0;
 }
 // TIE Fighter's room mission (wcnet_tie_session.cpp, step 8): the page's pick, a mission file's name or "" for none.
 extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_tie_mission(const char *name) {
@@ -2212,17 +2459,55 @@ extern "C" EMSCRIPTEN_KEEPALIVE double wc_web_link(int what) {
 // the page steers with the stick then, and moves a menu pointer otherwise.
 // TIE Fighter's and its demo's flights too (2026-11-15: until then the CD's never counted, so a pad there moved the
 // pointer as in a menu and never reached wc_web_stick: in the joystick's mode it steered nothing).
+// Privateer's too since 2026-11-21 (its frame running: not the options screen or the nav map over it), whose pad
+// then steers by wc_web_stick; until then a pad there moved the mouse as in a menu (the user: "the joystick drove
+// around the blue dot ... way too slow to steer").
 extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_in_flight() {
     return wc::stick_flying() || wc::rap_in_wave()          // (Raptor's: a wave under way, flown by the arrows)
+           || (wc::tie_found() && wc::tie_in_flight()) || (wc::tdm_found() && wc::tdm_in_flight())
+           || (wc::xw_found() && wc::xw_in_flight())
            || wc::doom_running()                           // (DOOM's: the game run, walked by the arrows)
            || wc::wolf_in_play()                           // (Wolfenstein 3-D's: a level's frames)
-           || (wc::tie_found() && wc::tie_in_flight()) || (wc::tdm_found() && wc::tdm_in_flight()) ? 1 : 0;
+           || (wc::priv_found() && wc::priv_flight_frame_recent()) ? 1 : 0;
+}
+// Terminal Velocity's level under way, for the page's touch controls only (web/wc.js: its pad holds the arrow keys,
+// its buttons TV's keys): not one of wc_web_in_flight's games, whose answer a controller's steering follows too
+extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_tv_in_flight() {
+    return wc::tv_found() && wc::tv_in_flight() ? 1 : 0;
+}
+// the one-game page /tv's Low detail button (wcnet_tv.cpp's tv_set_low_detail): 1 on, 0 off
+extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_tv_low_detail(int on) {
+    wc::tv_set_low_detail(on != 0);
+}
+// the next weapon with ammunition (the split screen's right pilot: its R key, its mouse's middle button)
+// (a split screen's narrow view: the columns the page shows, first * 1000 + last; 0 = the whole picture)
+extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_tv_narrow() {
+    return wc::tv_narrow_view();
+}
+extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_tv_next_weapon() {
+    wc::tv_next_weapon();
 }
 // the page's keys and mouse buttons, into DOSBox's keyboard and mouse driver: every game's (RetroVega's too)
 static void web_keys_and_buttons() {
     while (g_webKeyTail != g_webKeyHead) {
         KEYBOARD_AddKey((KBD_KEYS)g_webKeys[g_webKeyTail].key, g_webKeys[g_webKeyTail].pressed != 0);
+        g_webKeyHeld[g_webKeys[g_webKeyTail].key] = g_webKeys[g_webKeyTail].pressed;
         g_webKeyTail = (g_webKeyTail + 1) % kWebKeyQueue;
+    }
+    if (g_webReleaseWanted) {
+        g_webReleaseWanted = false;
+        // the keys the page itself pressed (its pad, its touch keys), the keyboard's (SDL's: the mapper's, as on a
+        // window's lost focus), the mouse's buttons (the page's and SDL's), the built-in joystick's buttons
+        int keys = 0;
+        for (int k = 0; k < KBD_LAST; k++) {
+            if (g_webKeyHeld[k]) { KEYBOARD_AddKey((KBD_KEYS)k, false); g_webKeyHeld[k] = 0; keys++; }
+        }
+        GFX_LosingFocus();
+        const unsigned buttons = g_webButtonsDown;
+        for (unsigned b = 0; b < 3; b++) Mouse_ButtonReleased((Bit8u)b);
+        g_webButtonsWanted = g_webButtonsDown = 0;
+        if (g_webJoyButtons) { g_webJoyButtons = 0; g_webJoyMoved = true; }
+        wclog(1, "the page lost the focus: every key and button let go (%d of the page's keys, its mouse buttons %u)", keys, buttons);
     }
     for (unsigned b = 0; b < 3; b++) {
         unsigned bit = 1u << b;
@@ -2319,6 +2604,33 @@ static void dos_call_trace() {
 // Debugging aid: WCNET_WATCH=<hex offset>:<length> logs every change of that
 // part of the data segment with the instruction that follows the write.
 static void memory_watch() {
+    // W32WATCH=<hex linear address>[:<bytes>]: a Windows program's memory (src/w32), where the writer is (its EIP)
+    static int wlen = -1;
+    static Bit32u woff = 0;
+    static Bit8u wseen[64];
+    if (wlen < 0) {
+        const char *env = getenv("W32WATCH");
+        wlen = 0;
+        if (env && env[0]) {
+            woff = (Bit32u)strtoul(env, NULL, 16);
+            const char *colon = strchr(env, ':');
+            wlen = colon ? atoi(colon + 1) : 4;
+            if (wlen > (int)sizeof(wseen)) wlen = sizeof(wseen);
+            for (int i = 0; i < wlen; i++) wseen[i] = mem_readb(woff + i);
+        }
+    }
+    if (wlen > 0) {
+        if (!::W32_Active()) return;
+        for (int i = 0; i < wlen; i++) {
+            Bit8u now = mem_readb(woff + i);
+            if (now != wseen[i]) {
+                static int shown = 0;
+                if (shown++ < 400) ::wclog(0, "watch: %08X %02x -> %02x before %08X%s", woff + i, wseen[i], now, (unsigned)reg_eip, ::W32_Backtrace(6).c_str());
+                wseen[i] = now;
+            }
+        }
+        return;
+    }
     dos_call_trace();
     static int len = -1;
     static Bit16u off = 0;
@@ -2374,12 +2686,10 @@ bool wc_net_helmet_name(int *vduOrigin) {
 // flown together: RetroVega has no comms, and a game flown alone (WCSOLO)
 // nobody to call.
 bool wc_net_comms_hint() {
-    return wc::g_build != wc::BUILD_RV && !wc::solo() && !wc::tie_found()   // (TIE Fighter has no chat line yet)
-           && !wc::priv_found()                                             // (nor Privateer)
-           && !wc::rap_found()                                              // (nor Raptor)
-           && !wc::tdm_watching()                                           // (nor the TIE Fighter demo, its showroom)
-           && !wc::wolf_watching()                                          // (nor Wolfenstein 3-D)
-           && !wc::doom_launched();                                         // (DOOM has its own chat: T)
+    // The 0 key's comms line is Wing Commander's (the first and the second) and Terminal Velocity's, so the hint is
+    // theirs alone: RetroVega, TIE Fighter, Privateer, Raptor and the TIE Fighter demo have none, nor a program the
+    // layer does not know (Wing Commander Armada, its own NetBIOS game on the room's IPX: it showed over its menus)
+    return !wc::solo() && (wc::is_wc1() || wc::is_wc2() || wc::tv_found());
 }
 
 // A drone riding behind the leader looks at the leader's ship through its
@@ -2432,12 +2742,19 @@ bool wc_net_cockpit_dim(int *viewBottom) {
 // else is touched: the gunner has a turret to work, and the chat prompt
 // takes its keys before they get here.
 bool wc_net_mouse_divert(float xrel, float yrel) {
+    if (wc::tv_split_mouse_motion(xrel, yrel)) return true;    // (Terminal Velocity split screen: the middle button's drag)
     return wc::tie_controls_mouse(xrel, yrel);
 }
 
 bool wc_net_mouse_button(int button, bool pressed) {
+    if (wc::tv_split_mouse_button(button, pressed)) return true;
     wc::tie_controls_button(button, pressed);
     return wc::tie_session_click(button, pressed);
+}
+
+// The mouse's wheel (up > 0): Armada's strategy map, the game's own or one level out (wcnet_armada_hires.cpp)
+bool wc_net_mouse_wheel(int dy) {
+    return wc::arm_found() && wc::arm_hires_wheel(dy);
 }
 
 bool wc_net_tie_running() {
@@ -2467,16 +2784,46 @@ bool wc_net_partner_marker(int i, double *x, double *y, double *size, bool *onSc
 }
 
 bool wc_net_steer_marker(double *x, double *y) {
-    return wc::tie_controls_marker(x, y);
+    return wc::tie_controls_marker(x, y) || wc::priv_controls_marker(x, y);
 }
+
+bool wc_net_pointer_pixels(int *x0, int *y0, Bit16u rows[16]) {
+    return wc::priv_pointer_pixels(x0, y0, rows);
+}
+
+void wc_net_key_scan(int scan, bool pressed) { wc::tv_split_key_scan(scan, pressed); }
 
 bool wc_net_key_filter(int kbdKey, bool pressed) {
     using namespace wc;
+    if (kbdKey == KBD_grave && priv_found()) {
+        if (pressed) priv_hires_flip();     // (Privateer: ` flips the high-resolution picture; the game has no use for it)
+        return true;
+    }
+    if (kbdKey == KBD_grave && (is_wc1() || is_wc2()) && wch_key(pressed)) {
+        return true;    // (Wing Commander 1: ` flips the 640 x 400 picture once the page's box allows it, wcnet_wch.cpp; else the game's key)
+    }
+    if (kbdKey == KBD_grave && arm_found()) {
+        if (pressed) arm_hires_flip();      // (Armada: the same, wcnet_armada_hires.cpp)
+        return true;
+    }
+    if (kbdKey == KBD_grave && (tdm_found() || xw_found())) {
+        if (pressed) { if (xw_found()) xw640_flip(); else tie640_flip(); }    // (the TIE demo's and X-Wing's 640x400: wcnet_tie640.cpp)
+        return true;
+    }
+    if (arm_found() && arm_hires_key(kbdKey, pressed)) {
+        return true;    // (Armada's Move Resources: + and - click a row's arrows and go on, wcnet_armada_hires.cpp)
+    }
+    if (tv_split_key_filter(kbdKey, pressed)) {
+        return true;    // (Terminal Velocity split screen: pilot 2's keys, pilot 1's extra ones, wcnet_tv_split.cpp)
+    }
     if (priv_controls_key(kbdKey, pressed)) {
         return true;    // (Privateer's flight: the arrows ramped, wcnet_priv_controls.cpp)
     }
     if (wolf_key(kbdKey, pressed)) {
         return true;    // (Wolfenstein 3-D: Esc while a guest's level waits for the host's, wcnet_wolf.cpp)
+    }
+    if (xw_key(kbdKey, pressed)) {
+        return true;    // (X-Wing: Esc while a guest's launch waits for the host flies alone)
     }
     if (tdm_key(kbdKey, pressed)) {
         return true;    // (the TIE Fighter demo: Esc never takes it to DOS, wcnet_tiedemo.cpp)
@@ -2634,12 +2981,34 @@ Bitu wc_net_hook_exit(Bit32u ip) {
     if (ip >= 0x10000 && wc_net_countdown >= 0 && (wc::tv_fast_hook(ip) || wc::rap_fast_hook(ip))) {
         return 0;
     }
+    // (Privateer's drawing calls for its 640 x 480 picture, its native twins and its idled wait: some thousands a
+    // frame, all made here in the core)
+    if (ip < 0x10000 && wc_net_countdown >= 0 && wc_net_watch[ip]) {
+        if (GCC_UNLIKELY(wc_fprof_hooks)) {
+            WcFprof prof(wc_fprof_hooks > 1 ? FP_COREHOOK : -1);
+            const bool handled = wc::priv_core_hook(ip);
+            wc_fprof_hook(ip, handled);
+            if (handled) return 0;
+        } else if (wc::priv_core_hook(ip)) {
+            return 0;
+        }
+    }
+    // (a watched offset passed by another segment's code: not a hook's place)
+    if (ip < 0x10000 && wc_net_countdown >= 0 && wc_net_watch_cs[ip] && wc_net_watch_cs[ip] != SegValue(cs)) {
+        return 0;
+    }
     PhysPt at = SegPhys(cs) + ip;
     for (int i = g_nHooksRan - 1; i >= 0; i--) {
         if (g_hooksRan[i] == at) {          // back at it, its hooks done: on with the instruction
             g_hooksRan[i] = g_hooksRan[--g_nHooksRan];
             return 0;
         }
+    }
+    // (the TIE demo's 640 picture in one pass: the renderer's calls are taken down some hundreds of times a frame,
+    // waiting on nothing: made here in the core.  After the test above: an arrival the main loop has dealt with
+    // -- the periodic call fell on it -- is not dealt with again)
+    if (ip < 0x10000 && wc_net_countdown >= 0 && wc::tie640_fast_trip(ip)) {
+        return 0;
     }
     if (!g_hookCb) {
         g_hookCb = CALLBACK_Allocate();
@@ -2652,6 +3021,9 @@ Bitu wc_net_hook_exit(Bit32u ip) {
 
 void wc_net_check_cpu_hooks() {
     using namespace wc;
+    if (wc_net_countdown >= 0 && reg_eip < 0x10000 && wc_net_watch_cs[reg_eip] && wc_net_watch_cs[reg_eip] != SegValue(cs)) {
+        return;     // (a watched offset passed by another segment's code)
+    }
     if (g_build == BUILD_RV && (!rv_shared() || solo())) {
         // RetroVega alone (a room of one), with shared flights switched off, or
         // of an interface this emulator was not built for: only watched.
@@ -2661,12 +3033,21 @@ void wc_net_check_cpu_hooks() {
     static int watching = -1;
     if (watching < 0) {
         const char *env = getenv("WCNET_WATCH");
-        watching = (env && env[0]) ? 1 : 0;
+        const char *w32 = getenv("W32WATCH");
+        watching = ((env && env[0]) || (w32 && w32[0])) ? 1 : 0;
     }
     bool tick = false;
     if (lab_per_instruction()) {
         // (The walkthrough recorder's trace or watch: every instruction comes here.)
         lab_instruction();
+        wc_net_countdown = 0;
+        tick = ++g_asyncCounter >= 1000;
+    } else if (arm_tracing()) {
+        arm_trace_step();
+        wc_net_countdown = 0;
+        tick = ++g_asyncCounter >= 1000;
+    } else if (wc3_tracing()) {
+        wc3_trace_step();       // (Wing Commander III's research aids: every instruction)
         wc_net_countdown = 0;
         tick = ++g_asyncCounter >= 1000;
     } else if (watching) {
@@ -2695,6 +3076,10 @@ void wc_net_check_cpu_hooks() {
         tv_tick();
         rap_tick();
         tdm_tick();
+        xw_tick();
+        arm_tick();
+        wc3_tick();
+        wch_tick();
         wolf_tick();    // (Wolfenstein 3-D, wcnet_wolf.cpp)
         doom_tick();    // (DOOM's launcher and driver, wcnet_doom.cpp: nothing of the game is watched)
 #ifdef __EMSCRIPTEN__
@@ -2729,6 +3114,7 @@ void wc_net_check_cpu_hooks() {
             tie_check_hooks(ip);
             tv_check_hooks(ip);     // (Terminal Velocity's, wcnet_tv.cpp: each looks only at its own places)
             rap_check_hooks(ip);    // (Raptor's, wcnet_rap.cpp)
+            if (wc3_found()) wc3_check_hooks(ip);   // (Wing Commander III's, wcnet_wc3.cpp)
         }
         return;
     }
@@ -2743,9 +3129,20 @@ void wc_net_check_cpu_hooks() {
         wolf_check_hooks(ip);   // (Wolfenstein 3-D: its own places, wcnet_wolf.cpp)
         return;
     }
+    if (arm_found()) {
+        arm_check_hooks(ip);    // (Armada and Proving Grounds: their arrows, wcnet_armada.cpp; nothing else of theirs)
+        return;
+    }
+    if (xw_found()) {
+        xw_check_hooks(ip);     // (X-Wing Collector's CD: its own places, wcnet_xw.cpp)
+        return;
+    }
     if (tdm_watching()) {
         tdm_check_hooks(ip);    // (the TIE Fighter demo: its own places, wcnet_tiedemo.cpp; its Neon showroom's too)
         return;
+    }
+    if (wch_hook(ip)) {
+        return;                 // (Wing Commander 1 at 640 x 400: its drivers' places, wcnet_wch.cpp; nothing else of the game's there)
     }
     if (solo()) {
         check_hooks_solo();

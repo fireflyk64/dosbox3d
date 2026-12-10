@@ -71,8 +71,16 @@ calibrated as the game's own Calibrate measures DOSBox's counting port (centre 6
 control left from before goes back to the keyboard (the port is empty), the mouse is kept.  The Graphics Options at their best at every launch (the user, 2026-11-14: "Let's ensure detail is
 maximum"): the sky's texture (`skyTextureFlag` 1), Image Quality Pentium (`perspectiveFlag` 1), Shadows Pentium
 (`airShadowFlag` 2), Texture High Detail (`textureResolution` 1: 12 MB free wanted, the machine has `memsize=32`),
-Debris Overkill (`partsFlag` 2) -- read from the options menu's code (0x31130: [0x64CE4], [0x64D54], [0x64D0C],
-[0x64DDC]) and the settings writer's.  Their cost in flight is small: a dogfight with a wingman at 60,000 cycles 20.1
+but Debris Normal (`partsFlag` 1; Overkill, 2, until 2026-11-16, the user: "can you set debris to be normal but
+keep shadows max", "max debris looks bad") -- read from the options menu's code (0x31130: [0x64CE4], [0x64D54], [0x64D0C],
+[0x64DDC]) and the settings writer's.  **Low detail** (the one-game page /tv's box, the user, 2026-12-07: "the lag was ok and got horrible
+later ... a low detail mode that turns down shadows to basic and turns off debris", "whatever the current res is--but
+other settings can go down", "ideally the spawn count cap goes down if the host is low res mode"): Shadows 486 and Debris
+Off, in VOX.INI at the launch (WCTVLOW=1) and in flight written at a frame's top into the two settings the game reads
+every frame (tvsig's `detail_menu` window, the options menu's labels: `shadows` [0x64D54] / registered [0x64DC0],
+`debris` [0x64DDC] / [0x64E48]); unchecked, the page's Shadows Pentium and Debris Normal again.  The picture's size is
+kept.  The reinforcing game on it (a group's lowest seat) reinforces as for half its pilots, rounded up.  The page calls
+`wc_web_tv_low_detail(on)`; the rigs `!tvlow=1|0`.  Their cost in flight is small: a dogfight with a wingman at 60,000 cycles 20.1
 frames a second against 20.6 with the shareware's own settings; the briefing's 3D slides step more slowly.  The
 picture is really 640 wide: the game draws 640 x 240 (its own 640 x 480 breaks its terrain), each row shown twice
 (measured on a frame: 12 of 320 column pairs alike, all 240 row pairs).  No fog or view-distance setting exists in
@@ -128,6 +136,9 @@ The map (shareware image addresses; the hooks read them out of the code, these a
 | a model put in the draw list | 0x1E640 (posang, model, scale) | the frame's list at 0xAFE48, 0x48 each, `[0xB464C]` long, 256 at most |
 | a model loaded | 0x402E0 (name) | a handle; a name not in the archives ends the program |
 | the ship's attitude | 0x81C94, a 3x3 float matrix (0x81C90 a word before it) | its columns the ship's right, up and forward in the world; the flight step (0x11CD0, from the input handler) turns it by the spin rates (0x64EB0.., the ship's own axes), then makes the angles at 0x7CA84 and the fixed-point matrix at 0x7CA94 from it: writing those two does nothing |
+| the nav points | `[0x10656C]` the one flown to, the list from 0x105098 (0xA4 bytes each, `[0x10652C]` of them; the level's `.NAV`) | +0 x y z, +0xC the type (0 TGT destroy targets, 1 TUN a tunnel, 2 CHK a checkpoint, 3 DUN the departure, 4 XIT a tunnel's exit, 5 BOS the mission's goal: a boss, 6 STR the start), +0x60 a boss's object, +0x74 its hit zones' count and +0x78 their objects; each frame 0x3F2xx tests the one flown to (0x3F0D0 goes to the next: "Mission Goal Ahead!" at a BOS) |
+| a boss | the BOS point's object, its type flagged at +0x200 | updated only while its BOS point is the one flown to (the objects' loop at 0x2423C); the HUD's "Boss" bar is its hit points over its most (+0x1C / +0x24, 0x2FED6); while any of its hit zones (objects of class 0, "Boss Hit Zone Targets") has hit points, the BOS test fills its hit points to its most again every frame (0x3F4CA): the zones first, then the boss; at none left (or state 301) "Boss Destroyed".  Episode one: artic6.lvl's boss is object 0 (class 31, 500,000, zones 1-4 at the map's corner -- the world wraps every 4,096 units), canyon6's object 3 (class 28, no zones), alien6's object 40 (class 27, zones 36-39); in artic6 and alien6 the BOS point comes right after a tunnel's exit |
+| an object's set-up | 0x22F40 | its most hit points (+0x24) made the hit points it has then: at the level's start, and again for every outdoor object when a game comes out of a tunnel (the same object's most then differs from game to game) |
 | the afterburner | weapon slot 22 ("FLY" on the HUD) | taken while the key at `[0x64D58]` (VOX.INI's weaponKey: 56, Left Alt) is held and its fuel `[0xA7A34]` is above 0 (0 at a start; a bunker's pickup gives 120, the cheat TRIBURN some) |
 | the high-resolution mode | `[0x64CFC]`, `[0x64D00]` = 640, 240 | the Options menu's "Res: SVGA (Pentium)": the view drawn 640 x 240, doubled to the 640 x 480 screen (VOX.INI's gamePIXX,gamePIXY 640,240; 640,480 there draws the terrain broken); needs 3,000,000 bytes free, else 320 x 200 |
 
@@ -162,12 +173,14 @@ doubled into the 640-wide frame) a fixed few percent more; they are now made by 
   | 0x48693 | `zbuf_lit` | the craft: u, v stepped into a strip (0x68590), then each pixel nearer than the depth buffer's (rows 0x928E8) drawn lit, its depth kept |
   | 0x49503 | `fill` | one colour, rep stos (as the routine counts its bytes) |
   | 0x42F13 | `none` | nothing (push, pop, ret) |
+  | 0x496BC | `mask_fill` | the shadows' mask (Shadows: Pentium): 1s along a row of a 64-wide byte buffer (0xAE348), no clipping (2026-11-16) |
   | 0x2FAB0 (an entry) | `cockpit_copy` | the cockpit's 320-wide picture (0xDDDF8, its runs at 0xE2DF8) into the frame, each byte a word; eax, ecx, edx left as it leaves them, then its ret |
   | 0x3E720 (an entry; with 0x3E510, 0x3E6E0) | `poly` | the polygon filler (vertices, count): the vertices not yet projected projected (x 0x18, y 0x1C = k x / z + the centre: 0x7CF30.., the divides tried first), the edges into the 16-slot table at 0x104DA8 (0x3E510: one's-complement 16.16 divides by the rows' distance, the whole part at most 0x7FFF, stepped on to the first row's centre; the top and bottom rows and the counters at 0x105028..), then row by row the two edges at it (0x3E6E0: an edge past its bottom replaced by the next starting there), the row's span drawn by its routine's twin (called directly: no hook a row), the edges stepped; eax 0, ecx and edx the edge count, the flags of its `add esp, 8` |
   | 0x3C7E0 (an entry) | `height` | the terrain's height under (x, z) for its 48 callers (game logic: the craft, the shots, the ground's collisions): the cell's four heights from the 256 x 256 map ([0x104DA0]) << 15, interpolated on the half of the cell its diagonal cuts (the diagonal by the cell's parities: four cases); eax the height, ecx and edx as it leaves them, the flags of its `add esp, 0xc` |
 
   Not twinned (the game's own still): 0x431BE, 0x436F2, 0x43F46, 0x458D4, 0x460F5, 0x46D98, 0x48379 (see-through
-  blended), 0x48A90, 0x49191, 0x4954A, 0x496BC: rare at the page's settings (the 10 s log counts them).
+  blended), 0x48A90, 0x49191, 0x4954A: rare at the page's settings (the 10 s log counts them).  (0x496BC was in
+  this list until a crowded fight was profiled: see "A crowded fight" below.)
 * The filler's polygon is the game's own when its span routine has no twin, it has more than 16 vertices, or a
   projection's divide would fault (all tried before anything is written).  A span twin that gives back at a row hands
   the polygon to the game's code there: the filler's frame made as its code has it at its span call (ebx, esi, edi,
@@ -212,6 +225,20 @@ doubled into the 640-wide frame) a fixed few percent more; they are now made by 
   128 -> 150 frames a game second, flying and fighting 131 -> 160; two browser pages at 55,000 cycles 100% and 99%,
   57.4 and 57.0 frames a wall second (53.8 and 55.1 before).  What is left is game logic, spread out: the vector
   math (0x1D060, ~9%), the objects' visibility and loop (0x1E4E0, 0x241E0, 0x29390), none past 9%.
+* **A crowded fight (2026-11-16).**  The user: "The Terminal Velocity game was very slow but I think turning shadows
+  down to 486 and debris down to normal instead of overkill helped a ton", then "investigate which is really the cost
+  in a crowded multiplayer scene in the first level ... it could be laser collisions".  The rig (scratch `crowd.sh`):
+  two machines at the page's 55,000 cycles and 640 x 240, the frame cap off, both put by artic.lvl's densest fighters
+  (object 132: 30 craft within 300 units -- the game wakes only those near a pilot, 1-7 at once), the host hunting,
+  the guest on its wing, both firing all the time; frames a game second over 56 s (host / guest median, lowest):
+  the page's best 52 / 51 (33); Shadows 486 71 / 65; Debris Normal 64 / 65; both 76 / 71 (54); nobody firing, the
+  best 70 / 74.  By the profile (thousands of emulated instructions a frame, `tvprof.py`): 862 at the best, 590 with
+  both lowered.  Pentium shadows draw each flying thing's shadow into a mask with span routine 0x496BC, which had no
+  twin: every shadow polygon went to the game's own filler and spans (0x3E510/0x3E720 and the span routines, ~85 a
+  frame).  It is now twinned (`mask_fill`; the check: 727,052 calls, 0 differed): the best 71 / 67 (47 / 50), 614 a
+  frame, against 590 with the lighter settings.  What is left in a fight: the shots against the objects (0x290F0 the
+  test, 0x292B0 its loop, 0x19340 the shots' flight: ~80 a frame, 13%; Overkill's debris adds to them), the vector math
+  (0x1D060, ~74, 12%).  `DETAIL=light|shadow486|debrisnormal` in tvrun.sh for the A/B.
 
 ## 4. The rigs
 
@@ -231,12 +258,20 @@ doubled into the 640-wide frame) a fixed few percent more; they are now made by 
   60,000 at 100% of real time, 120,000 at ~53%.  Since: "The pixels drawn natively" above.
   `scripts/web-tv.sh` prints each page's speed; `CYCLES=` there, `DETAIL=low` in tvrun.sh for the shareware's own
   Graphics Options.
+* `!tvnav[=n]` the nav point flown to (set to n first), its type, and at a boss the boss's and its zones' hit points;
+  `!tvhp=<object>:<hp>` an object's hit points written in this game only (a test's shortcut); `!tvwarp=obj:<i>[:<south>:<up>]`
+  the ship put beside an object.  The boss rig (2026-11-15, the session's scratch `zonediv.sh`): two machines, the
+  host's `!tvdone` at 64 and 80 s and Space every second to 100 s (both on artic6.lvl at ~90 s), `!tvnav=4` (its BOS),
+  both warped beside the boss, the zones written gone in the guest's game only, the guest firing at the boss.
 * Key-script aids: `!tvpos` (the player), `!tvobjs[=range]` (the objects within that many world units: class, name,
   place, hit points, state), `!regs` (the CPU's registers and segment bases), `!dumplin=name:start:length`.
 * The rigs' pilot (src/cpu/wcnet_tv_pilot.cpp): `!tvfly=obj:N | near:CLASS[:range] | partner[:right:up:back] |
   head:DEG:DEG | off` flies the ship by writing its attitude (eased turns, banked into them, over the hills to a
   ground target and down onto it), `!tvfire=1|hold|0` (fires when lined up within 140 units, or always),
   `!tvburn=SECONDS` (the afterburner's key held), `!tvfuel=N`, `!tvgod=1` (the shield kept full).
+  `!tvfly=aim:N` the nose straight at the object, no height kept over it (a run that shoots it: with `!tvfire=hold`
+  from about 68 units out the power station, object 5 of artic.lvl, blows up in under 5 s); `!tvwarp=partner[:right:up:back]`
+  puts the ship in that slot on the other pilot's wing at once, its heading kept (`!tvfly=head` first).
   `!tvfly=tun:N` flies into tunnel N's mouth the game's way (to a point 30 units short of it and 36 above, then a
   dive at it); `!tvtunnel=N` calls the game's tunnel entry at once; `!tvtunnelend` puts the ship at the tunnel's far
   end (the game's own way out takes it there); `!tvcraft` counts the level's craft (in the table, alive, awake = their
@@ -323,6 +358,27 @@ named by its index (a level adds objects as it goes, a bunker's pickup: those ca
   artic.lvl's tunnel by the game's own entrance and out; both pilots in it together, each drawing the other the whole
   512 units, the guest's 61 shots remade in the host's game, both out by the game's own exit; the host back outdoors
   told the 2 objects the guest had shot meanwhile.
+* **Boss fights.**  The user, 2026-11-15, of artic6.lvl's boss: "both players were flying around the boss and it was
+  causing damage--but the second player's damage wasn't registering for the first player who had to do 'all the
+  work' themselves".  The game fills a boss's hit points again every frame while any of its hit zones lives (the map,
+  "a boss"), and in artic6 (alien6 too) the boss is just past a tunnel's exit: a hit is told only to the pilots in the
+  shooter's place, so the zone damage done by the first pilot out never reached the one still in the tunnel, and the
+  catch-up on its way out told only the objects gone.  A zone alive in one game and gone in the other: there, every hit
+  of the other's on the boss was undone the next frame.  Measured with the zones gone in the guest's game only and the
+  guest firing: before, the guest's boss 500,000 -> 463,136, the host's 500,000 throughout; after, 491,808, 483,616,
+  475,424 in both (the HUD's bars end at the same pixel).  Now:
+  * the catch-up (TvDead, to a pilot who starts our place: a tunnel's way out, a retry, a late start) also carries the
+    objects hurt (hit points below their most here, at most 256): the newcomer's copy takes the lower hit points at
+    the same stage (by the state word: 101/301 after a refill, 600 a craft going down; not by the most, which each game's
+    set-up makes its own).  It is taken at the frame's top: it came while the game was still on its way out of the
+    tunnel (the place outdoors already, the table still the tunnel's: it fell on a tunnel craft);
+  * a boss fight's word: every 2 s each pilot whose nav point is a BOS tells the pilots in its place the boss's and its
+    zones' hit points (TvDead.fight); each game takes the lower at the same stage, after the hits that came before it (a
+    word never counts a hit twice), a zone or boss gone there going the game's way here (its next stage).  Measured:
+    the host's four zones "65536 -> 0" within 2 s of the guest's word.
+  The tunnel case measured: the host shot zone 1 to 32,768 while the guest was in the tunnel; out, the guest's catch-up
+  "1 of 2 hurt as much as there", zone 1 32,768 in both (before: 49,152 and 65,536 for good).  A retry: "2 of 2
+  objects gone already, 1 of 3 hurt" (the other: a building past its first stage in the host's game, at its first here).
 * **The afterburner shows.**  A pilot whose afterburner fuel is going down reports `boost`; the others draw a flame
   behind its ship: a trail of three of the game's own `fireball.bin` (loaded once a level), smaller and smaller,
   flickering in size and place.
@@ -462,3 +518,116 @@ showed it).  Now the archives are asked themselves (`TV_FN_POD_LENGTH`: the call
 shape checked), -1 or 0 a model not there ("drawn as the level's own craft"); `scripts/web-tv.mjs` fails a run whose
 games are not both flying at its end.  The same flaw was there for the shareware alone with a craft its archives
 lack.
+
+## 8. The quick start (the site's one-game page, /tv)
+
+The user, 2026-12-05 (docs/quickplay.md): "sidestep the menu screens and go right into flight for the first level with
+the callsign set to whatever was typed in the webpage".  `WCQUICK=1` (the page /tv sets it) does it in `wcnet_tv.cpp`
+(`quick_*`):
+
+* The briefings, the cinematics and the title's demos are off: VOX.INI's flags as the game holds them in memory
+  (`briefing_flag`, `cinema_flag`, `demo_flag`, read from the settings writer's window), set when the program is found
+  and again as the level comes; the file is not changed.
+* The menus' loop (0x31C10) calls the screen of the moment (0x31B80), which hands back a choice's handler that the loop
+  then calls: its first call is answered with New Game's handler (0x2E5A0, the operand of the Play Game screen's
+  `mov ebx`), as if Play Game, New Game had been chosen.
+* New Game's own screens are answered at their calls, as a player would: the episode (0x2E140; "share.vox", the first
+  episode's level list, in both builds), the difficulty (0x2E370; `WCQUICKDIFF`, else the game's own default, 1:
+  [0x64D1C]), the pilot's name and call sign (0x4B5C0; `WCCALLSIGN`, 9 characters, into 0xDC330 and 0xDC308).  Then
+  the campaign: the first level.  The registered New Game has long jumps: its calls at +0x1C, +0x44, +0x51 (a variant
+  window in scripts/tvsig.py), the shareware's at +0x1C, +0x3C, +0x45.
+* The room's launch is as it always was (the host never waits; a guest is held at the level function until the host's
+  level is under way, then flies it; a later guest joins the level as it stands).
+* Measured: flying 15 s after the program is found (with the route through the menus: 62 s, briefings off).
+* The page's touch controls (a phone): `wc_web_tv_in_flight` (an export of its own: wc_web_in_flight's games are the
+  ones a controller steers by) shows them in a level; the pad holds the arrow keys, Fire Space, Boost Alt, Speed - Z,
+  Speed + A, Weapon the next of 1 to 7, View B, and two held roll buttons, Home and PgUp (2026-12-06: the ship does
+  not level itself, and a phone had no way to roll back) (web/wc.js `TV_TOUCH`).  /dosbox's TV on a phone gets them too.
+
+## 9. Open rooms: drop in, drop out (2026-12-05)
+
+The user: "Can we have both tv and raptor work like privateer with drop-in-drop-out multiplayer ... For tv it's similar.
+People need to be able to join late and Learn what's going on and play along. If someone even the host leaves the
+others connected can still play and hopefully others can join that room code later if it has free slots" (Raptor:
+docs/raptor.md section 11).
+
+* **The room (wcnet_tv_session.cpp).** A lobby room is a mesh (as Privateer's and Raptor's open rooms): each pilot's
+  seat the room's, every pilot linked to every other (`link_mesh`, the listener's streams by `room_seat()`,
+  TvHello.mesh), nothing relayed (`direct()`: a message's seat is its link's).  Anyone may leave, the first pilot too;
+  the others fly on.  The page's registry says `openRooms` (claimable seats, the room offered in the lobby by its
+  lowest seat while it has one free, nobody waits for a host).  A TCP room (the native rigs) is the star it was.
+* **The level.**  The room's level is the farthest pilot's (`farthest_pilot`: the highest level index of a pilot in a
+  level of its campaign; of two, the lower seat): a pilot's campaign call takes it (its file, index and difficulty, as
+  a guest took the host's), joined as it stands; with nobody in a level, a pilot flies its own, held for nobody.  A
+  pilot of a farther level for 3 s ends ours (the next call takes theirs).  Any pilot's level done ends everybody's,
+  as before.
+* **Coming in late.**  The catch-up of the level's objects (TvDead: those gone, those hurt) is sent by the lowest seat
+  of those already in it, not by everybody.  The line over the picture says who is there and how to find them:
+  "Joining artic.lvl with Alpha, Bravo: the yellow brackets are them; the nav arrow leads to the targets".
+* **Owners and craft.**  The objects' owners were already decided by the lowest seat settled outdoors.  The craft of
+  each seat (TvLooks) are the lowest seat's word: every pilot's page gives its own menus' (WCTVLOOKS), a lower seat's
+  word taken over ours.
+* Tests: `GAME=tv DROPIN=1 scripts/web-quick.sh` (the second joins the first's level 30 s late, the first's page closed,
+  the third joins the second's room: QUICK PAGE OK, each sees the other's marker); `scripts/web-tv.sh 320` (/dosbox's
+  route through the menus: TV PAGE OK, the host's craft drawn by the guest's game).
+
+## 10. Split screen: two games side by side (2026-12-08)
+
+The page's split screen (/tv?split, desktop only: hidden on phones and tablets, and without ?split -- the user: "it's
+not ready yet") is **two whole games, one a pilot**, each an ordinary Terminal Velocity at its full detail with its own
+keys, view, HUD and markers, side by side in one page and joined by the co-op of section 5.  Nothing of one game is the
+other's: no state shared or swapped.
+
+* **The split view** (web/wc.js `openSplitView`): two frames of the /tv page itself (`?splitpilot=1|2`), each showing its
+  picture alone.  Online (Play split screen): pilot 1 hosts a room of the lobby server as Play would and pilot 2 joins it
+  by its code -- two seats; others can join.  Offline (its arrow's "Play split screen offline"): the two frames' own room,
+  `localGame` -- the lobby client's room as wc.js and src/wclobby_web.js use it (players, events, reliable and
+  best-effort sends) over a MessageChannel the parent hands them: no server, no WebRTC, static files only (the user:
+  "it works on a completely isolated computer static file serving only", "that way if pqrstuvw.xyz is down the
+  splitscreen works").  The two frames share their tab's sessionStorage: each keeps its own room token and its own
+  controller (`#1`, `#2`).
+* **The keyboard** is the parent's to share out, wherever the focus is (a frame hands its keys up).  The right pilot: W A
+  S D, Q E roll, left Ctrl fire, Tab afterburner, T G speed, R the next weapon with ammunition (`wc_web_tv_next_weapon`),
+  to the right game as its arrows, Home PgUp, Space, Alt, A Z.  The left pilot: every other key as itself, Enter, keypad
+  Enter, keypad 0 and right Ctrl fire, Y a second afterburner key, = - speed (A is the right pilot's).  Space fires for
+  the left pilot or the right, the page's "Space fires" (kept in the browser).  To both games: Y and N (a game's "(Y/N)"
+  question reads the typed letter: answered whichever asks), Esc, and P (the pause).  A key comes back up in the game(s)
+  it went down in; every key is let go when the page loses the focus.  (Shift fired the right pilot's guns at first: the
+  user saw "a single shot...then a huge burst" -- not seen headless, where Shift and Space fired alike -- and asked for
+  Ctrl.)
+* **Controllers**: each game reads its own (the first pad the left pilot's, the second the right's; one pad alone the
+  right pilot's when it flies by keys and pad).  **The mouse** (the right pilot's, the page's default): a cursor it flies
+  towards, as Wing Commander's (the user: "it flies to the cursor", "always go towards the cursor without flipping
+  control") -- a crosshair over its picture that the mouse moves, and the game's own joystick on the game port (VOX.INI
+  joystickActive 2, as a built-in pad) set from it every frame: the stick as far over as the cursor is from the middle
+  (all the way at 70% of the way to the edge, nothing within 4%), the nose up when it is above, `splitCursor`.  Its left
+  button fires (the stick's button 1), its right the afterburner (button 2), its wheel the speed, its middle button the
+  next weapon (a drag up or down: the speed).
+* Test: `scripts/web-tv-split.mjs` (`MJS=web-tv-split.mjs GAME=tv scripts/web-quick.sh`; `OFFLINE=1` with a lobby
+  address that is not there; `SECOND=1` a third page joins): both fly, each key in one game only, none stuck, the
+  second pad the right game's; each game's frames a second and its pictures as shown.  Measured (headless, this box):
+  both games 60 frames a second (the fewest 59-60); pictures shown 53-59 a second each against 69 for one game alone
+  (the emulated VGA's 70 Hz), the longest gap ~40 ms either way.
+* **Lighter games, a narrower view (2026-12-09).**  Two games on the page's one thread were "slow as molasses"; the
+  user: "could we narrow the screens a bit...so they were 512 wide instead of 640? that could help them fit side by
+  side", "maybe only one game had any sound", "a lower number of cycles and low shadows and no particles (still large
+  view distance)", then "Full one game effects only in second. Don't need 0 to talk thing for split screen", "the left
+  of the status bar is unimportant--it can be cropped", "sect dist and nav are 3 kinda useless things--just crop 'em".
+  Each split game now: 30,000 cycles (`SPLIT_CYCLES`; 55,000 otherwise), Low detail (section 3's: Shadows 486, Debris
+  Off), the music in the left game only (VOX.INI `musicFlag` 0 in the right: `tvPrepare`'s `opts.music`; both play
+  their effects), no chat hint (`WCNET_NOHINT`) and the 0 key sent to neither game.  **The narrow view**
+  (`WCTVNARROW=1`, `src/cpu/wcnet_tv_split.cpp`): the game's view call (0x14920: x1, y1, x2, y2) asked for the whole
+  640-wide screen gets columns 128..639; back from it (its ret, 0x14A31) the horizontal scale `[0x7CF30]` is put back
+  to the 640-wide view's ((640 / 2 - 1) << 16: the call makes it half the view's width, always 90 degrees across, which
+  shows the wide picture squeezed thin) -- so the narrow view is the wide one with its sides cut off, its middle
+  column 384.  The HUD draws as ever; its left 128 columns (sect, dist, nav) are off the frame.  The page
+  (`splitNarrowTick`, `wc_web_tv_narrow` = first column * 1000 + last while a level is flown) shows those columns
+  only, as large as they fit the frame (two 512 x 480 pictures side by side: on a 1920-wide screen 960 x 900 each,
+  against 960 x 720 for 640 x 480); menus and briefings whole.  The partner's marker follows (`make_markers`: the
+  view's middle).  Only where the program has the view call as the shareware's layout says (`narrow_fits`: its
+  first bytes, its ret, the two operands), else the whole picture.  The settings-file fields `gameX1..gameY2` do
+  nothing in flight (tried: 64,0,575,239).  The test's waits stretch by the games' measured speed (a loaded machine).
+* The first attempt -- one game flown by two pilots by turns, its player's state swapped each frame
+  (`src/cpu/wcnet_tv_split.cpp`, `WCTVSPLIT=1`, native only now) -- missed per-player state the game keeps (ground objects
+  missing for the second pilot, keys and forces on the wrong pilot, the 320 mode's shorter view): the user, "it's very
+  buggy ... can we come up with a design that isn't so bug prone".

@@ -45,6 +45,12 @@ ANCHORS = [
     ('tile_kill', 0x12D7C, -0x4F, 0x5A, "TILE_Think: a tile's hits gone (< 0) and not dead: plr.score += money [mapspot] (the map spot in [ebp - 0x14])"),
     ('shadow_add', 0x172BF, 0, 0x30, "SHADOW_Add (item, x, y): an air ship's shadow put in shads [num_shadows] (at most MAX_SHADOWS, the cmp's byte), drawn by SHADOW_DisplaySky"),
     ('flame_shades', 0x19760, 0, 0x44, "FLAME_InitShades: the flames' light tables made from the game's palette"),
+    # (the quick start, WCQUICK: the menus passed by, wcnet_rap.cpp's quick_*)
+    ('main_loop', 0x12645, -0xA2, 0xAC, "main (): INTRO_Credits and INTRO_PlayMain called, cur_game and game_wave cleared, then for (;;) { WIN_MainMenu (); WIN_MainLoop (); }: the place is WIN_MainMenu's call"),
+    ('hangar_call', 0x25794, -0x2D, 0x4D, "WIN_MainLoop: ingameflag = TRUE, the hangar's song, rval = WIN_Hangar () (HANG_MISSION 2), then WIN_ShipComp () (0x257D8)"),
+    ('fintrain', 0x25951, 0, 0x52, "WIN_MainLoop: the training finished: OBJS_Init (), plr.sweapon = EMPTY, plr.fintrain = TRUE, plr.score, OBJS_Add (S_FORWARD_GUNS), OBJS_Add (S_ENERGY) ..."),
+    ('setdiff', 0x25A18, -0x0E, 0x17, "WIN_MainLoop: plr.diff [cur_game]++, RAP_SetPlayerDiff () (cur_diff, curplr_diff from plr.diff [cur_game])"),
+    ('getnext', 0x246BF, -0x63, 0x6C, "WIN_Register's end: plr.score = 10000, godmode's extras (OBJS_Add), OBJS_GetNext () (the special weapon picked)"),
 ]
 
 # name, anchor, offset of the operand from the anchor's place, what the address is
@@ -89,6 +95,9 @@ DATA = [
     ('shads', 'shadow_add', 0x172DB - 0x172BF + 1, "shads [MAX_SHADOWS]: the air shadows (item, x, y: 12 bytes each)"),
     ('o_engine', 'draw_flames', 0x116EA - 0x116B9 + 2, "o_engine [8]: how far each engine's flame is from the ship's middle at each bank"),
     ('palette', 'flame_shades', 0x19798 - 0x19760 + 1, "palette: the pointer to the game's palette (768 bytes, 0..63 each)"),
+    ('ingameflag', 'hangar_call', 0x25767 - 0x25794 + 2, "ingameflag: a pilot is flying (the main menu offers Return)"),
+    ('plr_sweapon', 'fintrain', 0x25956 - 0x25951 + 2, "plr.sweapon: the pilot (PLAYEROBJ, 88 bytes) is 40 bytes before it: name [20], callsign [12], id_pic, score, sweapon, ..., diff [4] at +64, trainflag +80, fintrain +84"),
+    ('plr_diff', 'setdiff', 0x25A12 - 0x25A18 + 2, "plr.diff [4]: the pilot's difficulty in each sector"),
 ]
 
 

@@ -1,13 +1,18 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <chrono>
 #include "dosbox.h"
+#include "wc_fprof.h"
 #include "cpu.h"
 #include "pic.h"
 #include "wcnet_perf.h"
 #include "wcnet_log.h"
 #include "wcnet_memory.h"
 #include "wcnet_game.h"
+
+/* (rvgx.cpp's: the planet's views since the last ask; weak, for a build without the card) */
+bool RVGX_PlanetStats(double *ms, double *px) __attribute__((weak));
 #include "wcnet_vm.h"
 
 namespace wc {
@@ -26,6 +31,7 @@ double perf_now_ms() {
 
 void perf_wait(double ms) {
     g_wait += ms;
+    if (wc_fprof_on) wc_fprof_ms[FP_NET] += ms;
 }
 
 void perf_idle_wait(double emulatedMs) {
@@ -155,7 +161,12 @@ bool pace_frame(bool wait) {
 // ---------------------------------------------------------------------------
 // Measuring
 
+// Flight frames since the program started (the page's wall-clock meter counts them against its own clock).
+static double g_flightFrames = 0;
+double perf_flight_frames() { return g_flightFrames; }
+
 void perf_frame() {
+    g_flightFrames++;
     static double interval = -1;
     static bool log = false;
     if (interval < 0) {
@@ -213,9 +224,14 @@ void perf_frame() {
         }
     }
     if (log) {
-        char age[64] = "";
+        char age[128] = "";
         if (g_ages) {
             snprintf(age, sizeof(age), ", positions %.0f ms old (worst %.0f)", g_last.posAgeMs, g_last.posAgeWorstMs);
+        }
+        double pms, ppx;
+        if (RVGX_PlanetStats && RVGX_PlanetStats(&pms, &ppx)) {
+            const size_t n = strlen(age);
+            snprintf(age + n, sizeof(age) - n, ", the planet's views %.1f ms at %.1f px", pms, ppx);
         }
         wclog(0, "perf: %.1f fps, worst frame %.0f ms, load %.0f%%, emulator at %.0f%% of real time, "
                  "%.1f ms/frame waiting for the network, %d cycles, %d ships, %d other entities%s",

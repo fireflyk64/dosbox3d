@@ -122,6 +122,10 @@ struct Report {
 };
 
 struct Push { int x, y, dir, area; };
+// Another machine's words bounded by what the game has: a wall pushed is a tile of the 64 x 64 map, moved one of four
+// ways, once (so the level's list has at most one for each tile); its texts are shown and logged clean.
+enum { kMaxPushes = 64 * 64, kNoteMost = 160 };
+inline bool push_ok(int x, int y, int dir) { return x >= 0 && x < 64 && y >= 0 && y < 64 && dir >= 0 && dir <= 3; }
 
 WolfNet *g_net = NULL;
 double g_nextTryMs = 0, g_pollAt = -1e9, g_helloAt = -1e9, g_stateAt = -1e9, g_roomSaidAt = -1e9;
@@ -428,6 +432,7 @@ void host_event(int seat, int kind, int a, int b, int c, int d, Bit32u serial) {
         break;
     case EV_PUSH: {
         if (seat != 0) {
+            if (!push_ok(a, b, c) || g_pushes.size() >= kMaxPushes) return;
             for (size_t i = 0; i < g_pushes.size(); i++) {
                 if (g_pushes[i].x == a && g_pushes[i].y == b) return;
             }
@@ -439,6 +444,7 @@ void host_event(int seat, int kind, int a, int b, int c, int d, Bit32u serial) {
         break;
     }
     case EV_KEY:
+        a &= 0xF;       // (the game's four keys)
         if (seat != 0 && (g_keys | a) == g_keys) return;
         g_keys |= a;
         host_send_all(make_event(EV_KEY, seat, a, 0, 0, 0, g_room.serial), seat);
@@ -516,7 +522,7 @@ void client_event(int kind, int seat, int a, int b, int c, int d) {
     switch (kind) {
     case EV_OWNER: {
         if (a < 0 || a >= kWolfMaxActors) return;
-        const int owner = b - 1;
+        const int owner = b >= 1 && b <= kWolfMaxPlayers ? b - 1 : -1;    // (a seat, or nobody's)
         const bool pending = g_pending[a];
         g_pending[a] = false;
         g_owner[a] = owner;
@@ -558,8 +564,10 @@ void client_event(int kind, int seat, int a, int b, int c, int d) {
         }
         break;
     case EV_PUSH: {
+        if (!push_ok(a, b, c)) return;
         bool had = false;
         for (size_t i = 0; i < g_pushes.size(); i++) had = had || (g_pushes[i].x == a && g_pushes[i].y == b);
+        if (!had && g_pushes.size() >= kMaxPushes) return;
         if (!had) {
             Push p = { a, b, c, d };
             g_pushes.push_back(p);
@@ -571,6 +579,7 @@ void client_event(int kind, int seat, int a, int b, int c, int d) {
         break;
     }
     case EV_KEY:
+        a &= 0xF;
         g_keys |= a;
         if (g_synced) {
             g_keysWas |= a;
@@ -665,14 +674,14 @@ void handle(Peer *p, NetworkMessage &msg) {
             if (!p->hello) {
                 if (p->seat <= 0) p->seat = free_seat();
                 if (p->seat <= 0 || p->seat >= kWolfMaxPlayers) {
-                    wclog(1, "Wolfenstein 3-D: %s came in with no seat left: turned away", h.callsign().c_str());
+                    wclog(1, "Wolfenstein 3-D: %s came in with no seat left: turned away", wc_shown_text(h.callsign(), kWcCallsignMost).c_str());
                     p->conn.close();
                     return;
                 }
                 p->hello = true;
-                p->callsign = h.callsign();
-                p->build = h.build();
-                wclog(1, "Wolfenstein 3-D: %s is in the room (seat %d)", h.callsign().c_str(), p->seat);
+                p->callsign = wc_shown_text(h.callsign(), kWcCallsignMost);
+                p->build = wc_shown_text(h.build(), kNoteMost);
+                wclog(1, "Wolfenstein 3-D: %s is in the room (seat %d)", p->callsign.c_str(), p->seat);
                 if (!wolf_build().empty() && !p->build.empty() && p->build != wolf_build()) {
                     refuse(p, "Not the same Wolfenstein 3-D as " + g_net->callsign + "'s (another version of the program)");
                     return;
@@ -692,11 +701,12 @@ void handle(Peer *p, NetworkMessage &msg) {
             p->inPlay = h.in_play();
         } else {
             p->hello = true;
-            p->callsign = h.callsign();
+            p->callsign = wc_shown_text(h.callsign(), kWcCallsignMost);
             p->heardAt = now;
-            if (h.has_seat()) g_net->self = (int)h.seat();
-            if (h.has_note() && !h.note().empty() && g_hostNote != h.note()) {
-                g_hostNote = h.note();
+            if (h.has_seat() && h.seat() >= 1 && h.seat() < (Bit32u)kWolfMaxPlayers) g_net->self = (int)h.seat();
+            const std::string note = wc_shown_text(h.note(), kNoteMost);
+            if (h.has_note() && !note.empty() && g_hostNote != note) {
+                g_hostNote = note;
                 g_alone = true;
                 wolf_notice(g_hostNote + ": playing alone", 9000);
             }
@@ -719,9 +729,10 @@ void handle(Peer *p, NetworkMessage &msg) {
             const int s = (int)r.player(k).seat();
             if (s < 0 || s >= kWolfMaxPlayers) continue;
             seen[s] = true;
-            if (!g_players[s].known && s != g_net->self && g_synced) wolf_notice(r.player(k).callsign() + " has joined");
+            const std::string callsign = wc_shown_text(r.player(k).callsign(), kWcCallsignMost);
+            if (!g_players[s].known && s != g_net->self && g_synced) wolf_notice(callsign + " has joined");
             g_players[s].known = true;
-            g_players[s].callsign = r.player(k).callsign();
+            g_players[s].callsign = callsign;
             if (s == 0 || !r.player(k).in_play()) g_players[s].inPlay = r.player(k).in_play() && g_players[s].inPlay;
         }
         for (int s = 0; s < kWolfMaxPlayers; s++) {
@@ -915,13 +926,13 @@ void take_snapshot(bool quiet) {
     }
     for (int k = 0; k + 1 < g_snap.owner_size(); k += 2) {
         const int i = (int)g_snap.owner(k);
-        if (i >= 0 && i < kWolfMaxActors) g_owner[i] = (int)g_snap.owner(k + 1);
+        if (i >= 0 && i < kWolfMaxActors && g_snap.owner(k + 1) < (Bit32u)kWolfMaxPlayers) g_owner[i] = (int)g_snap.owner(k + 1);
     }
     for (int k = 0; k + 3 < g_snap.push_size(); k += 4) {
         Push p = { (int)g_snap.push(k), (int)g_snap.push(k + 1), (int)g_snap.push(k + 2), (int)g_snap.push(k + 3) - 1 };
-        g_pushes.push_back(p);
+        if (push_ok(p.x, p.y, p.dir) && g_pushes.size() < kMaxPushes) g_pushes.push_back(p);
     }
-    g_keys = (int)g_snap.keys();
+    g_keys = (int)g_snap.keys() & 0xF;
     apply_story(quiet);
     for (int k = 0; k < g_snap.door_size(); k++) {
         const int d = (int)g_snap.door(k);

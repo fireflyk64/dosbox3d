@@ -48,6 +48,10 @@ enum { CALM, FIGHT, HOME, ROCKS, PANIC, DEAD };
 #define STAY_KM 6000L                   /* and one this near keeps it going */
 #define GONE_KM 12000L                  /* a ship dying this near was splashed, or lost (farther: not heard of) */
 #define CALM_AFTER (12 * 240UL)         /* the music clock's ticks with none within STAY_KM before it is over */
+#define CRUISE_STEP 5UL                 /* the cruise songs a mission flown moves the run's first on: no factor in common
+                                           with their count (twelve since 2026-11-17: three would have started only a
+                                           third of them), so every one in turn (score_start) */
+#define HOME_EVERY 3                    /* the way home's song every this many songs (home_next) */
 
 typedef struct {
     int mood, panic;                    /* and how bad the panic (0..2) */
@@ -58,6 +62,7 @@ typedef struct {
     unsigned char begun;                /* the cycles have their start this run (score_start) */
     int queued;                         /* the follow-on asked for (music_then), -1 none */
     unsigned char victory;
+    unsigned char home_n;               /* the way home's chain: songs since its own song (home_next) */
     unsigned char step;                 /* the test's (/scoretest) */
     unsigned long t0;
     const RvMission __far *m;           /* its fields */
@@ -99,8 +104,14 @@ static int in_field(void)
 /* the next of the cruise songs (0) or the battles' (1), the list not moved on */
 static int next_of(int list)
 {
-    return list ? RV_MUSIC_BATTLE1 + g_sc.next[1] % 3
+    return list ? RV_MUSIC_BATTLE1 + g_sc.next[1] % (RV_MUSIC_ROCKS - RV_MUSIC_BATTLE1)
                 : RV_MUSIC_CRUISE1 + g_sc.next[0] % (RV_MUSIC_HOMEWARD - RV_MUSIC_CRUISE1);
+}
+
+/* the way home's song, won or lost */
+static int home_cue(void)
+{
+    return victoryPoints ? RV_MUSIC_HOMEWARD : RV_MUSIC_HOMELOSS;
 }
 
 /* the mood's song: the next of its list (the panic's is its level's) */
@@ -114,21 +125,40 @@ static int song_for(int mood)
         return cue;
     }
     case HOME:
-        return victoryPoints ? RV_MUSIC_HOMEWARD : RV_MUSIC_HOMELOSS;
-    case ROCKS:
-        return RV_MUSIC_ROCKS;
-    case PANIC:
-        return RV_MUSIC_PANIC1 + g_sc.panic;
+        return home_cue();
+    case ROCKS:                         /* (the rock fields' two, and the first two panics' two, by the dice: the user's
+                                           review, 2026-11-17, "one more asteroid tune", "one more of this level of
+                                           panic to randomly select", "another systems failing one") */
+        return music_pick(2) ? RV_MUSIC_ROCKS2 : RV_MUSIC_ROCKS;
+    case PANIC:                         /* (one of its level's two by the dice; then each pass the other: panic_other) */
+        return music_pick(2) ? RV_MUSIC_PANIC1B + g_sc.panic : RV_MUSIC_PANIC1 + g_sc.panic;
     }
     return RV_MUSIC_TRAGEDY;
+}
+
+/* the panic's other song at its level (the user, 2026-11-17, of Abandon Ship: "we probably need a similar variant for
+ * this one so players arent stuck in this song forever"): a panic stays, the hull not mending in flight, and the
+ * third's one song went round and round; now each pass of one, the other follows on, from its loop (follow) */
+static int panic_other(int cue)
+{
+    return cue >= RV_MUSIC_PANIC1B ? cue - (RV_MUSIC_PANIC1B - RV_MUSIC_PANIC1) : cue + (RV_MUSIC_PANIC1B - RV_MUSIC_PANIC1);
+}
+
+/* the way home's next follow-on (the user, 2026-11-17, of Homeward: "This piece gets old very fast. We may need the
+ * game to go back to the normal music after playing this once and only cycling through this ... every 3rd song"): its
+ * own song once, then two of the cruise's in their turn, then its own again */
+static int home_next(void)
+{
+    return (g_sc.home_n + 1) % HOME_EVERY == 0 ? home_cue() : next_of(0);
 }
 
 static void play(int mood)
 {
     static const int fade[] = { 2500, 700, 2000, 1500, 300, 200 };
     int was = g_sc.mood;
-    if (g_sc.queued >= 0 && (was == CALM || was == FIGHT))
+    if (g_sc.queued >= 0 && (was == CALM || was == FIGHT || (was == HOME && g_sc.queued != home_cue())))
         g_sc.next[was == FIGHT]--;      /* (a follow-on asked for and never heard stays the next of its list) */
+    g_sc.home_n = 0;
     g_sc.mood = mood;
     g_sc.cue = song_for(mood);
     g_sc.queued = -1;                   /* (a cue clears the follow-on) */
@@ -159,13 +189,18 @@ static void follow(int mood)
     }
     if (now != g_sc.cue || music_then_cue() >= 0)
         return;
-    next = g_sc.queued >= 0 ? g_sc.queued : next_of(mood == FIGHT);   /* (asked for, gone with a sting's ring: again) */
-    if (mood == CALM)
+    next = g_sc.queued >= 0 ? g_sc.queued : mood == HOME ? home_next() : mood == PANIC ? panic_other(g_sc.cue)
+         : next_of(mood == FIGHT);      /* (asked for, gone with a sting's ring: again) */
+    if (mood != FIGHT)
         took = music_then(next, -1, 0);
     else
         took = music_then(next, music_sects(next) ? (int)(r % music_sects(next)) : -1, 1 + (int)(r / 7 % 2));
-    if (took && g_sc.queued < 0)
-        g_sc.next[mood == FIGHT]++;
+    if (took && g_sc.queued < 0 && mood != PANIC) {
+        if (mood == HOME)
+            g_sc.home_n = (unsigned char)((g_sc.home_n + 1) % HOME_EVERY);
+        if (mood != HOME || next != home_cue())
+            g_sc.next[mood == FIGHT]++;
+    }
     if (took)
         g_sc.queued = next;
 }
@@ -174,7 +209,8 @@ static void follow(int mood)
 /* the test (/scoretest): calm, a rock field, a fight, the next battle chained on, a victory and a tragedy over it,
  * the three panics, the way home won and lost, dead.  /scoretest 2, the remixes: calm long enough for the next
  * cruise song to follow on, a fight long enough for the battles' blocks to be cut together, the way home.
- * /scoretest 3, the cycle's end: calm only, from Waypoint, Starwake after it, then Outbound */
+ * /scoretest 3, the cycle's end: calm only, from Nightside, Starfall after it, then Outbound.  /scoretest 4, the third
+ * panic for minutes: Abandon Ship and its sibling in turn */
 static void test_tick(unsigned long now)
 {
     static const unsigned char __far at1[] = { 8, 14, 22, 30, 38, 52, 60, 68, 78, 88, 98 };
@@ -183,6 +219,14 @@ static void test_tick(unsigned long now)
     unsigned steps = g_score_test == 2 ? sizeof at2 : sizeof at1;
     if (g_score_test == 3) {
         follow(CALM);
+        return;
+    }
+    if (g_score_test == 4) {            /* (the third panic, long: its two songs in turn) */
+        if (g_sc.mood != PANIC) {
+            g_sc.panic = 2;
+            play(PANIC);
+        } else
+            follow(PANIC);
         return;
     }
     if (g_score_test == 2 && (g_sc.mood == CALM || g_sc.mood == FIGHT))
@@ -220,17 +264,23 @@ void score_start(const RvMission __far *m)
         g_sc.dying[s] = 0;
     /* the run's first flight starts each cycle where the campaign has got to (the user, 2026-11-08: "it seems the game
      * favors some songs over others. I feel we need that variety": each run began them at their first, so a session of
-     * a mission or two heard Waypoint and its follow-on, and Battle 1, again and again).  Three cruise songs on a mission
-     * flown (three and eight have no factor in common: every one in turn), the campaign's seed for the rest; the order
-     * itself stays, as the songs follow each other in key */
+     * a mission or two heard Waypoint and its follow-on, and Battle 1, again and again).  CRUISE_STEP cruise songs on a
+     * mission flown (no factor in common with their count: every one in turn), the campaign's seed for the rest; the
+     * order itself stays, as the songs follow each other in key */
     if (!g_sc.begun) {
         g_sc.begun = 1;
-        g_sc.next[0] = (unsigned char)((g_camp.seed + 3UL * g_camp.flown) % (RV_MUSIC_HOMEWARD - RV_MUSIC_CRUISE1));
-        g_sc.next[1] = (unsigned char)((g_camp.seed / 8 + g_camp.flown) % 3);
+        g_sc.next[0] = (unsigned char)((g_camp.seed + CRUISE_STEP * g_camp.flown) % (RV_MUSIC_HOMEWARD - RV_MUSIC_CRUISE1));
+        g_sc.next[1] = (unsigned char)((g_camp.seed / 8 + g_camp.flown) % (RV_MUSIC_ROCKS - RV_MUSIC_BATTLE1));
+        /* (the splashes' stings likewise (the user, 2026-11-17: "every time I get the victory tune it always plays the
+         * *same* default song"): they went round from the first at every start of the game, so a session of a kill or
+         * two heard Splash One every time; now from where the clock has got to.  The music only watches the game: no
+         * machine's world depends on which sting it plays) */
+        g_sc.victory = (unsigned char)music_pick(RV_MUSIC_TRAGEDY - RV_MUSIC_VICTORY1);
     }
 #ifdef RV_TESTS
     if (g_score_test == 3)
-        g_sc.next[0] = RV_MUSIC_CRUISE7 - RV_MUSIC_CRUISE1;     /* (the test of the cycle's end) */
+        g_sc.next[0] = RV_MUSIC_HOMEWARD - 2 - RV_MUSIC_CRUISE1;    /* (the test of the cycle's end: the last two, then
+                                                                   Outbound) */
 #endif
     play(CALM);
 }
@@ -238,7 +288,7 @@ void score_start(const RvMission __far *m)
 void score_tick(int landing)
 {
     unsigned long now = clock240();
-    int s, nearby = 0, staying = 0, mood = g_sc.mood, splashed = 0, lost = 0;
+    int s, nearby = 0, staying = 0, mood = g_sc.mood, splashed = 0, lost = 0, caplost = 0;
 #ifdef RV_TESTS
     if (g_score_test) {
         test_tick(now);
@@ -250,7 +300,7 @@ void score_tick(int landing)
     for (s = 1; s <= RV_MAX_SHIP_SLOT; s++) {
         int ship = is_ship(s), side = ship ? commAnimInfo[s] : -1;
         long km = ship ? km_to(s) : 0;
-        if (ship && side == 1) {
+        if (ship && side >= 1) {         /* (the Aera, and the Rlaan where they are in the fight) */
             if (km < NEAR_KM)
                 nearby++;
             if (km < STAY_KM)
@@ -261,6 +311,8 @@ void score_tick(int landing)
             if (dying && !g_sc.dying[s] && km < GONE_KM) {   /* (begun to die this frame, near) */
                 if (side == 1)
                     splashed++;
+                else if (side == 0 && maybeEntityType[s] == 0xD)
+                    caplost++;          /* (a capital ship of ours: the carrier's loss, the user's, 2026-11-17) */
                 else if (side == 0)
                     lost++;
             }
@@ -280,7 +332,8 @@ void score_tick(int landing)
         if (mood != PANIC || level > g_sc.panic) {
             g_sc.panic = level;
             play(PANIC);
-        }
+        } else
+            follow(PANIC);              /* (its two songs in turn) */
         return;                         /* (a panic stays: the hull does not mend in flight) */
     }
     if (nearby || (mood == FIGHT && now - g_sc.quiet_at < CALM_AFTER))
@@ -293,16 +346,20 @@ void score_tick(int landing)
         mood = CALM;
     if (mood != g_sc.mood)
         play(mood);
-    else if (mood == CALM || mood == FIGHT)
+    else if (mood == CALM || mood == FIGHT || mood == HOME)
         follow(mood);
-    /* the stings over it all */
-    if (lost) {
+    /* the stings over it all (the user, 2026-11-17: "We should play carrier lost whenever any capital vessel is lost") */
+    if (caplost) {
+        static const char __far s_caplost[] = "score: a capital ship of ours lost: the carrier's sting";
+        rv_notef(s_caplost);
+        music_sting(music_pick(2) ? RV_MUSIC_CAPLOST2 : RV_MUSIC_CAPLOST);
+    } else if (lost) {
         static const char __far s_lost[] = "score: a friend lost: the tragic sting";
         rv_notef(s_lost);
         music_sting(RV_MUSIC_TRAGEDY);
     } else if (splashed) {
         static const char __far s_splash[] = "score: %d splashed: a victory sting";
         rv_notef(s_splash, splashed);
-        music_sting(RV_MUSIC_VICTORY1 + g_sc.victory++ % 3);
+        music_sting(RV_MUSIC_VICTORY1 + g_sc.victory++ % (RV_MUSIC_TRAGEDY - RV_MUSIC_VICTORY1));
     }
 }

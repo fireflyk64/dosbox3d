@@ -12,6 +12,7 @@
 #include "wcnet_code.h"
 #include "wcnet_game.h"
 #include "wcnet_log.h"
+#include "wc_net.h"
 #include "cpu.h"
 #include "regs.h"
 
@@ -23,6 +24,7 @@ namespace wc {
 // The named pilot (dseg:D1A2: 3 is Iceman) the leader's ship wears on a
 // wingman's machine: see "The leader on a wingman's machine" below.
 enum { kLeaderFace = 3 };
+
 
 // Soft rocks (RocksMode): what a rock does to a player's own ship.
 enum { kSoftRockDivisor = 16, kSoftRockMost = 80 };
@@ -54,10 +56,24 @@ static bool g_applyingReport = false;
 
 static bool g_cinematic = false;  // the autopilot's fly-by is being replayed (see AutopilotJob)
 
+// Wing Commander 1, a client replaying a hit that carries its result (Damage.result): an explosion inside it is the
+// server's to send (Despawn.destroyed), not this machine's own roll's.
+static bool g_holdExplosions = false;
+
+// Wing Commander 1, the server: the hits whose outcome goes out with them (Damage.result), innermost last.  Each is
+// completed when its do_damage returns, recognized by the return address and stack pointer of its entry.
+struct HitUnderWay {
+    Bit16u retIp, retSp, ss;
+    int slot;
+    Bit64u ticket;  // its event (Session::outgoing_event)
+};
+static std::vector<HitUnderWay> g_hits;
+
 void reset_pending_fires() {
     g_cinematic = false;  // (a mission that ended inside a fly-by)
     g_pendingFires.clear();
     g_predictedMissiles = 0;
+    g_hits.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -150,9 +166,48 @@ static Bit16u gun_table(int ship) {
     return (Bit16u)(ds::gunTable + g_params.gunsSize * ship);
 }
 
+// How many guns a ship's table holds after its count byte (WC1: 10 of 5 bytes, WC2: 16 of 10).
+static int guns_in_table() {
+    return (g_params.gunsSize - 1) / g_params.gunSize;
+}
+
+// (the gun's number is compared, not multiplied: a shot's comes off the wire, any 32 bits of it, and the product of a
+// large one wrapped round to pass -- the record then went anywhere in the game's data)
 static bool gun_in_table(int ship, int gun) {
-    return ds::known(ds::gunTable) && ship >= 0 && ship <= kMaxShipSlot && gun >= 0 &&
-           1 + g_params.gunSize * (gun + 1) <= g_params.gunsSize;
+    return ds::known(ds::gunTable) && ship >= 0 && ship <= kMaxShipSlot && gun >= 0 && gun < guns_in_table();
+}
+
+// A shot off the wire, before the game fires it: its shooter is a ship (a missile's shot is owned by the missile, and
+// should it take the slot of the missile's own shooter, each owns the other: the game's walk up the owners goes round
+// for ever), the gun is one of the table's and of the count the shot brings, which may be below the ship's own count
+// but not above it (the AI fires every gun under the count, and past the ship's own the records are empty: type 0, a
+// ship, made where a bolt goes), and in Wing Commander 1 its record names a weapon (types 24 to 33: the guns, the
+// turret, the missiles, the mine -- the game makes an object of that type) at one of the game's 56 hardpoints (it
+// indexes their offsets with the word).
+static bool remote_fire_valid(const WeaponFire &fire, int ship) {
+    if (!is_ship_slot(ship) || (entity_type(ship) != ET_SHIP && entity_type(ship) != ET_CAPSHIP) ||
+        fire.gun_id() >= (Bit32u)guns_in_table()) {
+        return false;
+    }
+    if (!fire.has_gun()) {
+        return !ds::known(ds::gunTable) || fire.gun_id() < rd8(gun_table(ship));
+    }
+    if ((int)fire.gun().size() != g_params.gunSize) {
+        return false;
+    }
+    if (fire.has_guns() && (fire.guns() > (Bit32u)guns_in_table() || fire.gun_id() >= fire.guns() ||
+                            (ds::known(ds::gunTable) && fire.guns() > rd8(gun_table(ship))))) {
+        return false;
+    }
+    if (is_wc1()) {
+        enum { kFirstWeapon = 24, kLastWeapon = 33, kHardpoints = 56 };
+        const std::string &g = fire.gun();
+        const int type = (Bit8u)g[0] | ((Bit8u)g[1] << 8), hardpoint = (Bit8u)g[2] | ((Bit8u)g[3] << 8);
+        if (type < kFirstWeapon || type > kLastWeapon || hardpoint >= kHardpoints) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static void capture_gun(WeaponFire *fire, int ship, int gun) {
@@ -209,6 +264,11 @@ public:
             }
             return false;
         }
+        if (remote && !remote_fire_valid(fire_, localShip_)) {
+            wclog(1, "fire: dropped a shot of slot %d (net %d): gun %u of %u", localShip_, fire_.shooter(), fire_.gun_id(),
+                  fire_.guns());
+            return false;
+        }
         before_.take();
         started_ = true;
         if (remote) {
@@ -249,6 +309,10 @@ public:
             pf.spawnedSlot = spawned;
             if (spawned != -1 && entity_type(spawned) == ET_MISSILE && spawned < 32) {
                 g_predictedMissiles |= 1u << spawned;
+            }
+            // (each waits for the host's echo; a host that sends none leaves them, and the oldest go)
+            if (g_pendingFires.size() >= 4096) {
+                g_pendingFires.pop_front();
             }
             g_pendingFires.push_back(pf);
             Event ev;
@@ -309,7 +373,8 @@ public:
         if (dam_.has_shooter()) {
             // (a replayed hit, or a wingman's own gun hit it reported)
             int shooterLocal = NetworkShipId::from_net(dam_.shooter()).to_local();
-            if (shooterLocal != kInvalidSlot) {
+            // (a shooter that has gone since, or was never there, leaves the hit without one)
+            if (shooterLocal != kInvalidSlot && slot_in_use(shooterLocal)) {
                 // The game plays hit sounds/effects only when the source is a
                 // bolt, so hand it one of the shooter's bolts when we have one.
                 int bolt = find_bolt_of(shooterLocal);
@@ -326,6 +391,10 @@ public:
         if (mode_ == REPLAY && dam_.has_seed()) {
             seed_rng(dam_.seed());
         }
+        dstLocal_ = dstLocal;
+        if (mode_ == REPLAY && dam_.has_result() && is_wc1()) {
+            g_holdExplosions = true;
+        }
         if (mode_ == REPORTED) {
             wclog(2, "reported damage to %d qty %d", dstLocal, dam_.quantity());
             g_applyingReport = true;
@@ -341,6 +410,14 @@ public:
         return true;
     }
     virtual void finish() {
+        if (mode_ == REPLAY && g_holdExplosions) {
+            g_holdExplosions = false;
+            ShipHealthState h;
+            if (slot_in_use(dstLocal_) && parse_health(dam_.result(), &h)) {
+                write_health(dstLocal_, h);
+                wclog(3, "hit result written into slot %d", dstLocal_);
+            }
+        }
         if (mode_ != REPORTED || !g_applyingReport) {
             return;
         }
@@ -357,6 +434,9 @@ public:
             Despawn *d = ev.mutable_despawn();
             d->set_ship_id(NetworkShipId::from_local(slot).to_net());
             d->set_explode(1);
+            if (is_wc1()) {
+                d->set_destroyed(true);
+            }
             g_session->queue_outgoing_event(ev);
         }
     }
@@ -365,8 +445,16 @@ public:
 private:
     Mode mode_;
     Damage dam_;
+    int dstLocal_ = kInvalidSlot;
     DoomedSnapshot before_;
 };
+
+// The mission ships and nav points a spawn may name: Wing Commander 1 keeps 48 mission ships and 20 nav points, Wing
+// Commander II 64 and 10, and its spawns may name no nav point (0xffff).
+static bool spawn_in_range(const Spawn &spawn) {
+    const Bit32u ships = is_wc2() ? 64 : 48, navs = is_wc2() ? 10 : 20;
+    return spawn.mission_ship_id() < ships && (spawn.situation_id() < navs || (is_wc2() && spawn.situation_id() == 0xffff));
+}
 
 class SpawnJob : public VmJob {
 public:
@@ -377,6 +465,11 @@ public:
     virtual bool start() {
         if (!spawn_.has_mission_ship_id() || !spawn_.has_situation_id()) {
             wclog(0, "invalid spawn event");
+            return false;
+        }
+        // (a server's spawn off the wire: the game indexes its mission ships and its nav points with these)
+        if (mode_ == REPLAY && !spawn_in_range(spawn_)) {
+            wclog(1, "dropped the spawn of mission ship %u at nav point %u", spawn_.mission_ship_id(), spawn_.situation_id());
             return false;
         }
         if (mode_ == REPLAY && spawn_.has_seed()) {
@@ -435,7 +528,8 @@ public:
             *ev.mutable_spawn() = spawn_;
             g_session->queue_outgoing_event(ev);
             g_session->on_spawned(spawn_);
-        } else if (spawn_.has_ship_id() && g_entityMap && slot != kInvalidSlot) {
+        } else if (spawn_.has_ship_id() && g_entityMap && is_ship_slot(slot) && slot != kPlayerSlot) {
+            // (a ship's slot only: what the game returns for anything else is no slot, and the pilot byte is written by it)
             g_entityMap->record_spawn(spawn_.ship_id(), slot);
             forget_predicted_missile(slot);
             // The mission setup gives a ship its pilot (dseg:D1A2) after the
@@ -445,7 +539,8 @@ public:
             // talk-to-wingman menu indexes by it, so it must be one of the
             // eight named pilots (0-7) for the body that stands in for the
             // host; 8, the player's own value, shows "(null)".
-            int pilot = spawn_.has_pilot() ? (int)spawn_.pilot() : -1;
+            // (the wire's pilot is one the game has, or the ship keeps what the spawn gave it)
+            int pilot = spawn_.has_pilot() && pilot_byte_valid(spawn_.pilot()) ? (int)spawn_.pilot() : -1;
             if ((int)spawn_.ship_id() == g_entityMap->own_ship()) {
                 wclog(2, "net %d is us (slot 0); slot %d becomes the server player's ship", spawn_.ship_id(), slot);
                 const char *env = getenv("WCHOSTPILOT");  // 0-7: another named pilot for the host
@@ -480,8 +575,8 @@ private:
 class DespawnJob : public VmJob {
 public:
     enum Mode { BROADCAST, REPLAY, WINGMAN_LOST };
-    DespawnJob(Mode mode, const Despawn &d, int localShip, int localSrc)
-        : mode_(mode), d_(d), localShip_(localShip), localSrc_(localSrc) {}
+    DespawnJob(Mode mode, const Despawn &d, int localShip, int localSrc, int rolls = 0)
+        : mode_(mode), d_(d), localShip_(localShip), localSrc_(localSrc), rolls_(rolls) {}
     virtual bool start() {
         if (localShip_ == kInvalidSlot || !slot_in_use(localShip_)) {
             wclog(2, "despawn: slot %d already free", localShip_);
@@ -491,6 +586,10 @@ public:
             return false;
         }
         bool explode = d_.has_explode() && d_.explode();
+        if (mode_ == REPLAY && explode && d_.has_destroyed() && !d_.destroyed() && is_wc1()) {
+            wclog(2, "slot %d was not destroyed on the server: left as it is", localShip_);
+            return false;
+        }
         wclog(2, "despawn slot %d explode=%d", localShip_, (int)explode);
         if (explode) {
             call_of(code::delayedDespawn).arg((Bit16u)localSrc_).arg((Bit16u)localShip_).invoke();
@@ -506,6 +605,27 @@ public:
             return;  // nothing was there; nobody needs to hear about it
         }
         bool explode = d_.has_explode() && d_.explode();
+        if (explode && is_wc1() && !(reg_eax & 0xffff)) {
+            // delayedDespawn rolls before it destroys a named pilot's ship (half of them survive, and an ace may
+            // escape), and returns 0 when the ship lives on.
+            if (mode_ == BROADCAST) {
+                wclog(2, "slot %d survived", localShip_);
+                return;  // nothing happened that anyone needs to hear of
+            }
+            if (mode_ == REPLAY && d_.has_destroyed() && d_.destroyed() && slot_in_use(localShip_) &&
+                !DoomedSnapshot::is_doomed(localShip_)) {
+                // The server's ship was destroyed: the roll here is not the server's.
+                if (rolls_ < kMostRolls) {
+                    g_trampoline.enqueue_front(new DespawnJob(mode_, d_, localShip_, localSrc_, rolls_ + 1));
+                } else {
+                    wclog(0, "slot %d would not be destroyed", localShip_);
+                }
+                return;
+            }
+        }
+        if (explode && is_wc1() && mode_ == BROADCAST) {
+            d_.set_destroyed(true);
+        }
         if ((mode_ == BROADCAST || mode_ == WINGMAN_LOST) && g_session) {
             Event ev;
             *ev.mutable_despawn() = d_;
@@ -520,9 +640,11 @@ public:
     virtual const char *describe() const { return "despawn"; }
 
 private:
+    enum { kMostRolls = 24 };
     Mode mode_;
     Despawn d_;
     int localShip_, localSrc_;
+    int rolls_;  // a replay's calls so far that left alive a ship the server destroyed
     bool started_ = false;
 };
 
@@ -588,6 +710,18 @@ public:
         bool finish = ape_.has_finish_camera() && ape_.finish_camera();
         wclog(2, "replay autopilot %s (%d, %d, %d)", finish ? "finish" : "camera",
               ape_.cam_ship_type(), ape_.cam_mode(), ape_.duration());
+        // (the camera's view, the slot it looks from and the frames it runs are the game's arguments: Wing Commander 1's
+        // autopilot asks for view 12, its fly-by, and the others read tables a mission may not have; the game's own
+        // fly-by is 120 frames)
+        enum { kFlybyView = 12, kMostFrames = 240 };
+        if (!finish && (ape_.cam_mode() >= (Bit32u)g_params.slots || (is_wc1() && (ape_.cam_ship_type() != kFlybyView || !slot_in_use((int)ape_.cam_mode()))) ||
+                        ape_.cam_ship_type() > 0xff)) {
+            wclog(1, "dropped a fly-by: view %u of slot %u", ape_.cam_ship_type(), ape_.cam_mode());
+            return false;
+        }
+        if (ape_.duration() > kMostFrames) {
+            ape_.set_duration(kMostFrames);
+        }
         g_cinematic = true;
         call_of(code::autoAnimation)
             .arg((Bit16u)ape_.cam_ship_type()).arg((Bit16u)ape_.cam_mode()).arg((Bit16u)ape_.duration())
@@ -652,7 +786,15 @@ void leader_name_tick() {
     if (!s || !s->is_client() || !g_entityMap || (frames++ % 20) != 0 || !g_entityMap->is_mapped(0)) {
         return;
     }
-    std::string want = leader_callsign();
+    // (printable, and no '$': the game's comm lines expand $C, $N and the like in what they print, this name too)
+    std::string want;
+    const std::string callsign = leader_callsign();
+    for (size_t i = 0; i < callsign.size(); i++) {
+        const unsigned char c = (unsigned char)callsign[i];
+        if (c >= 0x20 && c < 0x7f && c != '$') {
+            want.push_back((char)c);
+        }
+    }
     int slot = g_entityMap->net_to_local(0);
     if (want.empty() || slot <= 0 || slot > kMaxShipSlot || !slot_in_use(slot)) {
         return;
@@ -715,7 +857,8 @@ public:
     virtual bool start() {
         g_chatLine = true;  // (this call of the comm display is ours: on_comm_message_entry)
         int local = NetworkShipId::from_net(netShip_).to_local();
-        if (local == kInvalidSlot) {
+        // (the speaker is a ship that is there: the game reads its pilot byte for the face)
+        if (local == kInvalidSlot || !is_ship_slot(local) || !slot_in_use(local)) {
             local = kPlayerSlot;
         }
         // (ship, messageId).  The call sets up the comm display (face,
@@ -1019,7 +1162,8 @@ class TurretFireJob : public VmJob {
 public:
     explicit TurretFireJob(const TurretFire &shot) : shot_(shot) {}
     virtual bool start() {
-        if (!code::turretFire.known() || !slot_in_use(kPlayerSlot) || !shot_.has_right() || !shot_.has_up() || !shot_.has_fore()) {
+        if (!code::turretFire.known() || !slot_in_use(kPlayerSlot) || !shot_.has_right() || !shot_.has_up() || !shot_.has_fore() ||
+            shot_.barrels() > 1) {   // (the game's word is 0 or 1: which barrel fires)
             return false;
         }
         const int cam = kCameraSlot;
@@ -1348,7 +1492,43 @@ void on_do_damage_entry() {
     dam->mutable_pos()->set_z(v.z);
     dam->set_seed(rd32(ds::randomSeed));
     s->queue_outgoing_event(ev);
+    if (is_wc1()) {
+        // The outcome goes with it once the call returns (check_hit_return).
+        HitUnderWay h;
+        Bit16u sp = (Bit16u)reg_esp;
+        h.retIp = mem_readw(DS_OFF + sp);
+        h.retSp = (Bit16u)(sp + 4);
+        h.ss = (Bit16u)SegValue(ss);
+        h.slot = dst;
+        h.ticket = s->last_outgoing_ticket();
+        while (!g_hits.empty() && (g_hits.back().ss != h.ss || g_hits.back().retSp <= h.retSp)) {
+            g_hits.pop_back();  // (calls that never came back the usual way)
+        }
+        g_hits.push_back(h);
+        wc_net_watch[h.retIp] = true;
+        wc_net_watch_cs[h.retIp] = 0;
+    }
     // ...and let the game apply it here with its original arguments.
+}
+
+void check_hit_return() {
+    if (g_hits.empty() || (Bit16u)SegValue(ss) != g_hits.back().ss) {
+        return;
+    }
+    Bit16u sp = (Bit16u)reg_esp;
+    while (!g_hits.empty() && g_hits.back().retSp < sp) {
+        g_hits.pop_back();  // (returned past them)
+    }
+    if (g_hits.empty() || g_hits.back().retSp != sp || g_hits.back().retIp != (Bit16u)reg_eip) {
+        return;
+    }
+    HitUnderWay h = g_hits.back();
+    g_hits.pop_back();
+    Event *ev = g_session ? g_session->outgoing_event(h.ticket) : NULL;
+    if (ev && ev->has_damage() && slot_in_use(h.slot)) {
+        fill_health(ev->mutable_damage()->mutable_result(), read_health(h.slot));
+        wclog(3, "hit on slot %d: result taken", h.slot);
+    }
 }
 
 void on_fire_entry() {
@@ -1532,6 +1712,11 @@ static void intercept_despawn(bool explode) {
         return_from_call(fn, 0);  // a human's ship only leaves when its owner says so
         return;
     }
+    if (explode && g_holdExplosions && ship != kPlayerSlot) {
+        wclog(2, "slot %d's explosion is left to the server", ship);
+        return_from_call(fn, 0);
+        return;
+    }
     if (replaying() && !g_navSetup) {
         return;
     }
@@ -1646,7 +1831,11 @@ static void enqueue_fire(const WeaponFire &fire) {
     }
     int local = NetworkShipId::from_net(fire.shooter()).to_local();
     FireJob::Mode mode = g_session->is_server() ? FireJob::BROADCAST : FireJob::REPLAY;
-    g_trampoline.enqueue(new FireJob(mode, fire, local, fire.gun_id(), g_session->is_server()));
+    if (fire.gun_id() >= (Bit32u)guns_in_table()) {
+        wclog(1, "fire: dropped a shot of net %d with gun %u", fire.shooter(), fire.gun_id());
+        return;
+    }
+    g_trampoline.enqueue(new FireJob(mode, fire, local, (int)fire.gun_id(), g_session->is_server()));
 }
 
 void enqueue_remote_event(const Event &ev) {
@@ -1657,7 +1846,8 @@ void enqueue_remote_event(const Event &ev) {
         g_trampoline.enqueue(new DamageJob(DamageJob::REPLAY, ev.damage()));
     }
     if (ev.has_spawn()) {
-        if (is_wc2() && g_session->is_client() && ev.spawn().has_situation_id() && ev.spawn().situation_id() != 0xffff) {
+        if (is_wc2() && g_session->is_client() && ev.spawn().has_situation_id() && ev.spawn().situation_id() != 0xffff &&
+            spawn_in_range(ev.spawn())) {
             g_trampoline.enqueue(new NavSetupJob((int)ev.spawn().situation_id()));  // nothing to do when it is current
         }
         if (g_session->is_client() && code::loadNavTypes.known()) {
@@ -1674,6 +1864,9 @@ void enqueue_remote_event(const Event &ev) {
             int src = kInvalidSlot;
             if (d.has_shooter()) {
                 src = NetworkShipId::from_net(d.shooter()).to_local();
+                if (src != kInvalidSlot && !slot_in_use(src)) {
+                    src = kInvalidSlot;   // (a shooter that has gone since: the kill has none)
+                }
             }
             g_trampoline.enqueue(new DespawnJob(DespawnJob::REPLAY, d, local, src));
         }

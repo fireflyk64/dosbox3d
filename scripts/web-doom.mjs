@@ -13,6 +13,7 @@
 //        it must wait at its launcher, the game of two going on), MOUSE=1 (the host's picture clicked and the mouse
 //        moved 60 s in: the pointer must be captured and the view turn)
 import { createRequire } from "node:module";
+import { optionalGamesOn } from "./web-optional-on.mjs";
 import path from "node:path";
 import fs from "node:fs";
 
@@ -35,6 +36,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function openPage(who, script, callsign, maker) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 1100 } });
+  await optionalGamesOn(page, process.env.DEMO ? zip : null);   // (the games are off in a default build: docs/optional-games.md)
   const logs = [], tics = [];
   const self = { page, logs, who, tics };
   page.on("console", (m) => {
@@ -66,7 +68,7 @@ async function openPage(who, script, callsign, maker) {
     u.searchParams.set("env." + kv.slice(0, i), kv.slice(i + 1));
   }
   await page.goto(u.toString());
-  if (process.env.DEMO) await page.click("#demoDoom"); else await page.setInputFiles("#gamefile", zip);
+  if (process.env.DEMO) await page.selectOption("#program", "doom"); else await page.setInputFiles("#gamefile", zip);
   await page.waitForFunction(() => document.getElementById("sourceStatus").dataset.state === "error"
     || (document.getElementById("sourceStatus").dataset.state === "ready" && document.getElementById("program").value === "doom"), null, { timeout: 120000 })
     .catch(() => {});

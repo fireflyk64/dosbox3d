@@ -11,10 +11,12 @@ our OPL3 bank (tools/oplbank.py); LAUNCH, WIN and LOSE are still the short
 placeholders below; LOST is the carrier's loss.
 """
 import argparse
+import sys
 import os
 import struct
 
 PPQ = 480
+MAX_SECT = 12                           # a song's "sect" markers at most (src/music.c MAX_SECT)
 NOTE = {n: i for i, n in enumerate(['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'])}
 
 
@@ -167,7 +169,8 @@ def lost_song():
     return s
 
 
-SONGS = {'LAUNCH.MID': launch_song, 'WIN.MID': win_song, 'LOSE.MID': lose_song, 'LOST.MID': lost_song}
+SONGS = {'LAUNCH.MID': launch_song, 'WIN.MID': win_song, 'LOSE.MID': lose_song, 'LOST.MID': lost_song,
+         'CAPLOST.MID': lost_song}   # (the same song, once, as a sting: a capital ship of ours lost in flight, score.c)
 
 
 def main():
@@ -176,14 +179,23 @@ def main():
     args = ap.parse_args()
     import songs                        # (they import this module: not at the top)
     import flightsongs
+    import songs2
+    import stings2
     SONGS.update(songs.SONGS)
     SONGS.update(flightsongs.SONGS)
+    SONGS.update(songs2.SONGS)
+    SONGS.update(stings2.SONGS)
+    SONGS['CAPLOST2.MID'] = SONGS['LOST2.MID']   # (as CAPLOST: Empty Deck once, as a sting)
     os.makedirs(args.out, exist_ok=True)
     for name in os.listdir(args.out):           # (a song gone from the lists: not packed by mistake)
         if name.upper().endswith('.MID') and name not in SONGS:
             os.remove(os.path.join(args.out, name))
     for name, make in SONGS.items():
-        make().write(os.path.join(args.out, name))
+        song = make()
+        sects = sum(1 for _, ev in song.meta if ev[:2] == b'\xFF\x06' and ev.endswith(b'sect'))
+        if sects > MAX_SECT:            # (every list has a cap, its writer's: src/music.c keeps no more)
+            sys.exit('midi.py: %s has %d "sect" markers, the engine keeps %d' % (name, sects, MAX_SECT))
+        song.write(os.path.join(args.out, name))
     print('%d songs in %s' % (len(SONGS), args.out))
 
 

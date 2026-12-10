@@ -308,7 +308,10 @@ void restore_state() {
 
 Bit16u actor_ob(int i) { return i >= 0 && i < (int)g_actors.size() ? g_actors[(size_t)i] : 0; }
 
+// (a place off the 64 x 64 map is never written: another machine's word arrives here, and the game reads its tables
+// by an object's tile)
 void set_place(Bit16u ob, Bit32u x, Bit32u y) {
+    if (!on_map((int)(x >> 16), (int)(y >> 16))) return;
     w32((Bit16u)(ob + OB_X), x);
     w32((Bit16u)(ob + OB_Y), y);
     w16((Bit16u)(ob + OB_TILEX), (Bit16u)(x >> 16));
@@ -370,6 +373,7 @@ bool start_next_call() {
             break;
         case CALL_KILL:
             if (!ob || !(r8((Bit16u)(ob + OB_FLAGS)) & WOLF_SHOOTABLE)) continue;
+            if (slot_of(ob) < 0) continue;
             unmark(ob);
             set_place(ob, g_cur.x, g_cur.y);
             g_slotSkip[slot_of(ob)] = false;
@@ -388,6 +392,7 @@ bool start_next_call() {
                 continue;
             }
             if (!on_map(g_cur.a, g_cur.b) || !r8(tilemap_at(g_cur.a, g_cur.b))) continue;
+            if (g_cur.c < 0 || g_cur.c > 3) continue;   // (the game's four ways: north, east, south, west)
             args[0] = (Bit16u)g_cur.a;
             args[1] = (Bit16u)g_cur.b;
             args[2] = (Bit16u)g_cur.c;
@@ -727,6 +732,8 @@ bool wolf_actor(int i, WolfAct *out) {
 void wolf_actor_show(int i, const WolfAct &a, bool taken) {
     const Bit16u ob = actor_ob(i);
     if (!ob || !on_map(a.tilex, a.tiley)) return;
+    // (another machine's word: the place within the map, the way one of the game's nine, east .. southeast and none)
+    if (!on_map((int)(a.x >> 16), (int)(a.y >> 16)) || a.dir < 0 || a.dir > 8) return;
     const int st = a.state + (int)g_stGuard;
     if (st <= 0 || st > 0xFFF0) return;
     unmark(ob);
@@ -752,6 +759,8 @@ void wolf_actor_show(int i, const WolfAct &a, bool taken) {
 void wolf_actor_place(int i, const WolfAct &a) {
     const Bit16u ob = actor_ob(i);
     if (!ob || !on_map(a.tilex, a.tiley)) return;
+    // (another machine's word: the place within the map, the way one of the game's nine, east .. southeast and none)
+    if (!on_map((int)(a.x >> 16), (int)(a.y >> 16)) || a.dir < 0 || a.dir > 8) return;
     const int st = a.state + (int)g_stGuard;
     if (st <= 0 || st > 0xFFF0) return;
     unmark(ob);
@@ -838,6 +847,7 @@ void wolf_push_done(int x, int y, int dir, int area) {
     static const int dx[4] = { 0, 1, 0, -1 }, dy[4] = { -1, 0, 1, 0 };
     const int d = dir & 3;
     if (!on_map(x, y)) return;
+    if (area >= kNumAreas) area = -1;       // (another machine's word: an area the game has, or none written)
     const int tile = r8(tilemap_at(x, y));
     if (!tile || (tile & 0x80)) return;     // (no wall there: moved already; or a door)
     // two tiles on, one when the second is taken
@@ -865,6 +875,7 @@ int wolf_player_area() { return r8((Bit16u)(player_ob() + OB_AREA)); }
 int wolf_keys() { return r16(gs(GS_KEYS)); }
 
 void wolf_give_keys(int bits) {
+    bits &= 0xF;                            // (the game's four keys)
     const int have = r16(gs(GS_KEYS));
     if ((have | bits) == have) return;
     w16(gs(GS_KEYS), (Bit16u)(have | bits));

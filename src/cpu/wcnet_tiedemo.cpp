@@ -34,6 +34,7 @@
 #include <utility>
 #include <vector>
 #include "wcnet_tiedemo.h"
+#include "wcnet_tie640.h"
 #include "wcnet_log.h"
 #include "wcnet_game.h"
 #include "wc_net.h"
@@ -63,6 +64,7 @@ const Place kCreateProjectile = { 0x1338, 0x0B16 }; // laser_createprojectile
 const Place kLaserHit = { 0x05B3, 0x1B18 };         // collide_laserhitcraft
 const Place kDamage = { 0x05B3, 0x1CF8 };           // collide_damagecraft
 const Place kUpdateKills = { 0x05B3, 0x2CA8 };      // collide_updatekills
+const Place kBoard = { 0x0BBC, 0x17FE };            // paiman_boardmaneuver (the maneuver table's 18th, DS-image 0x43004)
 const Place kFlightOver = { 0x0090, 0x04FB };       // the flight's frames over (the end flag set), its status not yet
                                                     // looked at: the campaign's (wcnet_tiedemo_campaign.cpp)
 const Place kBank = { 0x1411, 0x1708 };             // user_inputforplane's bank into a turn: mov ax,0x58; mul [CD7C];
@@ -111,6 +113,7 @@ unsigned g_watchLines = 0;
 // (the aid !tdmglue=dx:dy:dz: object 0 held beside the player, every frame after the moves, the player's record but its
 // number copied with the offset added to its place)
 bool g_glue = false;
+bool g_glueAhead = false;
 Bit32s g_glueD[3] = { 0, 0, 0 };
 std::vector<std::pair<double, int> > g_recAt;      // (the aid !tdmrec=<object>: its record logged once)
 
@@ -146,6 +149,13 @@ bool ours_running() { return g_found && dos.psp() == g_psp; }
 
 void prof_sample() {
     const Bit16u codeSeg = SegValue(cs);
+    if (g_prof == 2) {      // every instruction, counted only while ES or DS is the VGA's segment, in 16-byte buckets
+        wc_net_countdown = 0;
+        if (SegValue(es) == 0xA000 || SegValue(ds) == 0xA000)
+            g_profAt[((Bit32u)(Bit16u)(codeSeg - g_load) << 16) | (reg_eip & 0xFFF0)]++;
+    } else if (g_prof == 3) {   // sampled, in 256-byte buckets: where the time goes, routine by routine
+        g_profAt[((Bit32u)(Bit16u)(codeSeg - g_load) << 16) | (reg_eip & 0xFF00)]++;
+    } else
     g_profAt[((Bit32u)(Bit16u)(codeSeg - g_load) << 16) | (reg_eip & 0xFFFF)]++;
     g_profDs[(Bit16u)(SegValue(ds) - g_load)]++;
     g_profSamples++;
@@ -156,7 +166,7 @@ void prof_sample() {
     for (std::map<Bit32u, unsigned>::const_iterator i = g_profAt.begin(); i != g_profAt.end(); ++i) top.push_back(std::make_pair(i->second, i->first));
     std::sort(top.rbegin(), top.rend());
     std::string atText;
-    for (size_t i = 0; i < top.size() && i < 30; i++) {
+    for (size_t i = 0; i < top.size() && i < (g_prof == 2 ? 400u : g_prof == 3 ? 60u : 30u); i++) {
         char b[40];
         snprintf(b, sizeof(b), " %04X:%04X=%u", top[i].second >> 16, top[i].second & 0xFFFF, top[i].first);
         atText += b;
@@ -209,7 +219,9 @@ void watch_step() {
 
 // --- the flight's frames ------------------------------------------------------------------------------------------
 
+void purge_keys();
 void frame_top() {
+    purge_keys();
     const double now = PIC_FullIndex();
     if (now - g_lastFrameMs > 1000) {
         g_frame = 0;            // (a flight begun)
@@ -229,6 +241,7 @@ void frame_top() {
         g_rateSince = now;
         g_rateFrames = 0;
     }
+    tie640_wall_frame(false);
     tdm_session_frame();
 }
 
@@ -237,7 +250,13 @@ void glue_step() {
     const Bit16u me = r16(tdm::kPlayer), other = obj_at(0);
     if (me && me != other) {
         for (int k = 6; k < tdm::kObjectSize - 4; k += 2) mem_writew(dsa((Bit16u)(other + k)), r16((Bit16u)(me + k)));
-        for (int a = 0; a < 3; a++) w32((Bit16u)(other + kObjPos + 4 * a), (Bit32u)(r32s((Bit16u)(me + kObjPos + 4 * a)) + g_glueD[a]));
+        for (int a = 0; a < 3; a++) {
+            Bit32s d = g_glueD[a];
+            // (!tdmahead: so far along our forward, side and up vectors, +0x42, +0x48, +0x4E, 32767 = 1)
+            if (g_glueAhead) d = (Bit32s)(((Bit64s)g_glueD[0] * (Bit16s)r16((Bit16u)(me + 0x42 + 2 * a)) + (Bit64s)g_glueD[1] * (Bit16s)r16((Bit16u)(me + 0x48 + 2 * a)) +
+                                           (Bit64s)g_glueD[2] * (Bit16s)r16((Bit16u)(me + 0x4E + 2 * a))) / 32767);
+            w32((Bit16u)(other + kObjPos + 4 * a), (Bit32u)(r32s((Bit16u)(me + kObjPos + 4 * a)) + d));
+        }
     }
 }
 
@@ -266,6 +285,7 @@ const Place &place_of(TdmFn fn) {
     case TDM_CREATE_PROJECTILE: return kCreateProjectile;
     case TDM_LASER_HIT: return kLaserHit;
     case TDM_DAMAGE: return kDamage;
+    case TDM_BOARD: return kBoard;
     default: return kUpdateKills;
     }
 }
@@ -334,6 +354,44 @@ void at_move_objects() {
     }
 }
 
+// Esc never reaches TIEMISS, which ends at once on it, in flight too (tdm_key keeps the key while TIEMISS runs).  But an
+// Esc pressed before TIEMISS is there goes to whatever runs then: pressed twice to skip the opening, or held, the
+// second one comes after DEMO.EXE has gone and waits in the BIOS's keyboard buffer, and TIEMISS reads it in its first
+// flight frame: the user, 2026-11-19, hosting: "the first clicked start.. then I hit escape on the host ... once the
+// guest went through the showroom the host immediately restarted" (the launch held for the guest, then the flight's
+// first frame, then "TIEMISS.EXE is gone from memory").  So at the launch and at every frame's top the buffer's Esc
+// (scan code 1) is taken out, the other keys kept in their order.  And its 0 (scan code 0x0B), the comms key, which
+// TIEMISS takes as its "12:00 high" view's switch: one typed too soon would have the flight begin looking up (the
+// user: "there is the buffer problem--cus if you start looking on high you may never be able to look down if a stray
+// 0 is sent... and it's a toggle").
+void purge_keys() {
+    static int keep = -1;       // (WCNET_TDM_KEEP_ESC=1: left in, the rigs' way to a host's program ended by its Esc)
+    if (keep < 0) {
+        const char *env = getenv("WCNET_TDM_KEEP_ESC");
+        keep = env && env[0] == '1' ? 1 : 0;
+    }
+    if (keep) return;
+    const PhysPt bda = 0x400;
+    const Bit16u head = mem_readw(bda + 0x1A), tail = mem_readw(bda + 0x1C);
+    const Bit16u start = mem_readw(bda + 0x80), end = mem_readw(bda + 0x82);
+    if (head == tail || start >= end || end - start > 64 || head < start || head >= end || tail < start || tail >= end) return;
+    Bit16u keys[32];
+    int n = 0;
+    bool found = false;
+    for (Bit16u p = head; p != tail && n < 32; p = (Bit16u)(p + 2 >= end ? start : p + 2)) {
+        const Bit16u key = mem_readw(bda + p);
+        if ((key >> 8) == 0x01 || (key >> 8) == 0x0B) found = true; else keys[n++] = key;
+    }
+    if (!found) return;
+    Bit16u p = head;
+    for (int i = 0; i < n; i++) {
+        mem_writew(bda + p, keys[i]);
+        p = (Bit16u)(p + 2 >= end ? start : p + 2);
+    }
+    mem_writew(bda + 0x1C, p);
+    wclog(1, "TIE demo: an Esc or a 0 pressed before TIEMISS ran taken out of the keyboard's buffer (the demo's end at once; its view's switch)");
+}
+
 // --- the launch: held at create_createmission's entry -------------------------------------------------------------
 
 void hold_at_stub(Hold why) {
@@ -346,6 +404,7 @@ void hold_at_stub(Hold why) {
 }
 
 void at_create_mission() {
+    purge_keys();
     if (g_released) {
         g_released = false;         // (back from the hold: the mission is made)
         return;
@@ -464,6 +523,11 @@ void at_neon_wait() {
 // its way out to DOS (its exit code, which TIEDEMO.BAT tests): that code becomes "go to game" (tdm_program_ended).
 bool tdm_key(int key, bool pressed) {
     if (!g_found || !ours_running()) return false;
+    // 0 is the room's comms key (the emulator's prompt, in flight), and TIEMISS's own 0 turns the pilot's head to
+    // "12:00 high" and back: a 0 meant for the prompt left the pilot looking at the ceiling (the user, 2026-11-19: "the
+    // 0 button to chat raises the view to "high" can we intercept 0 in flight and not send to the TIE demo or TIE
+    // CD").  Never TIEMISS's: it has no other use for the key (purge_keys takes out one typed before it ran).
+    if (key == KBD_0) return true;
     if (key != KBD_esc) return tdm_controls_key(key, pressed);     // (the flight's keys: wcnet_tiedemo_controls.cpp)
     if (pressed && g_holding == HOLD_LAUNCH && tdm_session_fly_alone()) return true;
     static double toldAt = -1e9;
@@ -530,6 +594,7 @@ bool tdm_chosen() {
 
 void tdm_tick() {
     if (tdm_chosen()) tdm_session_tick();
+    tie640_tick(g_found && g_flightSaid && version_here(g_load), g_load);
     if (!g_found) return;
     const double now = PIC_FullIndex();
     if (now >= g_nextCheckMs) {
@@ -550,7 +615,7 @@ void tdm_tick() {
     if (!ours_running()) return;
     if (g_prof < 0) {
         const char *env = getenv("WCNET_TDM_PROF");
-        g_prof = env && env[0] && env[0] != '0' ? 1 : 0;
+        g_prof = env && env[0] && env[0] != '0' ? (env[0] == '2' ? 2 : env[0] == '3' ? 3 : 1) : 0;
         g_profNextMs = now + 5000;
     }
     if (g_prof) prof_sample();
@@ -568,16 +633,19 @@ void tdm_tick() {
 void tdm_watch_list(void (*watch)(Bit16u ip)) {
     if (g_neonPsp) watch(kNeonWaitOff);
     if (!g_found) return;
-    watch(kCreateMission.off);
-    watch(kMissionRead.off);
-    watch(kDoFrame.off);
-    watch(kMoveObjects.off);
-    watch(kCreateProjectile.off);
-    watch(kLaserHit.off);
-    watch(kDamage.off);
-    watch(kFlightOver.off);
-    watch(kBank.off);
-    watch(kStubOff);
+    watch_at(seg_of(kCreateMission), kCreateMission.off);
+    watch_at(seg_of(kMissionRead), kMissionRead.off);
+    watch_at(seg_of(kDoFrame), kDoFrame.off);
+    watch_at(seg_of(kMoveObjects), kMoveObjects.off);
+    watch_at(seg_of(kCreateProjectile), kCreateProjectile.off);
+    watch_at(seg_of(kLaserHit), kLaserHit.off);
+    watch_at(seg_of(kDamage), kDamage.off);
+    watch_at(seg_of(kBoard), kBoard.off);
+    watch_at(seg_of(kFlightOver), kFlightOver.off);
+    watch_at(seg_of(kBank), kBank.off);
+    watch_at(g_psp, kStubOff);
+    tie640_watch(g_load);
+    tie640_stars_watch(watch);
 }
 
 unsigned g_shotsMade, g_ourShots;      // laser_createprojectile's calls, and those for our craft (!tdmpose)
@@ -591,6 +659,8 @@ bool tdm_check_hooks(Bit32u ip) {
         return false;
     }
     if (!g_found) return false;
+    if (tie640_hook(ip)) return true;
+    if (tie640_stars_hook(ip, g_load)) return true;
     if (ip == kStubOff && SegValue(cs) == g_psp) {
         if (g_holding) at_stub();
         return true;
@@ -644,15 +714,41 @@ bool tdm_check_hooks(Bit32u ip) {
         tdm_session_damage();
         return true;
     }
+    if (at(kBoard, ip)) {
+        // (its first bytes checked once: push bp; mov bp,sp; sub sp,2Ch; push di; push si; mov bx,[BF8C])
+        static const Bit8u kBoardBytes[12] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x2C, 0x57, 0x56, 0x8B, 0x1E, 0x8C, 0xBF };
+        static int known = -1;
+        if (known < 0) {
+            known = 1;
+            for (int i = 0; i < 12; i++) known = known && mem_readb(SegPhys(cs) + ip + (PhysPt)i) == kBoardBytes[i];
+            wclog(1, "TIE demo: paiman_boardmaneuver %s", known ? "found (dockings synced)" : "not the one known: dockings left to each machine");
+        }
+        if (known) tdm_session_board();
+        return true;
+    }
     return false;
 }
 
 bool tdm_script_item(const std::string &item, double t) {
     if (tdm_campaign_script_item(item, t)) return true;
+    if (tie640_script_item(item, t)) return true;
+    if (item == "!wallfps") { tie640_wall_frame(true); return true; }
     if (item.compare(0, 9, "!tdmglue=") == 0) {
+        g_glueAhead = false;
         g_glue = sscanf(item.c_str() + 9, "%d:%d:%d", &g_glueD[0], &g_glueD[1], &g_glueD[2]) == 3;
         wclog(1, "key script %.1fs: TIE demo: object 0 %s the player (%d %d %d)", t, g_glue ? "held beside" : "let go of",
               g_glueD[0], g_glueD[1], g_glueD[2]);
+        return true;
+    }
+    if (item.compare(0, 10, "!tdmahead=") == 0) {
+        // (test aid) !tdmahead=<forward>:<side>:<up>: object 0 held so far ahead of, beside and above the player
+        g_glue = g_glueAhead = sscanf(item.c_str() + 10, "%d:%d:%d", &g_glueD[0], &g_glueD[1], &g_glueD[2]) == 3;
+        return true;
+    }
+    if (item.compare(0, 9, "!tdmkill=") == 0) {
+        // (test aid) !tdmkill=<object>: collide_damagecraft(object, -1, -1, 0) forty times: it blows up
+        const int o = atoi(item.c_str() + 9);
+        for (int k = 0; k < 40; k++) tdm_queue_call(TDM_DAMAGE, 4, (Bit16u)o, 0xFFFF, 0xFFFF, 0, NULL, NULL, o);
         return true;
     }
     if (item.compare(0, 6, "!tdmr=") == 0) {
@@ -675,6 +771,10 @@ bool tdm_script_item(const std::string &item, double t) {
         unsigned off = 0, v = 0;
         if (g_found && sscanf(item.c_str() + 6, "%x:%x", &off, &v) == 2) mem_writeb(dsa((Bit16u)off), (Bit8u)v);
         wclog(1, "key script %.1fs: TIE demo: DS:%04X byte set to %02X", t, off, v);
+        return true;
+    }
+    if (item.compare(0, 10, "!tdmsteer=") == 0) {
+        tdm_controls_steer(item.substr(10));
         return true;
     }
     if (item.compare(0, 8, "!tdmrec=") == 0) {

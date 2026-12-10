@@ -30,6 +30,45 @@
 # four fighters that never left it (its records' behaviour 3, following the Tiger's Claw or nobody, and their
 # followers): those are the role=stay lines at nav0 (the user, 2026-11-05: "missions have to be able to differentiate
 # between autopilotees and stay-homers since at least the vigilence already stays home")
+# A capital ship's role=stay (either side) holds station where it is put: a depot ship on its pad, an Ox parked under an
+# arch (the planet missions: without it a capital ship cruises off ahead at its cruise speed). One of ours that is lost
+# costs its goal's points (goal escort TYPE navN: met and alive), never the mission (the user, 2026-11-14, of the
+# miners' hauler: "Keep hauler protection but don't cause failure if user fails it")
+#
+# A ship line's role=guard is an enemy fighter wave that keeps its nav point (logic.c guard_return): it fights what it
+# sees within 6,000 km and goes back to its post with nobody to fight; idle at its post it holds neither the autopilot
+# nor the landing nor a waiting wave, and the mission is done without it, so it may be slipped past (the cloak strike,
+# ENIGMAP: the user, 2026-11-14, "Stay cloaked. Arrive at the target lightly defended. Or hit each heavy bad with
+# surprise"); its nav point's goal is met only with it gone
+#
+# A planet's ground tunnel navA to=navB [via=navK] width=KM air=KM depth=KM wall=KM [open=both|start|end|none]: a tunnel
+# from navA through the next points (from K on with via=), its floor depth under the land, a vault air over it; open
+# to the land at its ends as open= says (terrain.c tr_tunnel_at).  In a mission with one the autopilot flies no point
+# under its rock, and the AI steers round its bends (logic.c tunnel_mind)
+#
+# A nav line's `last` is a waypoint off, on no list and never reached, until every other waypoint has been reached, in
+# any order; `sequel` one off until the mission's role=flee ship has been killed (logic.c nav_last_on, step_mission; the user, 2026-11-20, of Enigma's envoy: "it only shows up if you visited all 3 other
+# nav points").  A mission's `type secret` has its briefing and debrief in close-ups alone, the XO's too, never the room
+# (game.c BRIEF_SECRET; the user: "they wouldn't talk about a top secret mission with everyone")
+#
+# A goal line's number (the old game's points) counts no more: a mission gives a point for its nav points flown and the
+# landing, one for its capital ships' escort and meet goals all met, one for its capital ships' kill goals all met
+# (campaign.c camp_points, docs/gameplay.md "The points"); campaign.csv's pass `all` asks a set for every one
+#
+# A ship line's role=flee jump=S is an enemy capital ship that holds its nav point until it hears of a pilot (it is hit,
+# or a ship of its side within 12,000 km of it has a pilot for its target), then jumps out S seconds on; got away, it
+# loses the mission (logic.c flee_step: Enigma's envoy).  The home carrier's hide=S: it jumps out S seconds after the
+# launch and back in when a pilot comes back to it (logic.c home_hide_step)
+#
+# A mission's planet line takes kind=NAME, its look (desert, green, ice, red, ash, savanna, violet, ochre, jungle,
+# ocean, tundra, steppe, grey, earth: terrain.c tr_looks), one a system (the user, 2026-11-14: "Different systems should have
+# different planets"); a planet mission is flown only where the card draws planets (campaign.c camp_slot)
+#
+# A ship line's role=stream jump=N keeps its count of ships in the world from its nav point's reaching until nav N is
+# reached: one killed or gone comes again ahead of the player on the way to the next nav point, down at the way's height
+# or high over it, 2 s after the last came (logic.c stream_step; the user, 2026-11-14, the canyon run: "keep around 2 or 3
+# raining down upon the player ... Once the player takes one out another shows up ahead either in the canyon or above").
+# A stream's ships hold no wave and no nav point's goal waits for them
 #
 # A ship line's prey=KEY is the old game's attack order (its mission records' own byte, read 2026-11-05: tests/wc1/README.md
 # "Orders"): the group goes for the nearest ship of that type of the other side, wherever it is and whoever is nearer, until
@@ -87,7 +126,7 @@ goal     nav 1 2
 goal     nav 2 1
 goal     nav 3 2
 goal     land 1
-field    asteroid 45000 7000 -15000 7500
+field    asteroid 45000 7000 -15000 9000
 field    asteroid -2000 2000 -35000 5000
 bar      left=- middle=PRIME right=DRIFTER
 talk     bar DRIFTER PRIME "Ten credits says the next voice on the comm is Prime."
@@ -170,14 +209,14 @@ goal     escort OX nav0 6
 goal     land 1
 field    asteroid -5000 1500 -35000 7500
 bar      left=TORCH middle=PRIME right=ANCHOR
-talk     bar TORCH ANCHOR "Shmrn's still out there."
+talk     bar TORCH ANCHOR "Vega's still out there."
 talk     bar PRIME TORCH "So's my luck, and I don't bring it up at every table."
 talk     bar ANCHOR TORCH "Your transfer request came back, Torch. I filed it again."
 say      bar TALLY TALLY dead=FROST "Frost's name stays up on the board. They all do."
 say      bar TALLY TALLY after=won "First patrol on the board. That rematch is still open."
 say      bar TALLY TALLY after=lost "Nothing on the board yet. It's a long war, and the chalk's patient."
-say      bar TORCH TORCH "Rafael Ortega. Torch. They'll tell you I bring up Shmrn too much."
-say      bar TORCH PRIME "He brings up Shmrn too much."
+say      bar TORCH TORCH "Rafael Ortega. Torch. They'll tell you I bring up Vega too much."
+say      bar TORCH PRIME "He brings up Vega too much."
 say      bar TORCH TORCH "It's still out there."
 say      bar TORCH TALLY "Let him be, Julian. Your brother's paying for that drink."
 say      bar PRIME PRIME "Scratched your fighter yet? Don't worry, my brother signs for those."
@@ -257,7 +296,7 @@ goal     nav 4 2
 goal     land 2
 field    mine -55000 -5000 -10000 5000 level=2
 bar      left=TORCH middle=KESTREL right=DRIFTER
-talk     bar DRIFTER TORCH "Fifty to one against Shmrn, Torch. That's me being friendly."
+talk     bar DRIFTER TORCH "Fifty to one against Vega, Torch. That's me being friendly."
 talk     bar TORCH DRIFTER "Put me down for ten."
 talk     bar DRIFTER TORCH "That's ten a week for a year now."
 talk     bar TORCH DRIFTER "It's still out there."
@@ -273,7 +312,7 @@ say      bar KESTREL KESTREL "You dropped this."
 say      bar KESTREL you "I didn't feel it go."
 say      bar KESTREL TALLY "Nobody does. He's saved me eleven glasses this month."
 say      bar KESTREL KESTREL "Twelve."
-say      bar TORCH TORCH "You came from Enigma. I came from Shmrn, on the last courier out."
+say      bar TORCH TORCH "You came from Enigma. I came from Vega, on the last courier out."
 say      bar TORCH you "What happened there?"
 say      bar TORCH TORCH "Nobody's gone to look. That's what happened."
 say      bar TALLY TALLY after=won "Your name's on the board. In chalk, so don't get attached to it."
@@ -348,7 +387,7 @@ say      bar ECHO TALLY "She checks it before she eats."
 say      bar COMET COMET "Rookie."
 say      bar COMET you "It's Wildcard."
 say      bar COMET COMET "Last three missions with me and I might remember that."
-say      bar COMET TORCH "She won't. I've been Torch for a year and she calls me Shmrn."
+say      bar COMET TORCH "She won't. I've been Torch for a year and she calls me Vega."
 say      bar TORCH TORCH "Long odds, Drifter says. He's right. That's why I keep paying him."
 say      bar TORCH you "Why, if the odds are that long?"
 say      bar TORCH TORCH "It's cheaper than forgetting."
@@ -564,7 +603,7 @@ talk     bar DRIFTER TORCH "Somebody has to know what she's worth."
 say      bar DRIFTER DRIFTER "You still owe me ten. Don't get killed. I hate paying out."
 say      bar DRIFTER you "Is that a rule or a threat?"
 say      bar DRIFTER DRIFTER "It's the same page."
-say      bar TORCH TORCH "This is what it looked like on Shmrn, the first day. Everyone said it was only a raid."
+say      bar TORCH TORCH "This is what it looked like on Vega, the first day. Everyone said it was only a raid."
 say      bar TORCH DRIFTER "Fifty to one, Torch."
 say      bar TALLY TALLY "I know, you don't have time. Sit down anyway. Thirty seconds."
 say      bar TALLY you "What's it for?"
@@ -710,7 +749,7 @@ say      bar PRIME TALLY "Kit's still sweeping up. I'd stay out of the hangar, J
 say      bar COMET COMET "Cleomenes hit hard and turn slow. Stay behind them and don't get greedy."
 say      bar COMET you "Thanks."
 say      bar COMET COMET "Rookie."
-say      bar TORCH TORCH "The Crucible's a long way from Shmrn, and it's the wrong way. I checked."
+say      bar TORCH TORCH "The Crucible's a long way from Vega, and it's the wrong way. I checked."
 say      bar TORCH COMET "He checks every time we jump."
 say      bar TORCH TORCH "I do."
 say      bar TALLY TALLY "Kit'll tell you she could outfly me. She raced, you know."
@@ -778,7 +817,7 @@ goal     nav 1 1
 goal     nav 2 3
 goal     nav 3 3
 goal     kill CONVOLN nav3 3
-field    asteroid 32500 10000 -12500 5000 level=1
+field    asteroid 32500 10000 -12500 9000 level=1
 bar      left=FROST middle=PRIME right=ANCHOR
 talk     bar PRIME ANCHOR "Relax, Carbon. If you lose, there's a spare."
 talk     bar ANCHOR PRIME "I know. I've read the contract."
@@ -869,7 +908,7 @@ say      bar COMET you "Why Rookie? We've flown together twice now."
 say      bar COMET COMET "Homeland Security. Eight pilots, one wing. I knew all their names."
 say      bar COMET TORCH "Ask her who wrote the letters."
 say      bar COMET COMET "That's enough, Torch."
-say      bar TORCH TORCH "Every time we jump, I look at the star chart. Shmrn gets a little further off."
+say      bar TORCH TORCH "Every time we jump, I look at the star chart. Vega gets a little further off."
 say      bar TORCH you "Someone will go back."
 say      bar TORCH TORCH "That's what I told them."
 say      bar TALLY TALLY after=won "Your column's getting long enough to read from here. I'm almost impressed."
@@ -1157,7 +1196,7 @@ say      bar TALLY TALLY "Solberg came in here last night. Had one drink. She re
 say      bar TALLY you "What did she say?"
 say      bar TALLY TALLY "Nothing. She corrected a spelling."
 lounge   left=KESTREL middle=TORCH right=ANCHOR
-talk     lounge TORCH ANCHOR "They've written Shmrn off. I read the memo."
+talk     lounge TORCH ANCHOR "They've written Vega off. I read the memo."
 talk     lounge ANCHOR TORCH "It's a planning assumption."
 talk     lounge TORCH ANCHOR "That's what I said."
 say      lounge TORCH TORCH "You've come a long way the wrong way, Wildcard."
@@ -1277,7 +1316,7 @@ goal     kill CONVOLN nav1 3
 goal     kill CONVOLN nav1 3
 goal     kill CONVOLN nav1 3
 bar      left=TORCH middle=KESTREL right=DRIFTER
-talk     bar DRIFTER TORCH "Fifty to one against Shmrn. I may have to lengthen that."
+talk     bar DRIFTER TORCH "Fifty to one against Vega. I may have to lengthen that."
 talk     bar TORCH DRIFTER "Put me down for ten."
 talk     bar KESTREL DRIFTER "I'd take that bet."
 talk     bar DRIFTER KESTREL "You'd take it because you've got a feeling?"
@@ -1447,6 +1486,8 @@ say      bar ANCHOR ANCHOR "I've looked at it from every side. It's a bad plan a
 say      bar ANCHOR you "Why are you doing it?"
 say      bar ANCHOR ANCHOR "Nobody's ever asked me to be him on purpose. It's always been in case."
 say      bar TORCH TORCH "They're going to swap. Don't tell Drifter. I've got ten on it."
+say      bar TORCH you "Who's in Vega, Torch? You never say."
+say      bar TORCH TORCH "Someone who gave me her seat on the last ship out. Some other time."
 say      bar TALLY TALLY "If those two swap, I don't know how I'm chalking it. I'll need another column."
 lounge   left=KESTREL middle=DRIFTER right=FROST
 talk     lounge FROST KESTREL "It's a good plan?"
@@ -1524,7 +1565,7 @@ say      bar PRIME PRIME alive=ANCHOR "Anchor to Wildcard. Pre-flight complete. 
 say      bar PRIME you alive=ANCHOR "You read the checklist?"
 say      bar PRIME PRIME "All of it. Every word. It takes forty minutes. He did this for me for years."
 say      bar PRIME TALLY "Sit down, whichever one you are. That's on the house. I don't know whose tab it goes on."
-say      bar TORCH TORCH "I've got ten on them. Drifter doesn't know. It won't be Shmrn, but it's a start."
+say      bar TORCH TORCH "I've got ten on them. Drifter doesn't know. It won't be Vega, but it's a start."
 say      bar TALLY TALLY "If it works, I'm chalking it in the middle of the board with no name on it."
 lounge   left=KESTREL middle=DRIFTER right=FROST
 talk     lounge DRIFTER KESTREL "Who's the next voice on the comm?"
@@ -1683,7 +1724,7 @@ say      bar ECHO TALLY "Do you want me to keep that column going?"
 say      bar ECHO ECHO "Yes. I don't know. Yes."
 say      bar TORCH TORCH "Somebody came back. Nobody came for the ones I left. Don't tell her I said that."
 say      bar TORCH you "What did you leave?"
-say      bar TORCH TORCH "Some other time."
+say      bar TORCH TORCH "The one who gave me her seat on the last ship out. Some other time."
 say      bar TALLY TALLY "Echo asked me to read her column out. First time she's asked. I got through half."
 lounge   left=COMET middle=DRIFTER right=FROST
 talk     lounge COMET FROST "She learned their names."
@@ -1834,7 +1875,7 @@ say      bar ANCHOR ANCHOR "If they ask you about Frost, tell them the truth. I'
 say      bar ANCHOR you "What's in it?"
 say      bar ANCHOR ANCHOR "I wouldn't say. It's hers to tell, and I think she will."
 lounge   left=COMET middle=TORCH right=-
-talk     lounge TORCH COMET "If the Rlaan opened the lane, the fleet could get to Shmrn."
+talk     lounge TORCH COMET "If the Rlaan opened the lane, the fleet could get to Vega."
 talk     lounge COMET TORCH "They won't."
 talk     lounge TORCH COMET "But they could."
 say      lounge TORCH TORCH "Frost's the only one aboard who can talk to them. You see why I'm being nice to her."
@@ -1960,7 +2001,7 @@ talk     bar PRIME COMET "It's her ship from before. It's why she flies."
 say      bar COMET COMET "Do you know what triage is, Rookie? I learned it with a wing of eight. You don't want it."
 say      bar COMET you "Frost does?"
 say      bar COMET COMET "Go and ask her. Then you'll know why I don't learn names and she won't stop."
-say      bar TORCH TORCH "That's the Thermopylae. She was at Shmrn, in the first week. I saw her on the way out."
+say      bar TORCH TORCH "That's the Thermopylae. She was at Vega, in the first week. I saw her on the way out."
 say      bar TORCH you "She got out?"
 say      bar TORCH TORCH "They all got out. That's what's wrong with it."
 say      bar PRIME PRIME "A bad ship with a bad story. Relax, there's a spare. No, there isn't. Not for that one."
@@ -2271,7 +2312,7 @@ say      bar PRIME PRIME alive=ANCHOR "Anchor's not out of the med bay. He's fil
 say      bar COMET COMET "Your mechanic's flying wing now. That's how bad it is, Rookie."
 say      bar COMET you "She's good."
 say      bar COMET COMET "That's not what I said."
-say      bar TORCH TORCH "We can't get to Shmrn from here. We can't get to much of anywhere from here."
+say      bar TORCH TORCH "We can't get to Vega from here. We can't get to much of anywhere from here."
 lounge   left=KESTREL middle=ECHO right=FROST
 talk     lounge FROST ECHO "We won't get the evacuation ships out without escort."
 talk     lounge ECHO FROST "I know. I've asked."
@@ -2345,7 +2386,7 @@ say      lounge TECH you "Kit, about the list."
 say      lounge TECH TECH "I started it the first week. I wanted to know who to thank. It got away from me."
 say      lounge TECH TECH "They all came from somebody. I wanted someone to know that. I'd like you to know that."
 say      lounge TECH TORCH "I'd thank you, Kit, if it wasn't for what it's made of."
-say      lounge TORCH TORCH "I'm taking stock. Nobody's coming to Shmrn now. I think I've known that for a while."
+say      lounge TORCH TORCH "I'm taking stock. Nobody's coming to Vega now. I think I've known that for a while."
 say      lounge TORCH you "What are you going to do?"
 say      lounge TORCH TORCH "Pay Drifter my ten credits, if he comes back. Then we'll see."
 talk     deck TECH you "You're short on fuel. So am I. Don't ask me for anything today."
@@ -2432,14 +2473,14 @@ radio    "Kit here. They're on top of us. I've got your wing. Don't scratch her.
 
 mission  SHMRN1
 node     SHMRN
-title    Patrol: the Shmrn pocket, 4 nav points
+title    Patrol: the Vega pocket, 4 nav points
 type     patrol
 music    briefing
 fighter  LANCELT
-briefing "This is it, people. The Rlaan have opened a lane, and the fleet is going into the Shmrn pocket."
+briefing "This is it, people. The Rlaan have opened a lane, and the fleet is going into the Vega pocket."
 briefing FROST "An old trading family, Commander. It'll cost them. I told them what it would cost."
 briefing dead=FROST "They opened it for Frost. She'd been writing to an old trading family for years. I found the letters."
-briefing TORCH "Shmrn's still out there."
+briefing TORCH "Vega's still out there."
 briefing "Yes, Torch, it is. You've told us every day for three years, and you were right."
 briefing "You and Torch fly the first recon, four points, in Lancelots. He asked, and I had no reason to say no."
 briefing "Command thinks the Aera run this whole sector from inside the pocket. We're going to find out."
@@ -2497,7 +2538,7 @@ say      bar TALLY you unless=WOLF359 "Isn't it?"
 say      bar TALLY TALLY unless=WOLF359 "Ask Solberg who signs my medical. Nobody stays current by accident, kid."
 lounge   left=KESTREL middle=TORCH right=ANCHOR
 talk     lounge TORCH ANCHOR "Did you read the plan?"
-talk     lounge ANCHOR TORCH "It's correct. It also says Shmrn."
+talk     lounge ANCHOR TORCH "It's correct. It also says Vega."
 talk     lounge TORCH ANCHOR "That's what I keep telling you."
 say      lounge ANCHOR ANCHOR if=BARNARD "They let me out of the med bay yesterday. I signed for it myself. It's the first form I've enjoyed."
 say      lounge ANCHOR ANCHOR unless=CRUCIBL "There's something you should know, if you fly with us. The family has a contract."
@@ -2515,11 +2556,11 @@ say      deck TECH you unless=DEFIANC "(You turn around. The list goes all the w
 say      deck TECH TECH boost=missile "Here's your missile. Bring back what you can, and try to leave me some wall."
 say      deck TECH you "What happens to the list, when this is over?"
 say      deck TECH TECH "Ask me when it's over."
-radio    "Torch. Shmrn's still out there. Let's go and see."
+radio    "Torch. Vega's still out there. Let's go and see."
 
 mission  SHMRN2
 node     SHMRN
-title    Patrol: the Shmrn pocket, 3 nav points
+title    Patrol: the Vega pocket, 3 nav points
 type     patrol
 music    briefing
 fighter  LANCELT
@@ -2559,10 +2600,11 @@ ship     ARISTON 1 nav5 count=2 at=0,5000,-10000
 ship     ARISTON 1 nav5 count=2
 ship     CONVOLN 1 nav2 count=2 at=0,2500,5000 also=7
 ship     CONVOLN 1 nav4 count=2 at=-5000,1000,-5000 also=6
+goal     kill ANAXIDM nav3 1
 field    asteroid 20000 0 -35000 5000 level=1
 field    asteroid 20000 0 -35000 5000 level=1
 bar      left=TORCH middle=KESTREL right=DRIFTER
-talk     bar DRIFTER TORCH "Long odds against Shmrn."
+talk     bar DRIFTER TORCH "Long odds against Vega."
 talk     bar TORCH DRIFTER "I'm in it, Drifter. I've been in it for a week."
 talk     bar DRIFTER TORCH "Three years at ten a week, at fifty to one. Seventy-eight thousand credits."
 talk     bar TORCH DRIFTER "Where are you going to get seventy-eight thousand credits?"
@@ -2602,7 +2644,7 @@ radio    "Torch. Three points. I've got a long way to go, and it's the right way
 
 mission  SHMRN3
 node     SHMRN
-title    Patrol: the Shmrn pocket, 3 nav points
+title    Patrol: the Vega pocket, 3 nav points
 type     patrol
 music    briefing
 fighter  LANCELT
@@ -2639,6 +2681,7 @@ ship     CONVOLN 1 nav5 count=2 at=-10000,2000,10000 also=6
 ship     CLEOMEN 1 nav2 count=2 at=-5000,0,-5000
 ship     NICANDR 1 nav3 count=2 at=0,5000,5000
 ship     AGASICL 1 nav3 at=5000,5000,5000
+goal     escort VIGILNC nav0 1
 field    mine -40000 10000 5000 5000 level=1
 field    mine -65000 14000 -15000 5000 level=1
 bar      left=FROST middle=PRIME right=ANCHOR
@@ -2656,7 +2699,7 @@ say      bar PRIME TALLY "Your brother's stopped paying your tab. You owe me for
 say      bar PRIME PRIME "Worth every credit."
 say      bar FROST FROST "Everyone's being very cheerful. Make sure Torch is ok for me. I'm worried he's not going to be."
 lounge   left=KESTREL middle=TORCH right=-
-say      lounge TORCH TORCH "You've been wanting to ask. I took the last courier out of Shmrn. It was my sister's seat."
+say      lounge TORCH TORCH "You've been wanting to ask. I took the last courier out of Vega. It was my sister's seat."
 say      lounge TORCH you "Your sister?"
 say      lounge TORCH TORCH "Ines. Someone had to carry the distress codes out. She put them in my hand, and she put me on the ship."
 say      lounge TORCH TORCH "I carried them. Nobody came. Three years. I ran, Wildcard. That's all I did."
@@ -2675,7 +2718,7 @@ radio    "Torch. Starboard side. Stay close. I've got something to say to someon
 
 mission  SHMRN4
 node     SHMRN
-title    Patrol: the Shmrn pocket, 3 nav points
+title    Patrol: the Vega pocket, 3 nav points
 type     patrol
 music    briefing
 fighter  LANCELT
@@ -2728,6 +2771,7 @@ ship     AGIS 1 nav3 count=2 at=15000,-2500,-5000
 ship     AGIS 1 nav3 count=2
 ship     CLEOMEN 1 nav8 count=2 at=5000,0,-15000
 ship     CLEOMEN 1 nav8 count=2
+goal     kill LEONIDS nav2 1
 field    mine 20000 0 -30000 5000 level=1
 wipe     ECHO
 bar      left=TORCH middle=ECHO right=COMET
@@ -2744,7 +2788,7 @@ say      bar COMET you "What did you say?"
 say      bar COMET COMET "I asked for the roster. What's your name?"
 say      bar COMET you "It's Wildcard."
 say      bar COMET COMET "I know. I wanted to hear you say it. Go on, get out of here."
-say      bar TORCH TORCH "Shmrn's still out there. It's about ten jumps from here. Sorry. Force of habit."
+say      bar TORCH TORCH "Vega's still out there. It's about ten jumps from here. Sorry. Force of habit."
 say      bar TORCH TALLY "That's the first joke you've made in three years."
 say      bar TALLY TALLY "This medical's good for another month. I don't think I'm going to need it. Good."
 say      bar TALLY you "You sound disappointed."
@@ -2812,6 +2856,7 @@ ship     ARISTON 1 nav1 at=-10000,1000,0 prey=OX
 ship     ARISTON 1 nav3 count=2 prey=OX
 ship     ARISTON 1 nav3 count=2 prey=OX
 ship     CONVOLN 1 nav4 count=3 at=5000,-2500,0 prey=OX
+goal     escort OX nav1 1
 bar      left=- middle=PRIME right=COMET
 talk     bar PRIME COMET "Pre-flight complete. I read it twice."
 talk     bar COMET PRIME "You don't have to do that."
@@ -2840,7 +2885,7 @@ say      lounge FROST FROST "I've got the med bay. There are a hundred and ninet
 say      lounge FROST you "Are you all right?"
 say      lounge FROST FROST "Yes. That's the terrible part. Go on, check on your wingman. He's sixty-one."
 say      lounge TORCH TORCH "Kit's got a Franklin on her floor, fuelled. She's pretending not to see me look at it."
-say      lounge TORCH you "You'd never reach Shmrn from here."
+say      lounge TORCH you "You'd never reach Vega from here."
 say      lounge TORCH TORCH "No. Fifty to one, as I recall. Give my ten to whoever's holding the book."
 say      lounge KESTREL KESTREL "I couldn't have reached him. I've done the math, every way there is. I've done it four hundred times."
 say      lounge KESTREL you "Kestrel. Nobody could have."
@@ -2858,7 +2903,7 @@ type     patrol
 music    briefing
 fighter  FRANKLN
 briefing "The situation is getting worse. We've lost the last relay at Wolf 359, and they're coming here next."
-briefing alive=TORCH "Torch took a fighter last night and jumped for Shmrn, alone. Nobody stopped him. Nor did I."
+briefing alive=TORCH "Torch took a fighter last night and jumped for Vega, alone. Nobody stopped him. Nor did I."
 briefing "We have half a dozen fighters circling Nav 1, seventy-five thousand out, waiting for something."
 briefing "It might be a tanker. It's more likely the first of their cruisers, an Anaxidamus."
 briefing "You and Tally go and look. A Franklin and an Ox stay with us, and the turrets are off."
@@ -2956,6 +3001,7 @@ ship     NICANDR 1 nav1 count=2 at=-5000,2500,-10000 prey=KAHAN
 ship     NICANDR 1 nav1 count=2 at=-10000,-1000,0 prey=KAHAN
 ship     CONVOLN 1 nav3 count=2 at=5000,0,15000 prey=KAHAN
 ship     CONVOLN 1 nav3 count=2 prey=KAHAN
+goal     escort KAHAN nav1 1
 field    mine 35000 0 15000 7500 level=2
 field    mine 35000 0 30000 5000 level=2
 bar      left=- middle=- right=COMET
@@ -3029,6 +3075,7 @@ ship     NICANDR 1 nav6 at=0,5000,5000
 ship     NICANDR 1 nav6 count=2
 ship     NICANDR 1 nav6 count=2
 ship     CLEOMEN 1 nav7 count=3 at=0,0,5000
+goal     escort VIGILNC nav0 1
 field    mine -40000 -5000 -10000 5000 level=2
 field    mine -75000 -10000 -15000 5000 level=2
 field    asteroid 0 0 10000 5000 level=2
@@ -3048,3 +3095,802 @@ say      deck TECH you "What's on your list now?"
 say      deck TECH TECH "Nothing. It all went on the fighters. You two are the list."
 radio    "Tally here. Wendell Greer, Vigilance. Last flight's a long way out. Let's keep the count going, kid."
 
+
+# Mirage: a desert planet (docs/terrain.md: the card draws it, so only with the card; not on the campaign's way, the
+# page's mission menu flies it alone).  The Vigilance holds in high orbit, 30,000 km over the planet (every planet
+# mission's launch since 2026-11-16: below); the patrol goes down over the dunes, to the Ox depot parked under the stone
+# arch, over the mesas, and home
+#
+# A planet mission's launch (nav 0, the world's origin) is 30,000 km over the planet's datum, 30 degrees of arc short of
+# its first ground waypoint on the side the launch faces away from (the player launches facing +z, level): the
+# autopilot's way down to it is some 49,000 km, coming in 16 to 20 degrees down, and the planet is ahead and below.
+# Laid out about a planet at 0 -72000 0 (the old launch 8,000 km up), each mission was moved whole, planet and nav points
+# and fields together, so its ground is the same under every point (the scratch orbit.py; the user, 2026-11-16: "it
+# struck me as a bit odd that the carrier was so close to the planet...it should likely be in high orbit")
+mission  SHMRNC
+node     SHMRN
+title    Canyon run: Mirage, the long gorge
+type     patrol
+music    briefing
+fighter  LANCELT
+briefing "Back to Mirage. The Aera are moving the Leonidas's stores up the long canyon in the north, on its floor."
+briefing "Nav 1 is the canyon's mouth. From there it winds north through the mountains to Nav 5."
+briefing "At Nav 2 an Agasicles sits on a pad by the river, loading the depot's stores. Burn it."
+briefing "Past the stone bridge at Nav 3 a cruiser waits for the next load. It will run for the end of the canyon."
+briefing "Catch it before Nav 5. If it gets there it jumps, and we lose it."
+briefing "Expect 2 Nicanders at Nav 1, 3 Agis at Nav 2, 2 Aristons at Nav 3 and 3 Nicanders at Nav 4."
+briefing "You and Torch go in low, between the walls. They're three thousand kilometres high, so mind the bends."
+briefing "They'll see you go in. Nicanders will come down over the rim all the way, a new one for each you kill."
+briefing you "And if they come at us from over the rim?"
+briefing "Then you'll see them before they see you. Tomorrow we go for the Leonidas. Dismissed."
+win      "The depot's burning and the cruiser never made its jump. That canyon is ours."
+win      TORCH "Between the walls the whole way. I didn't think the Lancelot would fit."
+win      alive=TORCH "Neither did I. Get some sleep, both of you. Tomorrow's the big one."
+lose     "The load got out of the canyon. The Leonidas will be ready for us."
+lose     TORCH "We'll go in anyway, Commander."
+planet   7 -12164 -88931 27917 64000
+nav      1 -12164 -25580 41059 ground reach=3000
+nav      2 -15702 -27573 48136 ground reach=3000
+nav      3 -10648 -30290 55212 ground reach=3000
+nav      4 -14691 -34174 62289 ground reach=3000
+nav      5 -8626 -38959 68860 ground reach=3000
+ground   canyon nav1 to=nav5 width=1800 wall=1300 depth=3000 rise=1800
+ground   pad nav2 radius=800 slope=500
+ground   arch nav3 span=1500 width=700 air=1900 thick=500 heading=4
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=TORCH
+ship     VIGILNC 0 nav0 role=home
+ship     NICANDR 1 nav1 count=2 at=-1305,-549,2646
+ship     AGASICL 1 nav2 role=stay
+ship     AGIS 1 nav2 count=3 at=280,-1236,3796
+ship     ANAXIDM 1 nav3 role=out jump=5 at=124,-844,1808
+ship     ARISTON 1 nav3 count=2 at=372,-2532,5424
+ship     NICANDR 1 nav4 count=3 at=264,-1581,2535
+ship     NICANDR 1 nav1 count=3 role=stream jump=5
+goal     nav 1 1
+goal     kill AGASICL nav2 3
+goal     nav 2 1
+goal     kill ANAXIDM nav3 4
+goal     nav 3 1
+goal     nav 4 1
+goal     nav 5 1
+goal     land 1
+bar      left=FROST middle=PRIME right=ANCHOR
+say      bar ANCHOR ANCHOR "A canyon three thousand kilometres deep. Stay on the floor and the walls cover you."
+say      bar ANCHOR you "And the bends?"
+say      bar ANCHOR ANCHOR "The bends are where the walls stop covering you."
+say      bar PRIME PRIME "A canyon run. They gave Torch a canyon run. I'm going to sulk."
+lounge   left=KESTREL middle=TORCH right=-
+say      lounge TORCH TORCH "Tomorrow's the Leonidas. Tonight's a canyon. I'd like to get to tomorrow."
+say      lounge TORCH you "We'll get there."
+say      lounge TORCH TORCH "Say it like you mean it, and I'll believe you."
+talk     deck TECH you "Lancelots in a canyon. I'm putting a bet in with Drifter on the walls."
+say      deck TECH TECH boost=armor "Double plate. The walls don't care what you're flying."
+radio    "Torch. Between the walls. Stay on me, and mind the bends."
+
+mission  SHMRNP
+node     SHMRN
+title    Strike: Mirage, the supply ship under the arch
+type     patrol
+music    briefing
+fighter  REDEEMR
+briefing "Before we go after anything big, we cut what feeds it."
+briefing "There's a planet in the pocket, Mirage. A Charillus sits under a stone arch at Nav 2, loading stores."
+briefing "Everything it loads goes to the Leonidas."
+briefing "The fleet's sent us a flight of Redeemers for it. They're old and slow, and their shields are paper."
+briefing "Four mass drivers and four dumbfires each. They were built for this sort of work."
+briefing "You and Torch take the Redeemers down. Intelligence expects 2 Aristons at Nav 1 and 2 Nicanders at Nav 2."
+briefing "Burn the Charillus, fly Nav 3, and come home. There will be 3 Agis at Nav 3."
+briefing "Don't try to dogfight in those things. Let them come to your guns."
+briefing TORCH "Paper shields. Lovely."
+briefing alive=TORCH "Then don't get hit, Torch. Dismissed."
+briefing dead=TORCH "Dismissed."
+win      "The Charillus is burning under its arch. The Leonidas just got hungrier. Good work."
+win      TORCH "Those Redeemers fly like pigs. I want one."
+lose     "The supply ship's still loading. The Leonidas eats tonight."
+planet   7 0 -74893 56808 64000
+nav      1 0 -10700 48720 ground reach=3000
+nav      2 2527 -11926 42149 ground reach=3000
+nav      3 -4044 -13402 37095 ground reach=3000
+ground   pad nav2 radius=1700 slope=800
+ground   arch nav2 span=1400 width=700 air=1400 thick=350 heading=0
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=TORCH
+ship     VIGILNC 0 nav0 role=home
+ship     ARISTON 1 nav1 count=2 at=-1500,500,2500
+ship     CHARILS 1 nav2 role=stay
+ship     NICANDR 1 nav2 count=2 at=-2500,700,-3000
+ship     AGIS 1 nav3 count=3 at=-1500,600,-2000
+goal     nav 1 1
+goal     kill CHARILS nav2 6
+goal     nav 2 1
+goal     nav 3 1
+goal     land 1
+bar      left=TORCH middle=KESTREL right=DRIFTER
+say      bar KESTREL KESTREL "Redeemers. I flew one at the academy. It flies like a brick and hits like a bigger one."
+say      bar DRIFTER DRIFTER "Three to one the Redeemers come back with more holes than paint."
+say      bar DRIFTER you "And the Charillus?"
+say      bar DRIFTER DRIFTER "No odds on the Charillus. That's a sure thing."
+lounge   left=COMET middle=ECHO right=FROST
+say      lounge COMET COMET "Don't turn with anything in a Redeemer. Point it, shoot it and keep going."
+say      lounge ECHO ECHO "I've seen them on the deck. They look like Kit built them out of spare doors."
+talk     deck TECH you "Redeemers. Older than me, and in better shape. I was up all night with them."
+say      deck TECH TECH boost=armor "Extra plate. The shields won't save you in one of these, so the plate has to."
+radio    "Torch. Big guns, paper shields. Let's get it done."
+
+mission  ENIGMAP
+node     ENIGMA
+title    Strike: Enigma's ice moon, the envoy
+type     secret
+music    briefing
+fighter  SCHROED
+briefing "Close the door, Wildcard. This one isn't for the briefing room."
+briefing "One more job before we leave Enigma, and it's a quiet one."
+briefing "The ice moon belongs to nobody. That's why the Aera and the Rlaan picked it to meet on."
+briefing "An Aera envoy came in last night in a Charillus. It's down on a pad at the end of a long canyon."
+briefing "If the Rlaan sign with them, we fight two fleets instead of one. That envoy doesn't leave the moon."
+briefing "The Rlaan guard the way down. Intelligence expects 2 Taizongs at Nav 1, and another on patrol past it."
+briefing "At Nav 2 a Rlaan destroyer holds over an ice arch, with 2 Zhuangzongs under it."
+briefing "Nav 3 is the canyon's mouth, with 2 Taizongs over it. Nav 4 is its end, and the envoy is there."
+briefing "Your nav computer has no fix on the canyon's end. It builds one from the first three points."
+briefing "Fly to all three, in any order. Until you have, there is no Nav 4 and nothing to find there."
+briefing "Heavy fighters and a destroyer. One Schroedinger won't last against all of them, so they won't see you."
+briefing "Your Schroedinger carries the device Kit has had under test. It's a cloak. Alt and C."
+briefing "While it's on, nothing out there knows you're there."
+briefing "Firing drops it. The afterburner and the comm let them see you while you use them. Your shields are down."
+briefing "If they see you near the envoy, or the first time you hit it, its pilot runs for the jump point."
+briefing "It needs three minutes to make its jump. Get in close behind it and keep firing."
+briefing "The envoy keeps 2 Aristons by it. Fight them or lose them when it burns. The envoy is the job."
+briefing "Nobody sees a Terran. The Aera will think the Rlaan burned their envoy, unprovoked, and hit back."
+briefing "So you don't fire on anything Rlaan. Not one shot. A Rlaan wreck with our holes in it ends the story."
+briefing "When the envoy burns, your computer will show a Nav 5, a Rlaan post the local Aera can reach."
+briefing "Go there cloaked, stay out of it, and watch them hit back. Then come home."
+briefing "If the envoy jumps instead, there's nothing to watch. Come home."
+briefing "The Vigilance won't wait in the open. She launches you in a field at the system's edge, then jumps out."
+briefing "Come back to the field and she'll jump back in for you. Fly out of it, and back in, by hand."
+briefing "The other pilots have been told the double jump is for navigational stability. Leave them thinking so."
+briefing you "Alone, Commander?"
+briefing "Alone. Two fighters can't hide as well as one, and two pilots can't keep a secret as well as one."
+briefing "Cloaked, the autopilot takes you past them. Let one see you and you fly it yourself."
+briefing "Not a word of this outside this room. Dismissed."
+win      "The envoy never left the moon. The Aera blame the Rlaan, and you watched them hit back."
+win      "There'll be no alliance signed this year. Well done, Wildcard. Not a word to the others."
+lose     "The envoy's away, and the Rlaan will hear the Aera out. We'll leave Enigma with two enemies watching."
+lose     you "They never saw me, Commander. That was the trouble. Neither did I see enough."
+lose     "Get some rest. We go again tomorrow."
+planet   101 -38116 -135904 83506 64000 kind=ice
+nav      1 -30116 -70925 81506 ground reach=3000
+nav      2 -36116 -71056 74506 ground reach=3000
+nav      3 -44116 -73501 67506 ground reach=3000
+nav      4 -52116 -80315 53506 ground last reach=3000
+nav      5 -32116 -76994 55506 ground sequel reach=3000
+nav      6 -33116 -70324 78006 ground hidden reach=2500
+field    asteroid 0 0 0 7000 level=1
+ground   arch nav2 span=1500 width=700 air=2000 thick=450 heading=-167
+ground   canyon nav3 to=nav4 width=1700 wall=1300 depth=2800 rise=1800
+ground   pad nav4 radius=900 slope=500
+ship     player 0 nav0
+ship     VIGILNC 0 nav0 role=home hide=10
+ship     TAIZONG 2 nav1 at=3500,400,1500 role=guard
+ship     TAIZONG 2 nav1 at=-3500,-300,-1500 role=guard
+ship     TAIZONG 2 nav6 at=1500,300,0 role=guard
+ship     RUIZONG 2 nav2 at=0,2600,0 role=stay
+ship     ZHUANG 2 nav2 count=2 role=guard
+ship     TAIZONG 2 nav3 count=2 at=1500,600,1300 role=guard
+ship     CHARILS 1 nav4 role=flee jump=180
+ship     ARISTON 1 nav4 count=2 at=1240,1056,2171 role=guard
+ship     TAIZONG 2 nav5 count=2 at=1500,300,0 role=guard
+ship     AGIS 1 nav5 count=3 at=-1500,-200,800 role=guard
+goal     nav 1 1
+goal     nav 2 1
+goal     nav 3 1
+goal     kill CHARILS nav4 6
+goal     nav 4 1
+goal     land 1
+bar      left=TORCH middle=PRIME right=ANCHOR
+say      bar PRIME PRIME "Kit's been bolting something into a Schroedinger all week. A device under test, they say."
+say      bar PRIME TALLY "I heard it makes a fighter vanish. Sensors, eyes, the lot."
+say      bar PRIME PRIME "If it did that, I'd have had one a year ago. I asked."
+say      bar PRIME TALLY "They know what you'd do with it, Prime. You'd be very quiet. For about a minute."
+say      bar ANCHOR ANCHOR "Rumor says it eats the shields while it runs. I'd want to know that before I opened fire."
+say      bar ANCHOR ANCHOR "And two jumps in a day, for navigational stability. First I've heard of a carrier needing that."
+lounge   left=COMET middle=- right=FROST
+say      lounge FROST FROST "There's talk of a fighter nobody can see. If they hand it to you, don't let it make you careless."
+say      lounge FROST you "You think it's real?"
+say      lounge FROST FROST "Unseen isn't the same as safe. And the quiet would get to you. Talk to yourself. Just not on the comm."
+say      lounge COMET COMET "A fighter you can't see. In my day you hid behind a rock."
+talk     deck TECH you "Voice down. The device is tuned. Don't use the comm, don't burn, and don't shoot until you mean it."
+say      deck TECH TECH boost=missile "Here's an extra missile. A Charillus takes some killing, and you only get the one surprise."
+say      deck TECH you "Thanks, Kit."
+say      deck TECH TECH "Bring her back with the paint on. Cloaked paint is still paint."
+
+mission  CEPHIDP
+node     CEPHID
+title    Strike: Cephid 17, the tanker in the dust
+type     patrol
+music    briefing
+fighter  FRANKLN
+briefing "Before the supply ships come in, there's one more thing on my list."
+briefing "The Aera have been fuelling their ships here from the red planet under us. Tactical has found where."
+briefing "A Charillus tanker sits on a pad at the end of a canyon. Burn it, and their fighters here go thirsty."
+briefing "You and Drifter take it. Nav 1, Nav 2, into the canyon at Nav 3, the tanker at Nav 4, and home."
+briefing "Intelligence expects 2 Cleomenes at Nav 1, 2 Aristons at Nav 2 and 2 Areus at Nav 3."
+briefing "At Nav 4 the tanker has a Cleomenes and 2 Agis with it. The canyon's long, so don't rush the walls."
+briefing "Mind the ground down there. A Franklin doesn't bounce."
+briefing DRIFTER "What are the odds on the tanker, Commander?"
+briefing alive=DRIFTER "Better than the odds on you, Drifter. Dismissed."
+briefing dead=DRIFTER "Dismissed."
+win      "That tanker lit up half the dust bowl. Their fighters will be flying on fumes. Good work."
+win      you alive=DRIFTER "Drifter called it before we got there."
+win      DRIFTER "I had it at three to one. I should have gone higher."
+lose     "The tanker's still down there. Their fighters will be full tomorrow."
+lose     DRIFTER "I'd have given you long odds on that, Commander. I didn't take them."
+planet   211 17077 -84198 38146 64000 kind=red
+nav      1 12077 -19165 44146 ground reach=3000
+nav      2 5077 -19814 37146 ground reach=3000
+nav      3 1077 -22157 29146 ground reach=3000
+nav      4 -6923 -28690 15146 ground reach=3000
+ground   canyon nav3 to=nav4 width=1800 wall=1300 depth=2800 rise=1800
+ground   pad nav4 radius=900 slope=500
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=DRIFTER
+ship     VIGILNC 0 nav0 role=home
+ship     CLEOMEN 1 nav1 count=2 at=-1500,500,2500
+ship     ARISTON 1 nav2 count=2 at=1000,300,2000
+ship     AREUS 1 nav3 count=2 at=1500,600,1500
+ship     CHARILS 1 nav4 role=stay
+ship     CLEOMEN 1 nav4 at=1150,939,2012
+ship     AGIS 1 nav4 count=2 at=-1150,-500,-500
+goal     nav 1 1
+goal     nav 2 1
+goal     nav 3 1
+goal     kill CHARILS nav4 5
+goal     nav 4 1
+goal     land 1
+bar      left=TORCH middle=ECHO right=COMET
+say      bar ECHO ECHO "Red planet, red dust. You'll be picking it out of the vents for a week."
+say      bar ECHO you "Have you been down there?"
+say      bar ECHO ECHO "Over it. Low. It gets into everything, even the way you think."
+say      bar COMET COMET "A tanker. Hit it in the middle and get clear. Don't stop to watch."
+lounge   left=KESTREL middle=DRIFTER right=PRIME
+say      lounge DRIFTER DRIFTER "Tanker job. Lovely. The bigger they are, the brighter they burn."
+say      lounge DRIFTER you "Is that a bet?"
+say      lounge DRIFTER DRIFTER "That's not a bet, that's science. The bet is whether Prime asks to come along."
+say      lounge PRIME PRIME "I'm not asking. I'm just saying I'd be good at it."
+talk     deck TECH you "A tanker. Don't fly through the fireball. I've seen people try."
+say      deck TECH TECH boost=missile "One more missile. Tankers burn, but they're thick. Put it in the middle."
+radio    "Drifter here. Red dirt and a fat tanker. I've seen worse days. Not many."
+
+mission  SHELTONP
+node     SHELTON
+title    Patrol: Shelton, the strip in the grass
+type     patrol
+music    briefing
+fighter  SCHROED
+briefing "Those Nicanders on our deck didn't come from a carrier. Tactical traced them to the planet."
+briefing "There's a strip in the grass down there. A Charillus brings them fuel and parts."
+briefing "It's parked at Nav 2, under a rock arch. They think we can't get at it there."
+briefing "You and Comet fly Nav 1, the strip at Nav 2, then Nav 3, and come home."
+briefing "Intelligence expects 2 Nicanders at Nav 1, 3 Nicanders at Nav 2 and 2 Aristons at Nav 3."
+briefing "Burn the Charillus if you can get a shot at it. The rest is a patrol."
+briefing COMET "We can get at it."
+briefing alive=COMET "I know you can, Comet. Take Wildcard with you, and both of you come back. Dismissed."
+briefing dead=COMET "Dismissed."
+win      "The strip's burning. That's the last time they come at the deck from Shelton."
+win      COMET "The Rookie flew under the arch. I didn't tell the Rookie to."
+win      alive=COMET "Neither did I. Get some rest, both of you."
+lose     "The strip's still there. Kit will have to put the turrets back together faster."
+lose     COMET "Next time, Commander."
+planet   307 -18426 -82744 40618 64000 kind=savanna
+nav      1 -12192 -16667 44774 ground reach=3000
+nav      2 -7306 -19135 36574 ground reach=3000
+nav      3 -15332 -17628 30306 ground reach=3000
+ground   pad nav2 radius=1700 slope=800
+ground   arch nav2 span=1500 width=800 air=1700 thick=400 heading=-169
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=COMET
+ship     VIGILNC 0 nav0 role=home
+ship     NICANDR 1 nav1 count=2 at=-1500,500,2500
+ship     CHARILS 1 nav2 role=stay
+ship     NICANDR 1 nav2 count=3 at=-2500,700,-3000
+ship     ARISTON 1 nav3 count=2 at=-1500,600,-2000
+goal     nav 1 1
+goal     kill CHARILS nav2 4
+goal     nav 2 2
+goal     nav 3 1
+goal     land 1
+bar      left=TORCH middle=- right=DRIFTER
+say      bar DRIFTER DRIFTER "Two to one Comet doesn't say a word to you the whole flight. Want some of that?"
+say      bar DRIFTER you "No."
+say      bar DRIFTER DRIFTER "Smart. She'll say one. It'll be 'Rookie'."
+say      bar TORCH TORCH "Grass all the way to the mountains. Somebody could farm that, after."
+lounge   left=COMET middle=ECHO right=FROST
+say      lounge COMET COMET "You did all right yesterday. Don't tell anyone I said so."
+say      lounge COMET you "I won't."
+say      lounge COMET COMET "Good. Under the arch, the strip's the easy part. Getting out is the hard part."
+say      lounge FROST FROST "If you go under that arch, go slow. Nobody ever crashed from going slow."
+talk     deck TECH you "Turrets are half done. The other half is in that strip, I'd bet."
+say      deck TECH TECH boost=armor "Extra plate. Nothing on the ground shoots back down there, but the ground itself is hard."
+radio    "Comet. Down we go, Rookie. Watch the rock."
+
+mission  CRUCIBLP
+node     CRUCIBL
+title    Escort: the Crucible's ash world, the lifeboat
+type     patrol
+music    briefing
+fighter  GAWAIN
+briefing "When the Kahan was hit, she put a lifeboat down on the ash world. Eleven of her crew are alive down there."
+briefing "An Ox went down for them last night. It's on the ground at Nav 2, in the lava fields, and it can't lift."
+briefing "The Aera are overhead, and they know what it is."
+briefing "You and Comet clear Nav 1, then go down to the Ox. When you reach it, it lifts and comes straight home."
+briefing "Intelligence expects 3 Nicanders at Nav 1 and 2 Areus at Nav 2. Bombers. They want the Ox, not you."
+briefing "Stay with it all the way. There may be more on the way up."
+briefing COMET "An Ox. Slow, fat and full of people."
+briefing alive=COMET "That's why it has you, Comet. Dismissed."
+briefing dead=COMET "Dismissed."
+win      "Eleven of the Kahan's people are on our deck. Her captain called. Twice."
+win      COMET "The Rookie stayed on the Ox. I stayed on the Rookie."
+lose     escort=lost "We lost the Ox, and everyone on it. I'll write to the Kahan myself."
+lose     "Go and get some rest."
+planet   401 16750 -85021 36427 64000 kind=ash
+nav      1 12562 -18555 43755 ground reach=3000
+nav      2 6656 -22799 50558 ground reach=3000
+nav      3 12750 -16021 42427 hidden reach=5000
+ground   pad nav2 radius=1400 slope=700
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=COMET
+ship     VIGILNC 0 nav0 role=home
+ship     NICANDR 1 nav1 count=3 at=-1500,500,2500
+ship     OX 0 nav2 role=back
+ship     AREUS 1 nav2 count=2 at=2500,1500,2500 prey=OX
+ship     NICANDR 1 nav3 count=2 at=2000,1000,-2000 prey=OX
+goal     nav 1 1
+goal     meet OX nav2 3
+goal     escort OX nav2 6
+goal     land 1
+bar      left=TORCH middle=PRIME right=COMET
+say      bar COMET COMET "A rescue. Fine. Just don't talk to me about the lava."
+say      bar COMET you "Why not?"
+say      bar COMET COMET "Because I'll be thinking about it already."
+say      bar PRIME PRIME "Ash and fire, and an Ox full of people. I'd have liked that one."
+lounge   left=KESTREL middle=DRIFTER right=ANCHOR
+say      lounge ANCHOR ANCHOR "An Ox climbs slowly. Fly above it, not ahead. The bombers come in from above."
+say      lounge DRIFTER DRIFTER "Eleven people. I'm not betting on that one. Some things you don't."
+talk     deck TECH you "An Ox out of a lava field. I'd like to see that Ox after, if there's any of it left."
+say      deck TECH TECH boost=fuel "Reserve tank. Down, up and home with an Ox. That's a long day in a Gawain."
+radio    "Comet. Ox first, Rookie. Then us. Then you."
+
+mission  OLDZIEYP
+node     OLDZIEY
+title    Strike: Oldziey's second planet, the north base
+type     patrol
+music    briefing
+fighter  FRANKLN
+briefing "The assault on the second planet goes in tomorrow. Tonight we take one of the four bases off the board."
+briefing "The north base is a Charillus on a pad at Nav 2, in the hills, feeding the other three."
+briefing "You and Prime take it. Intelligence expects 4 Agis at Nav 1 and 2 Nicanders at Nav 2."
+briefing "Burn it, fly Nav 3, and come straight home. There may be company on the way back."
+briefing PRIME "One base? We could do all four."
+briefing alive=PRIME "You'll do one, Prime, and you'll do it by the plan. Dismissed."
+briefing dead=PRIME "Dismissed."
+win      "The north base is dark. The assault goes in tomorrow with one problem fewer."
+win      PRIME "Told you. All four next time."
+win      alive=PRIME "One at a time, Prime. Get some rest, both of you."
+lose     "The base is still lit. The assault will pay for that."
+lose     PRIME "Put that one on me, Commander."
+planet   503 -23162 -75687 50705 64000 kind=ochre
+nav      1 -18974 -9114 44424 ground reach=3000
+nav      2 -25181 -12466 37583 ground reach=3000
+nav      3 -17967 -11787 33041 ground reach=3000
+ground   pad nav2 radius=1500 slope=800
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=PRIME
+ship     VIGILNC 0 nav0 role=home
+ship     AGIS 1 nav1 count=4 at=-1500,500,2500
+ship     CHARILS 1 nav2 role=stay
+ship     NICANDR 1 nav2 count=2 at=2000,600,-1500
+ship     ARISTON 1 nav3 count=2 at=-1500,800,-2000
+goal     nav 1 1
+goal     kill CHARILS nav2 5
+goal     nav 2 1
+goal     nav 3 1
+goal     land 1
+bar      left=TORCH middle=KESTREL right=DRIFTER
+say      bar KESTREL KESTREL "The hills down there are yellow. Sulphur. Don't breathe in, and don't go low for long."
+say      bar DRIFTER DRIFTER "Even money Prime asks for all four bases in the briefing."
+say      bar DRIFTER you "That's not much of a bet."
+say      bar DRIFTER DRIFTER "No. That's why it's even money."
+lounge   left=- middle=- right=PRIME
+say      lounge PRIME PRIME "A ground strike. In a Franklin. The brass has a sense of humour."
+say      lounge PRIME you "You'll be fine."
+say      lounge PRIME PRIME "I'll be magnificent. You just stay where I can see you."
+talk     deck TECH you "A base. In a Franklin. I'm not even going to ask whose idea that was."
+say      deck TECH TECH boost=missile "One more missile. Franklins weren't built for this. Neither was I."
+radio    "Prime here. North base. By the plan. I can do a plan."
+
+mission  DEFIANCP
+node     DEFIANC
+title    Patrol: Defiance, the depot under the arch
+type     patrol
+music    briefing
+fighter  SCHROED
+briefing "Defiance keeps a supply depot on the planet: an Ox, parked under a stone arch, full of what we'll need."
+briefing after=won "Ensign Rowe flew over it on her way in, and so did the Aristons on her tail."
+briefing after=lost "The Aristons that chased that Schroedinger flew right over it."
+briefing "The Aera know it's there now. They'll be back for it."
+briefing "You and Comet fly Nav 1, the depot at Nav 2, Nav 3 and home."
+briefing "Intelligence expects 3 Nicanders at Nav 2 and 2 Agis at Nav 3."
+briefing "Keep your nose up down there. The ground is the one thing out there that never misses."
+briefing you "Under the arch, Commander?"
+briefing "Under it, around it, through it if you have to. Just bring the depot through the day. Dismissed."
+win      "The depot's still under its arch. Nice flying, Wildcard."
+win      COMET "The Rookie went under the arch. Twice."
+lose     "The Aera had the run of that planet today. We'll be short of everything for a while."
+planet   607 -22169 -76988 49167 64000 kind=violet
+nav      1 -17013 -11319 45042 ground reach=3000
+nav      2 -14081 -13952 37036 ground reach=3000
+nav      3 -20122 -13601 32792 ground reach=3000
+ground   pad nav2 radius=1700 slope=800
+ground   arch nav2 span=1400 width=700 air=1400 thick=350 heading=-162
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=COMET
+ship     VIGILNC 0 nav0 role=home
+ship     OX 0 nav2 role=stay
+ship     NICANDR 1 nav2 count=3 at=-2500,700,-3000 prey=OX
+ship     AGIS 1 nav3 count=2 at=-1500,600,-2000
+goal     nav 1 1
+goal     nav 2 2
+goal     escort OX nav2 3
+goal     nav 3 1
+goal     land 1
+bar      left=- middle=PRIME right=COMET
+say      bar COMET COMET "A depot under a rock. Somebody thought that was clever. It was, until yesterday."
+say      bar PRIME PRIME "Purple. The whole planet's purple. I want a picture of me in front of it."
+lounge   left=KESTREL middle=TORCH right=ANCHOR
+say      lounge ANCHOR ANCHOR "Fourteen hundred kilometres of air under that arch, by the survey. Fly the middle."
+say      lounge ANCHOR you "And if I can't?"
+say      lounge ANCHOR ANCHOR "Then go round. The survey doesn't care how you get there."
+talk     deck TECH you "If you bring that Ox back scratched, I'm the one who has to look at it."
+say      deck TECH TECH boost=fuel "Reserve tank. It's a long way down and a long way back up."
+radio    "Comet. Down to the depot, Rookie. Mind the arch."
+
+mission  LIXISP
+node     LIXIS
+title    Escort: Lixis, the settlement in the jungle
+type     patrol
+music    briefing
+fighter  GAWAIN
+briefing "The vaccine reached the colony's main town. There's a second settlement in the jungle, and nothing has."
+briefing "An Ox is taking it down. It leaves with you, and it sets down on the settlement's pad at Nav 3."
+briefing "You and Anchor take it down. Intelligence expects 2 Aristons at Nav 1 and 3 Agis at Nav 2."
+briefing "They'll go for the Ox. Stay between them and it."
+briefing ANCHOR "Approach heights, Commander?"
+briefing alive=ANCHOR "Whatever keeps the Ox off the trees and out of their sights, Anchor. Dismissed."
+briefing dead=ANCHOR "Dismissed."
+win      "The Ox is down at the settlement, and so is the vaccine. They're lining up in the rain for it."
+win      you alive=ANCHOR "Anchor flew it by the book."
+win      alive=ANCHOR "He always does. Get some rest, both of you."
+lose     escort=lost "The Ox never got down. I'll have to tell the settlement there's another wait."
+lose     "Get some sleep."
+planet   709 16956 -84579 37349 64000 kind=jungle
+nav      1 13815 -17948 43630 ground reach=3000
+nav      2 8768 -20764 49630 ground reach=3000
+nav      3 4844 -23781 55518 ground reach=3000
+ground   pad nav3 radius=1500 slope=700
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=ANCHOR
+ship     VIGILNC 0 nav0 role=home
+ship     OX 0 nav0 role=out jump=3
+ship     ARISTON 1 nav1 count=2 at=-1500,500,2500 prey=OX
+ship     AGIS 1 nav2 count=3 at=2000,600,2000 prey=OX
+goal     escort OX nav0 8
+goal     nav 1 1
+goal     nav 2 1
+goal     land 1
+bar      left=FROST middle=PRIME right=ANCHOR
+say      bar FROST FROST "Harrow fever. I nursed it once. The vaccine works in a day, if it gets there."
+say      bar FROST you "Then it'll get there."
+say      bar FROST FROST "That's what I said, the last time. Make it true this time."
+say      bar ANCHOR ANCHOR "Jungle. Low cloud, wet air, nowhere to put down. I've read the survey twice."
+lounge   left=COMET middle=DRIFTER right=-
+say      lounge DRIFTER DRIFTER "I'm not taking bets on the Ox. Some things you just don't."
+say      lounge COMET COMET "Escort's simple, Rookie. You're the wall. Walls don't chase."
+talk     deck TECH you "The Ox is loaded. Every crate says FRAGILE. Every one."
+say      deck TECH TECH boost=armor "Extra plate. Bombers go for the Ox, and you'll be in the way. That's the job."
+radio    "Anchor to Wildcard. Ox in the middle, one of us on either side. It's a good plan. Let's fly it."
+
+mission  ATARAXIP
+node     ATARAXI
+title    Patrol: Ataraxia, the island chain
+type     patrol
+music    briefing
+fighter  FRANKLN
+briefing "The concert's been moved to the hangar deck, and nobody goes to it until the planet's clear."
+briefing "Tactical thinks the Aera have a supply ship hidden on one of the islands, under the rock."
+briefing "You and Echo fly the island chain. Nav 1, Nav 2, Nav 3 and home."
+briefing "Intelligence expects 2 Nicanders at Nav 1, 2 Nicanders at Nav 2 and 3 Agis at Nav 3."
+briefing "If you find the ship, burn it."
+briefing ECHO "And if it isn't there?"
+briefing alive=ECHO "Then you'll have had a nice flight over the sea, Echo. Dismissed."
+briefing dead=ECHO "Dismissed."
+win      "A Charillus, under an arch, on an island. Tactical owes me a drink. Well flown."
+win      ECHO "Wildcard spotted it. I'd have flown straight past."
+lose     "Whatever's down there is still down there. The concert's off."
+planet   811 -17451 -83775 38900 64000 kind=ocean
+nav      1 -13357 -18604 44017 ground reach=3000
+nav      2 -20484 -19942 49009 ground reach=3000
+nav      3 -28709 -19380 42994 ground reach=3000
+ground   pad nav2 radius=1700 slope=800
+ground   arch nav2 span=1500 width=800 air=1700 thick=400 heading=-90
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=ECHO
+ship     VIGILNC 0 nav0 role=home
+ship     NICANDR 1 nav1 count=2 at=-1500,500,2500
+ship     CHARILS 1 nav2 role=stay
+ship     NICANDR 1 nav2 count=2 at=2500,700,-2500
+ship     AGIS 1 nav3 count=3 at=-1500,600,-2000
+goal     nav 1 1
+goal     kill CHARILS nav2 4
+goal     nav 2 1
+goal     nav 3 1
+goal     land 1
+bar      left=TORCH middle=ECHO right=-
+say      bar ECHO ECHO "Islands. Water everywhere. I grew up on a planet like that. I hated it."
+say      bar ECHO you "Why?"
+say      bar ECHO ECHO "Nowhere to go but the sea. So I went up."
+say      bar TORCH TORCH "Water's flat. Flat is good. Flat doesn't hit you."
+lounge   left=COMET middle=DRIFTER right=FROST
+say      lounge FROST FROST "Three hundred and six people aboard who want a concert. No pressure."
+say      lounge DRIFTER DRIFTER "Five to one there's nothing on those islands but birds."
+talk     deck TECH you "If you ditch in that sea, I'm not coming to get the fighter. You, maybe."
+say      deck TECH TECH boost=fuel "Reserve tank. It's a lot of water to cross, and you can't land on it."
+radio    "Echo. Islands. Lovely. Let's go and find something to burn."
+
+mission  RIGELP
+node     RIGEL
+title    Strike: the Rigel relay's ground stations
+type     patrol
+music    briefing
+fighter  LANCELT
+briefing "The relay doesn't only talk from orbit. It has two ground stations on the frozen planet."
+briefing "Each one is a Charillus on a pad, one at Nav 2 and one at Nav 3. Command wants them both quiet."
+briefing "You and Frost take them. Intelligence expects 3 Aristons at Nav 1 and 2 Nicanders at Nav 2."
+briefing "There will be 2 Cleomenes at Nav 3. Heavy, slow, and they hit hard. Don't let them get behind you."
+briefing FROST "Are there Rlaan at the stations, Commander?"
+briefing alive=FROST "Not by our reports, Frost. Fly it as you find it. Dismissed."
+briefing dead=FROST "Dismissed."
+win      "Both stations are off the air. The relay's half deaf. Good flying."
+win      FROST "No Rlaan, Commander. Only Aera."
+win      alive=FROST "Good. Get some rest, both of you."
+lose     "The relay's still talking. We'll be hearing about it."
+planet   919 22882 -76171 50104 64000 kind=tundra
+nav      1 17648 -9581 44870 ground reach=3000
+nav      2 12773 -13241 38984 ground reach=3000
+nav      3 16816 -14091 32918 ground reach=3000
+ground   pad nav2 radius=1500 slope=700
+ground   pad nav3 radius=1500 slope=700
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=FROST
+ship     VIGILNC 0 nav0 role=home
+ship     ARISTON 1 nav1 count=3 at=-1500,500,2500
+ship     CHARILS 1 nav2 role=stay
+ship     NICANDR 1 nav2 count=2 at=2000,600,-1500
+ship     CHARILS 1 nav3 role=stay
+ship     CLEOMEN 1 nav3 count=2 at=-2000,700,1500
+goal     nav 1 1
+goal     kill CHARILS nav2 3
+goal     nav 2 1
+goal     kill CHARILS nav3 3
+goal     nav 3 1
+goal     land 1
+bar      left=FROST middle=PRIME right=ANCHOR
+say      bar FROST FROST "I asked about the Rlaan. They don't know. Nobody ever knows."
+say      bar FROST you "Would it change anything?"
+say      bar FROST FROST "Not the job. Me, maybe."
+say      bar PRIME PRIME "Ice and a Lancelot. I'd trade you."
+lounge   left=COMET middle=TORCH right=-
+say      lounge TORCH TORCH "Two stations, two pads. Hit one, and the other one knows you're coming."
+say      lounge COMET COMET "So hit the second one harder."
+talk     deck TECH you "Lancelots don't like the cold. Neither do I. Bring her back warm."
+say      deck TECH TECH boost=missile "One more missile. Two stations, and you'd only brought enough for one and a half."
+radio    "Frost to Wildcard. Two stations. I'll take the fighters, you take the ships."
+
+mission  BARNARDP
+node     BARNARD
+title    Patrol: Barnard's Star, the miners' camp
+type     patrol
+music    briefing
+fighter  GAWAIN
+briefing "Barnard's Star has one planet anybody would want to live on, and somebody does."
+briefing after=won "Your map found us the rest of the miners. They have a camp on the planet, at Nav 3."
+briefing after=lost "The miners we didn't find have a camp on the planet, at Nav 3. The Aera found it first."
+briefing "They have an Ox there for a hauler, their only way off. The Aera came over the camp this morning."
+briefing "Keep the Ox in one piece if you can. If you can't, clear the camp anyway, and come home."
+briefing "You and Kestrel go through the asteroids at Nav 1, then down over the forest to Nav 2 and the camp."
+briefing "Intelligence expects 2 Nicanders at Nav 1, 2 Agis at Nav 2 and 3 Nicanders at Nav 3."
+briefing KESTREL "Through the field, Commander? Or round it?"
+briefing alive=KESTREL "Through it, Kestrel. You'd only go through it anyway. Dismissed."
+briefing dead=KESTREL "Dismissed."
+win      "The miners are still mining. They've sent up a crate of something. Kit's opened it. I didn't ask."
+win      KESTREL "Green. Everything down there is green, Commander. I'd forgotten."
+lose     escort=lost "They lost their Ox. They'll have to sit it out down there, and that's on us."
+lose     "The camp's gone quiet. I don't know if that means hiding, or worse."
+planet   1013 -9002 -91246 20714 64000 kind=green
+nav      1 -995 -2000 13965 reach=6000
+nav      2 -2861 -29001 40159 ground reach=3000
+nav      3 -11024 -31721 45987 ground reach=3000
+ground   pad nav3 radius=1600 slope=800
+ground   arch nav3 span=1400 width=700 air=1500 thick=400 heading=-52
+field    asteroid -995 -2000 13965 9000
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=KESTREL
+ship     VIGILNC 0 nav0 role=home
+ship     NICANDR 1 nav1 count=2 at=-1500,500,2500
+ship     AGIS 1 nav2 count=2 at=2000,600,2000
+ship     OX 0 nav3 role=stay
+ship     NICANDR 1 nav3 count=3 at=-2500,700,-2500 prey=OX
+goal     nav 1 1
+goal     nav 2 1
+goal     nav 3 2
+goal     escort OX nav3 3
+goal     land 1
+bar      left=TORCH middle=KESTREL right=ANCHOR
+say      bar KESTREL KESTREL "A green planet. Trees, water, air. And they mine it. People."
+say      bar KESTREL you "You sound like you miss it."
+say      bar KESTREL KESTREL "I sound like I've never had it."
+say      bar ANCHOR ANCHOR "Asteroids first, ground at the end. Take the field slowly. The ground won't move."
+lounge   left=COMET middle=DRIFTER right=PRIME
+say      lounge DRIFTER DRIFTER "Kestrel through a field. That's not a bet. That's a certainty."
+say      lounge PRIME PRIME "I'd like to see a tree. Bring me a picture of a tree."
+talk     deck TECH you "Rocks out of the launch tube, then trees. You'll come back with both on the paint."
+say      deck TECH TECH boost=armor "Extra plate. Rocks first, then the ground, and both of them hit hard."
+radio    "Kestrel. Rocks, then forest. Stay high in the field, and keep low over the trees."
+
+mission  WOLF359P
+node     WOLF359
+title    Patrol: Wolf 359, the colony on the coast
+type     patrol
+music    briefing
+fighter  FRANKLN
+briefing "Wolf 359 has the nearest thing to Earth out here. Seas, snow on the mountains, green on the shore."
+briefing "There are four thousand colonists on the coast, and the Aera have started bombing them."
+briefing "The bombers hit the colony at Nav 2 every few hours, and refuel at a strip up the coast at Nav 3."
+briefing "You and Kit go down. Intelligence expects 2 Nicanders at Nav 1, 3 Areus at Nav 2 and 2 Agis at Nav 3."
+briefing "Keep the colony's Ox in one piece if you can. It's the only way off they have."
+briefing "And burn the Charillus at the strip on the way home."
+briefing TECH "I'll keep her flying, Commander. You keep the bombers off."
+briefing "Dismissed."
+win      "The colony's still standing, and the strip's gone. They're cheering on the comm. I left it on for a minute."
+win      TECH "Not a scratch on her. Well. One."
+lose     "The bombers will be back, and we won't always be there."
+planet   1145 16956 -84579 37349 64000 kind=earth
+nav      1 13862 -18943 43536 ground reach=3000
+nav      2 8868 -21543 49480 ground reach=3000
+nav      3 18990 -21088 51589 ground reach=3000
+ground   pad nav2 radius=1600 slope=800
+ground   pad nav3 radius=1400 slope=700
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=TECH
+ship     VIGILNC 0 nav0 role=home
+ship     NICANDR 1 nav1 count=2 at=-1500,500,2500
+ship     OX 0 nav2 role=stay
+ship     AREUS 1 nav2 count=3 at=2500,1500,2500 prey=OX
+ship     CHARILS 1 nav3 role=stay
+ship     AGIS 1 nav3 count=2 at=-1500,600,-2000
+goal     nav 1 1
+goal     nav 2 3
+goal     escort OX nav2 3
+goal     kill CHARILS nav3 3
+goal     nav 3 1
+goal     land 1
+bar      left=TORCH middle=PRIME right=COMET
+say      bar TORCH TORCH "Colonists. My grandmother was one. They don't leave. They dig in deeper."
+say      bar TORCH you "Did she?"
+say      bar TORCH TORCH "Every time. She outlived three wars and a husband."
+say      bar COMET COMET "Bombers don't turn. Come at them from the side, and don't sit behind their guns."
+lounge   left=KESTREL middle=ECHO right=FROST
+say      lounge FROST FROST "If you find people hurt down there, call it in. I'll go down with the medics."
+say      lounge ECHO ECHO "Colonists. I've flown cover for them before. They wave. Every time, they wave."
+radio    "Kit here. Low and slow over the colony. And don't scratch her."
+
+mission  LUYTENP
+node     LUYTEN
+title    Escort: Luyten's Star, the grey moon's miners
+type     patrol
+music    briefing
+fighter  FRANKLN
+briefing "There's one more lot of civilians in the system, and they're on the grey moon."
+briefing "Two hundred miners who wouldn't leave until their shift was done. Their shift's done."
+briefing "An Ox is down on their pad at Nav 2. It lifts as soon as you get there and comes straight home."
+briefing "You and Tally bring it in. Intelligence expects 2 Nicanders at Nav 1 and 2 Areus at Nav 2."
+briefing "There may be more on the way back up. Stay with the Ox."
+briefing TALLY "Two hundred of them. I'll have a rematch with every one."
+briefing alive=TALLY "Bring them home first, Tally. Dismissed."
+briefing dead=TALLY "Dismissed."
+win      "Two hundred and four miners on the deck. They brought their own coffee. Well flown."
+win      TALLY "The kid flew like there was a rematch riding on it."
+lose     escort=lost "The Ox didn't make it. I have the list of names. I'll read it tonight."
+lose     "Get some rest."
+planet   1301 -17495 -84372 37567 64000 kind=grey
+nav      1 -13339 -18295 43801 ground reach=3000
+nav      2 -7401 -21726 49680 ground reach=3000
+nav      3 -13495 -15372 42567 hidden reach=5000
+ground   pad nav2 radius=1400 slope=700
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=TALLY
+ship     VIGILNC 0 nav0 role=home
+ship     NICANDR 1 nav1 count=2 at=-1500,500,2500
+ship     OX 0 nav2 role=back
+ship     AREUS 1 nav2 count=2 at=2500,1500,2500 prey=OX
+ship     ARISTON 1 nav3 count=2 at=2000,1000,-2000 prey=OX
+goal     nav 1 1
+goal     meet OX nav2 2
+goal     escort OX nav2 6
+goal     land 1
+bar      left=- middle=- right=COMET
+say      bar COMET COMET "Miners. Stubborn. I like them already."
+say      bar COMET you "Tally's flying it."
+say      bar COMET COMET "Then they'll be home in time for his rematch. He'll make sure of that."
+lounge   left=KESTREL middle=- right=PRIME
+say      lounge PRIME PRIME "A grey moon. They've run out of colours for us out here."
+say      lounge KESTREL KESTREL "An Ox climbs slowly. Fly over it, not ahead of it."
+talk     deck TECH you "Last Ox in the system. I'd like it back, with its people in it."
+say      deck TECH TECH boost=fuel "Reserve tank. Last one. Bring the Ox home and I'll call it even."
+radio    "Tally here. Grey moon, slow Ox. Stay with me, kid."
+
+mission  ENIGMAT
+node     ENIGMA
+title    Strike: Enigma's ice moon, the tunnels
+type     patrol
+music    briefing
+fighter  SCHROED
+briefing "The Aera on the ice moon didn't only meet there. They've been living in it."
+briefing "There's an old mining tunnel under the ice, a long one that winds about. Their fighters stage in it."
+briefing "You and Frost go in at its mouth, Nav 1, and come out of its far end at Nav 8."
+briefing "Intelligence expects 2 Agis at Nav 3, 2 Nicanders at Nav 4, 2 Agis at Nav 5 and 3 Agis at Nav 7."
+briefing "At Nav 4 the tunnel forks. The branch goes on through Nav 5 and comes out on top."
+briefing "Out the branch's end and over the top, or back to the fork and on through Nav 7. Your call."
+briefing "The autopilot is no use in there. You fly every kilometre of it yourselves. Stay off the walls."
+briefing "Their Charillus tanker waits outside the far end, and their ace guards it in a Convolution."
+briefing "Come out of there ready to fight. Burn the tanker, then come home. Dismissed."
+win      "The tunnels are empty, their tanker's burnt, and their ace won't be waiting for anyone else. Good flying."
+lose     "They're still down there, and now they know we know. Get some rest."
+planet   101 0 -94000 0 64000 kind=ice
+nav      1 0 -38055 32300 ground reach=2000
+nav      2 4522 -40311 35639 ground hidden reach=2000
+nav      3 1497 -43417 40154 ground reach=2000
+nav      4 5404 -46417 43357 ground reach=2000
+nav      5 10730 -46276 42196 ground reach=2000
+nav      6 14696 -49747 44708 ground hidden reach=2000
+nav      7 2412 -49929 47170 ground reach=2000
+nav      8 6581 -53172 49628 ground reach=2000
+ground   tunnel nav1 to=nav4 width=1800 air=1400 depth=2600 wall=500 open=start
+ground   tunnel nav4 via=nav7 to=nav8 width=1800 air=1400 depth=2600 wall=500 open=end
+ground   tunnel nav4 via=nav5 to=nav6 width=1800 air=1400 depth=2600 wall=500 open=end
+ship     player 0 nav0
+ship     wingman 0 nav0 pilot=FROST
+ship     VIGILNC 0 nav0 role=home
+ship     AGIS 1 nav3 count=2 role=guard
+ship     NICANDR 1 nav4 count=2 role=guard
+ship     AGIS 1 nav5 count=2 role=guard
+ship     AGIS 1 nav7 count=3 role=guard
+ship     CHARILS 1 nav8 at=1840,-1085,1430 role=stay
+ship     CONVOLN 1 nav8 at=1505,336,2388 role=guard ai=ace
+goal     nav 1 1
+goal     nav 3 2
+goal     nav 4 2
+goal     nav 5 2
+goal     nav 7 2
+goal     kill CHARILS nav8 3
+goal     nav 8 2
+goal     land 1
+bar      left=TORCH middle=PRIME right=ANCHOR
+say      bar PRIME PRIME "A tunnel. A few thousand kilometres of ice over your head and an Agis round every bend."
+say      bar ANCHOR ANCHOR "Keep your speed down in there. You can't turn as tight as you think, and the walls don't move."
+say      bar PRIME TORCH "And the ace at the far end?"
+say      bar TORCH TORCH "Comes out of the dark, you come out of the dark. Whoever sees the other first."
+lounge   left=COMET middle=- right=FROST
+say      lounge FROST FROST "I'll keep to your left in there. Don't fire past me, and I won't fire past you."
+say      lounge COMET COMET "Tunnels. In my day the Kilrathi didn't dig."
+talk     deck TECH you "Fly it like a canyon with a lid on. And bring her back without the lid's paint on her."
+radio    "Frost here. Mouth's ahead. In we go."

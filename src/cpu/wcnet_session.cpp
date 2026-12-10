@@ -25,6 +25,8 @@
 #include "wcnet_tie.h"
 #include "wcnet_priv.h"
 #include "wcnet_tie_session.h"
+#include "wcnet_tiedemo.h"
+#include "wcnet_wc3.h"
 #include "wcnet_tv.h"
 #include "wcnet_transport.h"
 #include "wcnet_lobby.h"
@@ -65,6 +67,10 @@ static void pause_ms(int ms) {
     usleep(ms * 1000);
 #endif
 }
+
+// Wing Commander 1's protocol (Connect.protocol, Game.protocol): 2, hits carry their results (Damage.result,
+// Despawn.destroyed).  Older builds send none.
+enum { kProtocol = 2 };
 
 const char *NetConfig::kDefaultLobbyUrl = "https://pqrstuvw.xyz/lobbylink";
 const char *NetConfig::kDefaultPort = "13255";
@@ -177,6 +183,37 @@ static void liven_everyone() {
 
 enum { kMissionTreeSize = 8 * 19 };
 
+// WC1: an objective record (0x19 bytes from ds::objectiveTable) holds two near pointers to its names at +4 and +6.
+// They are the sender's own data segment's, which a host that is not WC.EXE (the SDL2 port) cannot give: each
+// machine keeps its own.
+enum { kObjectiveRecordSize = 0x19, kObjectiveNames = 4, kObjectiveNamesEnd = 8 };
+
+static bool is_objective_name_pointer(int i) {
+    if (!ds::known(ds::objectiveTable)) {
+        return false;
+    }
+    int at = (int)ds::navPointState + i - (int)ds::objectiveTable;
+    return at >= 0 && at % kObjectiveRecordSize >= kObjectiveNames && at % kObjectiveRecordSize < kObjectiveNamesEnd;
+}
+
+// The blob is another machine's memory, and the game indexes with two of each record's fields: the type word (two bytes
+// before the record's part of the blob: 0 a nav point, 1 to 4 a mission ship, -1 the table's end) and the byte after it,
+// that nav point (of 20) or mission ship (of 48).  The first record's type is our own.
+static bool mission_tree_in_range(const std::string &data) {
+    for (int at = 0; at < kMissionTreeSize; at += kObjectiveRecordSize) {
+        const int type = at ? (Bit16s)((Bit8u)data[at - 2] | ((Bit8u)data[at - 1] << 8)) : (Bit16s)rd16((Bit16u)(ds::navPointState - 2));
+        const int index = (Bit8s)data[at];
+        if (type == -1) {
+            continue;
+        }
+        if (type < 0 || type > 4 || index < 0 || index >= (type == 0 ? 20 : 48)) {
+            wclog(0, "the mission tree's record %d has type %d, index %d: keeping ours", at / kObjectiveRecordSize, type, index);
+            return false;
+        }
+    }
+    return true;
+}
+
 // (The nav-point progress table is WC.EXE's; WC2's is not mapped yet.)
 static void load_mission_tree_progress(const std::string &data) {
     if (!is_wc1()) {
@@ -186,9 +223,73 @@ static void load_mission_tree_progress(const std::string &data) {
         wclog(0, "unexpected mission tree length %d", (int)data.length());
         return;
     }
-    for (int i = 0; i < kMissionTreeSize; i++) {
-        wr8((Bit16u)(ds::navPointState + i), (Bit8u)data[i]);
+    if (!mission_tree_in_range(data)) {
+        return;
     }
+    for (int i = 0; i < kMissionTreeSize; i++) {
+        if (!is_objective_name_pointer(i)) {
+            wr8((Bit16u)(ds::navPointState + i), (Bit8u)data[i]);
+        }
+    }
+}
+
+// WC1's mission objectives (ds::objectiveTable, a record of 0x19 bytes each, a type word first and -1 after the
+// last): the flags byte at +3 holds 1 and 4, set in flight, and 2, "met", which only the objectives' evaluation
+// (ovr139:0000) sets, and that runs only when the pilot asks the carrier for landing clearance (ovr139:0557).  The
+// debriefing and the score read the 2s.  So in a room only the game of the pilot who asked had them, and a wingman's
+// landing, which ends everyone's mission, left the host and the others with none: in Gimle 1 the wingman who landed
+// was told the Exeter was saved and the other two that it was lost (the user, 2026-11-27, three players).  Since then
+// a wingman's PlayerEnd carries its flags, the host ORs them into its own as its flight loop returns (before its
+// landing, its debriefing and its score), and every other wingman takes the host's from its MissionEnd.
+enum { kObjectiveRecord = 0x19, kObjectivesMax = 15, kObjectiveFlags = 3 };
+
+static int objective_count() {
+    if (!is_wc1() || !ds::known(ds::objectiveTable)) {
+        return 0;
+    }
+    int n = 0;
+    while (n < kObjectivesMax && rd16((Bit16u)(ds::objectiveTable + kObjectiveRecord * n)) != 0xFFFF) {
+        n++;
+    }
+    return n;
+}
+
+static std::string read_objective_flags() {
+    std::string out;
+    const int n = objective_count();
+    for (int i = 0; i < n; i++) {
+        out.push_back((char)rd8((Bit16u)(ds::objectiveTable + kObjectiveRecord * i + kObjectiveFlags)));
+    }
+    return out;
+}
+
+static std::string objective_flags_text(const std::string &flags) {
+    std::string out;
+    char b[4];
+    for (size_t i = 0; i < flags.size(); i++) {
+        snprintf(b, sizeof(b), "%s%02x", i ? " " : "", (Bit8u)flags[i]);
+        out += b;
+    }
+    return out.empty() ? "none" : out;
+}
+
+// merge: OR them into ours (the host, a landing wingman's); else ours become them (a wingman, the host's).
+static void write_objective_flags(const std::string &flags, bool merge, const char *from) {
+    const int n = objective_count();
+    if (flags.empty() || n == 0) {
+        return;
+    }
+    if ((int)flags.size() != n) {
+        wclog(0, "objectives from %s: %d of them, ours %d: not taken", from, (int)flags.size(), n);
+        return;
+    }
+    const std::string before = read_objective_flags();
+    for (int i = 0; i < n; i++) {
+        const Bit16u at = (Bit16u)(ds::objectiveTable + kObjectiveRecord * i + kObjectiveFlags);
+        wr8(at, merge ? (Bit8u)(rd8(at) | (Bit8u)flags[i]) : (Bit8u)flags[i]);
+    }
+    wclog(1, "objectives from %s (%s): %s -> %s", from, merge ? "folded in" : "taken", objective_flags_text(before).c_str(),
+          objective_flags_text(read_objective_flags()).c_str());
 }
 
 // WC2's campaign record: a far-heap block, its length in words first.  The
@@ -232,6 +333,12 @@ static void load_campaign_state(const std::string &data) {
         wclog(0, "the server's campaign record is %d bytes, ours %d: keeping ours", (int)data.length(), n);
         return;
     }
+    // (the record's first word is its own length, which the next record is measured by: it stays what it is, or a
+    // record that says it is longer has the one after it written past the game's block)
+    if ((Bit8u)data[0] != mem_readb(rec) || (Bit8u)data[1] != mem_readb(rec + 1)) {
+        wclog(0, "the server's campaign record gives another length for itself: keeping ours");
+        return;
+    }
     for (int i = 0; i < n; i++) {
         mem_writeb(rec + i, (Bit8u)data[i]);
     }
@@ -252,6 +359,9 @@ static void populate_mission_end(MissionEnd *end) {
     tree->clear();
     for (int i = 0; i < kMissionTreeSize && is_wc1(); i++) {
         tree->push_back((char)rd8((Bit16u)(ds::navPointState + i)));
+    }
+    if (objective_count() > 0) {
+        end->set_objective_flags(read_objective_flags());
     }
     if (is_wc2()) {
         // (The record as the flight loop returned: what the campaign loop
@@ -325,7 +435,7 @@ static void apply_location(const Location &loc, int slot) {
     }
 }
 
-static void fill_health(ShipHealth *out, const ShipHealthState &h) {
+void fill_health(ShipHealth *out, const ShipHealthState &h) {
     out->Clear();
     for (int i = 0; i < 2; i++) {
         out->add_shield(h.shield[i]);
@@ -343,7 +453,7 @@ static void fill_health(ShipHealth *out, const ShipHealthState &h) {
     out->set_gun_energy(h.gunEnergy);
 }
 
-static bool parse_health(const ShipHealth &in, ShipHealthState *h) {
+bool parse_health(const ShipHealth &in, ShipHealthState *h) {
     if (in.shield_size() != 2 || in.shield_max_size() != 2 || in.armor_size() != 4) {
         return false;
     }
@@ -437,6 +547,9 @@ static int last_shared_end() {
 // it and scores it).
 static void populate_player_end(PlayerEnd *end, int status) {
     end->set_state((GameState)status);
+    if (objective_count() > 0) {
+        end->set_objective_flags(read_objective_flags());   // (WC1: what our game made of the objectives)
+    }
     if (status == EndLand && g_traits.missionTables && ds::known(ds::landedOn)) {
         int slot = (Bit16s)rd16(ds::landedOn);
         if (is_ship_slot(slot) && slot_in_use(slot)) {
@@ -476,6 +589,24 @@ static void set_wait_note(const std::string &note) {
     GFX_RedrawOverlay();
 }
 
+// Whether our game stands still in the flight (Presence.paused: paused, a menu, a scene of its own): the flight loop's top
+// last ran at g_loopAt (real ms), or a wait of ours held the game there; -1 out of the flight.  The top runs many times
+// a second while the game flies.
+static double g_loopAt = -1;
+enum { kStillMs = 2000 };
+static void flight_loop_ran() { g_loopAt = perf_now_ms(); }
+static void flight_loop_left() { g_loopAt = -1; }
+static bool game_stands_still() { return g_loopAt >= 0 && perf_now_ms() - g_loopAt > kStillMs; }
+
+// Presence is the link's sign of life (wc.proto): each side sends one every kPresenceEveryMs whatever its game is doing,
+// and a side that has had one from the other waits for it as long as they come.  A pause of any length is a pause (the
+// user, 2026-12-05: "it should be able to pause indefinitely since these games are usually 2 or 3 players tops ... As
+// long as they didn't exit the page"); a side that has sent nothing for kQuietMostMs has gone with its link up, its page
+// closed or its machine asleep ("If they did exit the page probably 30 seconds is already a lot").  A side that has never
+// sent one (an older build) sends nothing while its game stands still: it has the five minutes it had.  A pilot whose
+// game stands still is said to be paused while the others wait for it, as long as its Presence says so (kPausedFreshMs).
+enum { kPresenceEveryMs = 3000, kPausedFreshMs = 3 * kPresenceEveryMs, kQuietMostMs = 30000, kOldQuietMostMs = 300000 };
+
 // (local: the speaker's slot here, kInvalidSlot for a notice of the layer's own; the game picks a face by it)
 // Test aid: the picture as shown when a wait that stops the emulator begins (WCNET_DUMP_DIR/<name>.ppm): what the
 // player looks at all through it
@@ -496,7 +627,29 @@ static void chat_into_block(int local, const std::string &line) {
     wr16(ds::commTextTimer, (Bit16u)(rd16(ds::commTextTimer) + 1));
 }
 
-static void handle_incoming_chat(const Chat &chat) {
+// Another player's text as it is shown and logged: printable characters, and no more of them than a name or a chat
+// line can have (the page's own chat lines are 200 at most).  Any bytes arrive, of any length; a newline in a callsign
+// wrote log lines of its own.
+enum { kCallsignMost = 31, kChatMost = 256 };
+// The events taken from one frame of another machine's: a nav point's ships, a volley from every ship and the hits of
+// it are a few dozen; this is a hundred times that, and what stops a frame that has them without end.
+enum { kEventsMost = 4096 };
+
+static std::string shown_text(const std::string &text, size_t most) {
+    std::string out;
+    for (size_t i = 0; i < text.size() && out.size() < most; i++) {
+        const unsigned char c = (unsigned char)text[i];
+        if (c >= 0x20 && c != 0x7f) {
+            out.push_back((char)c);
+        }
+    }
+    return out;
+}
+
+static void handle_incoming_chat(const Chat &received) {
+    Chat chat = received;
+    chat.set_callsign(shown_text(received.callsign(), kCallsignMost));
+    chat.set_message(shown_text(received.message(), kChatMost));
     std::string formatted = chat.message();
     if (chat.callsign().length() > 1 && chat.callsign() != "BLUEHAIR") {
         formatted = chat.callsign() + ": " + chat.message();
@@ -509,7 +662,10 @@ static void handle_incoming_chat(const Chat &chat) {
         return;
     }
     incoming_text = formatted;
-    enqueue_chat_display(chat.ship_id(), chat.callsign(), chat.message());
+    // (the comm display is the flight's: a line that comes outside it is on the overlay, and no job waits for the launch)
+    if (g_session && g_session->in_space()) {
+        enqueue_chat_display(chat.ship_id(), chat.callsign(), chat.message());
+    }
 }
 
 // A line of our own: on the comms display in flight (it runs with the next
@@ -736,6 +892,7 @@ struct RemoteClient {
     Connection conn;
     std::string callsign;
     std::string missionTreeProgress;  // reported with a shared mission end
+    std::string objectiveFlags;       // WC1: its objectives' flags as its own mission ended (PlayerEnd)
     bool requestedBriefingStart;
     bool needsMissionStartState;
     bool inMission;              // takes part in the frame exchange
@@ -754,6 +911,12 @@ struct RemoteClient {
     Location lastLoc;
     double driftWorst = 0, driftWorstKm = 0, driftWindowAt = 0;
     int driftUpdates = 0;
+    int eventsLeft = 0;          // of its events, how many more this frame of ours replays (kGuestEventsMost)
+    // Its Presence: whether one has come (it keeps its link alive), and whether its game stands still, as of when
+    // (real ms).
+    bool keepsAlive = false;
+    bool paused = false;
+    double pausedAt = -1;
 
     explicit RemoteClient(int n)
         : net(n), seat(SEAT_WINGMAN), mannedTurret(-1), acked(0), lastFrame(0), lastFrameAt(0), fps(-1),
@@ -815,6 +978,7 @@ private:
 class ServerSession : public Session {
     int presencePlace_;                 // (presence_tick: what was last said, and when)
     bool presenceBriefed_;
+    bool presencePaused_ = false;
     double presenceAt_;
 public:
     // Takes ownership of the listener.
@@ -838,6 +1002,9 @@ public:
         for (size_t i = 0; i < clients_.size(); i++) {
             delete clients_[i];
         }
+        for (size_t i = 0; i < arriving_.size(); i++) {
+            delete arriving_[i];
+        }
         delete listener_;
     }
 
@@ -850,6 +1017,16 @@ public:
 
     virtual void queue_outgoing_event(const Event &ev) {
         *pendingFrame_.mutable_frame()->add_event() = ev;
+    }
+    virtual Bit64u last_outgoing_ticket() const {
+        return ((Bit64u)pendingFrames_ << 32) | (Bit32u)pendingFrame_.frame().event_size();
+    }
+    virtual Event *outgoing_event(Bit64u ticket) {
+        int n = (int)(Bit32u)ticket;
+        if ((Bit32u)(ticket >> 32) != pendingFrames_ || n < 1 || n > pendingFrame_.frame().event_size()) {
+            return NULL;
+        }
+        return pendingFrame_.mutable_frame()->mutable_event(n - 1);
     }
     virtual bool turret_manned(int turret) const {
         for (size_t i = 0; i < clients_.size(); i++) {
@@ -948,6 +1125,7 @@ public:
     }
 
     virtual void on_mission_reset() {
+        flight_loop_left();
         despawn_all_ships();
         spawns_.clear();
         health_.reset();
@@ -959,6 +1137,7 @@ public:
         for (size_t i = 0; i < clients_.size(); i++) {
             clients_[i]->leftThisMission = false;
             clients_[i]->missionTreeProgress.clear();
+            clients_[i]->objectiveFlags.clear();
             clients_[i]->seatSpawnFailed = false;
         }
         // inMission is cleared when the mission-end frame goes out (flush).
@@ -989,6 +1168,7 @@ public:
     }
 
     virtual void on_mission_ended() {
+        flight_loop_left();
         liven_everyone();
         // (A pilot who flew in this mission, to its end or until they died, ejected or landed, has flown one with
         // us: the next briefing waits for them.)
@@ -1007,6 +1187,17 @@ public:
         for (size_t i = 0; i < clients_.size(); i++) {
             if (!clients_[i]->missionTreeProgress.empty()) {
                 load_mission_tree_progress(clients_[i]->missionTreeProgress);
+            }
+        }
+        for (size_t i = 0; i < clients_.size(); i++) {
+            // (A wingman who ended its own mission first, the landing that ended ours among them: what its game made
+            // of the objectives, before our debriefing and score read them; the MissionEnd below takes them to the rest.)
+            RemoteClient *c = clients_[i];
+            if (!c->objectiveFlags.empty()) {
+                char who[32];
+                snprintf(who, sizeof(who), "player %d", c->net);
+                write_objective_flags(c->objectiveFlags, true, who);
+                c->objectiveFlags.clear();
             }
         }
         MissionEnd *end = pendingFrame_.mutable_frame()->mutable_mission_end();
@@ -1031,6 +1222,7 @@ public:
     }
 
     virtual void on_frame_top() {
+        flight_loop_ran();
         if (ignoreNextFrameTop_) {
             ignoreNextFrameTop_ = false;
             return;
@@ -1076,36 +1268,45 @@ public:
     // doing"): the host's own place to every guest when it changes or its mission begins or ends, and every few seconds,
     // with whether its mission has begun (a guest's briefing door opens then: rvBriefingLock); a guest gone, its place
     // forgotten.  Forced at the mission's start: the host may wait at its briefing for a guest (wait_for_lockstep), no
-    // async tick running meanwhile, and that guest's door must open
+    // async tick running meanwhile, and that guest's door must open.  In every game it is the link's sign of life, with
+    // whether our game stands still (kPresenceEveryMs).
     void presence_tick(bool force) {
-        if (!is_rv()) {
-            return;
-        }
-        int place = rv_where();
+        int place = 0;
         bool briefed = within_briefed_mission;
-        if (briefed && place >= 1 && place <= 5) {
-            place = 3;                      // (its mission begun at the door: the briefing)
-        }
-        for (int n = 1; n < 4; n++) {
-            bool here = false;
-            for (size_t i = 0; i < clients_.size(); i++) {
-                here = here || (clients_[i]->connected() && clients_[i]->net == n);
+        if (is_rv()) {
+            place = rv_where();
+            if (briefed && place >= 1 && place <= 5) {
+                place = 3;                  // (its mission begun at the door: the briefing)
             }
-            if (!here) {
-                rv_set_peer_where(n, 0);
+            for (int n = 1; n < 4; n++) {
+                bool here = false;
+                for (size_t i = 0; i < clients_.size(); i++) {
+                    here = here || (clients_[i]->connected() && clients_[i]->net == n);
+                }
+                if (!here) {
+                    rv_set_peer_where(n, 0);
+                }
             }
         }
+        const bool paused = game_stands_still();
         double now = perf_now_ms();
-        if (!force && place == presencePlace_ && briefed == presenceBriefed_ && now - presenceAt_ < 3000.0) {
+        if (!force && place == presencePlace_ && briefed == presenceBriefed_ && paused == presencePaused_ &&
+            now - presenceAt_ < kPresenceEveryMs) {
             return;
+        }
+        if (paused != presencePaused_) {
+            wclog(1, "our game %s", paused ? "stands still: the others are told we have paused" : "flies again");
         }
         presencePlace_ = place;
         presenceBriefed_ = briefed;
+        presencePaused_ = paused;
         presenceAt_ = now;
         NetworkMessage msg;
         msg.mutable_presence()->set_player(0);
         msg.mutable_presence()->set_place((Bit32u)place);
         msg.mutable_presence()->set_briefed(briefed);
+        msg.mutable_presence()->set_paused(paused);
+        msg.mutable_presence()->set_callsign(shown_text(get_callsign(), kCallsignMost));
         for (size_t i = 0; i < clients_.size(); i++) {
             if (clients_[i]->connected()) {
                 clients_[i]->conn.send(msg);
@@ -1122,7 +1323,13 @@ public:
             if (!c->connected()) {
                 continue;
             }
+            msg.Clear();   // (a guest with nothing to say is not taken for the one before it, whose message this still held)
             if (c->conn.poll(CAT_CHAT, msg).ok() && msg.has_chat()) {
+                // (a guest speaks from its own ship, whatever its message says: ship 0 is the leader, whose name the
+                // other guests take from a chat)
+                msg.mutable_chat()->set_ship_id((Bit32u)c->net);
+                msg.mutable_chat()->set_callsign(shown_text(msg.chat().callsign(), kCallsignMost));
+                msg.mutable_chat()->set_message(shown_text(msg.chat().message(), kChatMost));
                 handle_incoming_chat(msg.chat());
                 for (size_t j = 0; j < clients_.size(); j++) {
                     if (j != i && clients_[j]->connected()) {
@@ -1130,9 +1337,17 @@ public:
                     }
                 }
             } else if (msg.has_presence()) {
-                // a guest's place (RetroVega's rvWhere): ours to show, and the other guests' (by its player number)
+                // a guest's place (RetroVega's rvWhere): ours to show, and the other guests' (by its player number);
+                // its sign of life, and whether its game stands still
                 rv_set_peer_where(c->net, (int)msg.presence().place());
+                if (msg.presence().paused() != c->paused) {
+                    wclog(1, "player %d's game %s", c->net, msg.presence().paused() ? "stands still: paused" : "flies again");
+                }
+                c->keepsAlive = true;
+                c->paused = msg.presence().paused();
+                c->pausedAt = perf_now_ms();
                 msg.mutable_presence()->set_player((Bit32u)c->net);
+                msg.mutable_presence()->set_callsign(shown_text(c->callsign, kCallsignMost));
                 msg.mutable_presence()->clear_briefed();
                 for (size_t j = 0; j < clients_.size(); j++) {
                     if (j != i && clients_[j]->connected()) {
@@ -1575,6 +1790,7 @@ private:
             blockIfNone = false;
         }
         while (true) {
+            take_introductions(blockIfNone && !any_client_connected());
             bool block = blockIfNone && !any_client_connected();
             if (block) {
                 wclog(1, "waiting for a client to connect (%s)", listener_->describe().c_str());
@@ -1584,34 +1800,68 @@ private:
             if (!s) {
                 return;
             }
-            if (!adopt_client(s)) {
+            if (!arrive(s)) {
                 return;
             }
         }
     }
 
-    // A new connection made a client; false when there was no seat for it.
-    bool adopt_client(Stream *s) {
-        RemoteClient *c = allocate_client();
-        if (!c) {
+    // A new connection waits for its pilot's Connect (take_introductions); false when there is no seat for it.
+    bool arrive(Stream *s) {
+        if (!allocate_client()) {
             wclog(1, "no free player slot; refusing %s", s->describe().c_str());
             s->close();
             delete s;
             return false;
         }
-        c->roomSeat = s->room_seat();
-        c->conn.adopt(s);
-        NetworkMessage msg;
-        if (!c->conn.recv(CAT_GAME, msg).ok() || !msg.has_connect()) {
-            wclog(0, "client did not introduce itself");
-            c->disconnect();
-            return true;
+        // (a Connection from the first: the room's password is its business, and comes before the Connect)
+        Connection *arriving = new Connection();
+        arriving->adopt(s);
+        arriving_.push_back(arriving);
+        return true;
+    }
+
+    // The arriving connections whose Connect has come are adopted; one that sent anything else first is closed.
+    // They are read without waiting, so that a link carrying nothing yet holds nobody up, unless `wait` (a host
+    // alone over TCP waits for its first wingman): then the first one is waited for.
+    void take_introductions(bool wait) {
+        for (size_t i = 0; i < arriving_.size();) {
+            Connection *arriving = arriving_[i];
+            NetworkMessage msg;
+            RecvStatus st = wait && i == 0 ? arriving->recv(CAT_GAME, msg) : arriving->poll(CAT_GAME, msg);
+            if (st.no_data()) {
+                i++;
+                continue;
+            }
+            arriving_.erase(arriving_.begin() + i);
+            if (!st.ok() || !msg.has_connect()) {
+                wclog(0, "client did not introduce itself (%s)", arriving->describe().c_str());
+                delete arriving;
+                continue;
+            }
+            adopt_client(arriving, msg.connect());
+            delete arriving;
         }
-        c->callsign = msg.connect().callsign();
+    }
+
+    void adopt_client(Connection *arriving, const Connect &connect) {
+        RemoteClient *c = allocate_client();
+        if (!c) {
+            wclog(1, "no free player slot; refusing %s", arriving->describe().c_str());
+            return;
+        }
+        c->roomSeat = arriving->room_seat();
+        c->conn.take_over(*arriving);
+        c->callsign = shown_text(connect.callsign(), kCallsignMost);
         c->leftThisMission = false;
+        c->keepsAlive = false;
+        c->paused = false;
+        c->pausedAt = -1;
         presencePlace_ = -1;            // (the newcomer told where the host is at the next tick)
         c->missionTreeProgress.clear();
-        wclog(1, "%s connected as player %d (%s)", c->callsign.c_str(), c->net, c->conn.describe().c_str());
+        c->objectiveFlags.clear();
+        wclog(1, "%s connected as player %d (%s, protocol %u)", c->callsign.c_str(), c->net, c->conn.describe().c_str(),
+              connect.protocol());
         std::map<int, std::string>::iterator was = flownWith_.find(c->roomSeat);
         if (was != flownWith_.end() && was->second != c->callsign) {
             flownWith_.erase(was);  // (somebody else in that seat now: they have not flown with us)
@@ -1622,7 +1872,6 @@ private:
             // mark here had the host wait for the frames of a guest still in the bar)
             c->needsMissionStartState = true;
         }
-        return true;
     }
 
     // The lockstep (the user, 2026-11-03: "the first mission is freewheeling, but once a player has successfully
@@ -1712,9 +1961,11 @@ private:
             last = who;
             Stream *s = listener_->accept_within(250);
             if (s) {
-                adopt_client(s);
+                arrive(s);
             }
+            take_introductions(false);
             take_briefing_requests();
+            presence_tick(false);
         }
         wclog(1, "the other player is at the briefing: the mission begins");
     }
@@ -1817,6 +2068,9 @@ private:
             return false;
         }
         game->set_assigned_player_id(c->net);
+        if (is_wc1()) {
+            game->set_protocol(kProtocol);
+        }
         c->mannedTurret = -1;
         c->acked = frameNumber_;
         game->set_seat(c->seat);
@@ -1970,6 +2224,7 @@ private:
     }
 
     void reset_pending_frame() {
+        pendingFrames_++;
         pendingFrame_.Clear();
         pendingFrame_.set_epoch(epoch_);
         pendingFrame_.set_frame_number(frameNumber_);
@@ -2059,6 +2314,37 @@ private:
         }
     }
 
+    // What a frame of ours replays of each guest's shots and hits: a pilot's frames have a few, and a guest catching up
+    // sends a few dozen of them at once; the rest of a flood is dropped, and our frame, which carries each one on to
+    // the others, keeps within what every one of them takes in.
+    enum { kGuestEventsMost = 1024 };
+    bool take_event(RemoteClient *c) {
+        if (c->eventsLeft > 0) {
+            c->eventsLeft--;
+            return true;
+        }
+        if (c->eventsLeft == 0) {
+            wclog(1, "player %d: more than %d shots and hits in a frame of ours: the rest dropped", c->net, (int)kGuestEventsMost);
+            c->eventsLeft = -1;
+        }
+        return false;
+    }
+
+    // A guest the flight waits for that has gone quiet (kQuietMostMs, or kOldQuietMostMs for one that has never sent a
+    // Presence) is left behind.  What has come is taken first (drain_client): a stop of our own (the machine asleep)
+    // finds the guest's messages waiting for us.
+    bool gone_quiet(RemoteClient *c, double now) {
+        const double most = c->keepsAlive ? kQuietMostMs : kOldQuietMostMs;
+        if (!behind(c) || now - c->conn.heard_at() <= most) {
+            return false;
+        }
+        show_notice((c->callsign.empty() ? std::string("A wingman") : c->callsign) +
+                    (c->keepsAlive ? " has sent nothing for 30 seconds" : " has sent nothing for five minutes"));
+        wclog(0, "player %d has sent nothing for %d seconds: flying on without it", c->net, (int)(most / 1000));
+        c->disconnect();
+        return true;
+    }
+
     void merge_client_frame(RemoteClient *c, const Frame &frame, Bit64u frameNo) {
         if (c->seat != SEAT_WINGMAN) {
             // A drone or a gunner has no ship of its own here: its ending
@@ -2075,13 +2361,13 @@ private:
             }
             if (c->seat == SEAT_GUNNER) {
                 c->mannedTurret = frame.has_manned_turret() ? (int)frame.manned_turret() - 1 : -1;
-                for (int i = 0; i < frame.event_size(); i++) {
+                for (int i = 0; i < frame.event_size() && i < kEventsMost && take_event(c); i++) {
                     if (frame.event(i).has_turret()) {
                         enqueue_turret_fire(frame.event(i).turret());
                     }
                 }
             } else {
-                for (int i = 0; i < frame.event_size(); i++) {
+                for (int i = 0; i < frame.event_size() && i < kEventsMost && take_event(c); i++) {
                     if (frame.event(i).has_copilot()) {
                         apply_copilot(c, frame.event(i).copilot().action());
                     }
@@ -2091,6 +2377,9 @@ private:
         }
         if (frame.has_player_end()) {
             int status = frame.player_end().state();
+            if (frame.player_end().has_objective_flags()) {
+                c->objectiveFlags = frame.player_end().objective_flags();  // (WC1: folded into ours as our flight loop returns)
+            }
             if (is_wc2() && (status == EndLand || status == EndCarrier)) {
                 // In Wing Commander II a landing is the wingman's own
                 // (2026-10-14): it has left the mission, its ship leaves our
@@ -2154,16 +2443,24 @@ private:
                 }
             }
         }
-        for (int i = 0; i < frame.event_size(); i++) {
+        // (a frame's events are a job each for the game: a pilot's frame has a few shots and hits, never kEventsMost)
+        for (int i = 0; i < frame.event_size() && i < kEventsMost && take_event(c); i++) {
             const Event &ev = frame.event(i);
             if (ev.has_fire()) {
                 Event copy;
                 *copy.mutable_fire() = ev.fire();
                 copy.mutable_fire()->set_shooter(c->net);
                 enqueue_remote_event(copy);
+            } else if (ev.has_damage() && ev.damage().quantity() == 0) {
+                // (a hit of nothing: its game never reports one)
             } else if (ev.has_damage()) {
-                // One of that player's own rocks or mines hit a ship of ours.
-                enqueue_reported_damage(ev.damage());
+                // One of that player's own rocks or mines hit a ship of ours, or its guns did: the shooter is that
+                // player, whatever the report says.
+                Damage reported = ev.damage();
+                if (reported.has_shooter()) {
+                    reported.set_shooter((Bit32u)c->net);
+                }
+                enqueue_reported_damage(reported);
             } else if (ev.has_taunt() && is_rv()) {
                 // RetroVega: that player taunted a ship our AI flies: it turns on that player's ship.
                 int ship = NetworkShipId::from_net((int)ev.taunt().ship_id()).to_local();
@@ -2390,11 +2687,13 @@ private:
             }
         }
         resolve_seat_spawn();
+        const double now = perf_now_ms();
         for (size_t i = 0; i < clients_.size(); i++) {
             RemoteClient *c = clients_[i];
             if (!c->connected()) {
                 continue;
             }
+            c->eventsLeft = kGuestEventsMost;
             if (c->needsMissionStartState) {
                 c->needsMissionStartState = false;
                 if (!send_start_state(c)) {
@@ -2407,6 +2706,9 @@ private:
             if (!drain_client(c, !serverOnlyFlush)) {
                 wclog(1, "player %d disconnected", c->net);
                 c->disconnect();
+                continue;
+            }
+            if (!serverOnlyFlush && gone_quiet(c, now)) {
                 continue;
             }
             if (!serverOnlyFlush) {
@@ -2457,9 +2759,11 @@ public:
     // For ClientLagJob: takes in what has arrived; true while a client is
     // still too far behind for the server to go on.
     // *who: the first waited for, as the note says it ("Waiting for GUEST to launch...": no frame of its since its
-    // start state went, its pilot still on the deck; *launching says which it is)
-    bool clients_behind(std::string *who = NULL, bool *launching = NULL) {
+    // start state went, its pilot still on the deck; "GUEST paused": its game stands still), and *atOnce whether the
+    // note is said at once (those two: not a glitch of the link's)
+    bool clients_behind(std::string *who = NULL, bool *atOnce = NULL) {
         bool waiting = false;
+        const double now = perf_now_ms();
         for (size_t i = 0; i < clients_.size(); i++) {
             RemoteClient *c = clients_[i];
             if (!c->connected() || !c->inMission) {
@@ -2468,18 +2772,23 @@ public:
             if (!drain_client(c, true)) {
                 wclog(1, "player %d disconnected", c->net);
                 c->disconnect();
+            } else if (gone_quiet(c, now)) {
+                // (left behind)
             } else if (behind(c)) {
-                // However long: a wingman in flight that is in a scene of
-                // its own comes back, and running ahead would part the
-                // games.  One out of the flight loop says so (Frame.flying)
-                // and is not waited for; one whose game is gone closes its
-                // link (on_program_ended).
+                // A while: a wingman in flight that is in a scene of its own
+                // comes back, and running ahead would part the games.  One
+                // out of the flight loop says so (Frame.flying) and is not
+                // waited for; one whose game is gone closes its link
+                // (on_program_ended); one stopped for good is left behind; one whose
+                // game stands still is waited for as long as it says so.
                 if (!waiting && who) {
-                    std::string name = c->callsign.empty() ? std::string("the other player") : c->callsign;
-                    *who = c->lastFrameAt < c->startSentAt ? "Waiting for " + name + " to launch..."
-                                                           : "Waiting for " + name + "...";
-                    if (launching) {
-                        *launching = c->lastFrameAt < c->startSentAt;
+                    const bool launching = c->lastFrameAt < c->startSentAt;
+                    const bool paused = c->paused && now - c->pausedAt < kPausedFreshMs;
+                    *who = paused ? (c->callsign.empty() ? std::string("The other player") : c->callsign) + " paused"
+                         : launching ? "Waiting for " + (c->callsign.empty() ? std::string("the other player") : c->callsign) + " to launch..."
+                         : "Waiting for " + (c->callsign.empty() ? std::string("the other player") : c->callsign) + "...";
+                    if (atOnce) {
+                        *atOnce = launching || paused;
                     }
                 }
                 waiting = true;
@@ -2552,6 +2861,7 @@ private:
     }
 
     Listener *listener_;
+    std::vector<Connection *> arriving_;  // connections whose Connect has not come yet (take_introductions)
     std::vector<RemoteClient *> clients_;
     std::vector<int> allowedIds_;
     Bit32u epoch_;
@@ -2568,6 +2878,7 @@ private:
     } seatSpawn_;
     ServerSendBriefingStart lastBriefing_;
     NetworkMessage pendingFrame_;
+    Bit32u pendingFrames_ = 0;  // pendingFrame_ begun anew this many times (outgoing_event)
     SpawnRegistry spawns_;
     HealthPublisher health_;
     bool sendFrameAtIdle_;
@@ -2598,12 +2909,13 @@ class ClientSession;
 // had frozen the picture at the launch while the host's pilot was still on the deck).
 class StartStateJob : public VmJob {
 public:
-    explicit StartStateJob(ClientSession *client, double began = -1)
-        : client_(client), began_(began < 0 ? PIC_FullIndex() : began), done_(false) {}
+    explicit StartStateJob(ClientSession *client, double began = -1, double waitBegan = -1)
+        : client_(client), began_(began < 0 ? PIC_FullIndex() : began), waitBegan_(waitBegan < 0 ? perf_now_ms() : waitBegan),
+          done_(false) {}
     virtual bool start();
     virtual void finish() {
         if (!done_) {
-            g_trampoline.enqueue_front(new StartStateJob(client_, began_));
+            g_trampoline.enqueue_front(new StartStateJob(client_, began_, waitBegan_));
         }
     }
     virtual const char *describe() const { return "mission start state"; }
@@ -2611,17 +2923,19 @@ public:
 private:
     ClientSession *client_;
     double began_;
+    double waitBegan_;  // (real ms)
     bool done_;
 };
 
 class ServerFrameJob : public VmJob {
 public:
-    explicit ServerFrameJob(ClientSession *client, double began = -1)
-        : client_(client), began_(began < 0 ? PIC_FullIndex() : began), done_(false) {}
+    explicit ServerFrameJob(ClientSession *client, double began = -1, double waitBegan = -1)
+        : client_(client), began_(began < 0 ? PIC_FullIndex() : began), waitBegan_(waitBegan < 0 ? perf_now_ms() : waitBegan),
+          done_(false) {}
     virtual bool start();
     virtual void finish() {
         if (!done_) {
-            g_trampoline.enqueue_front(new ServerFrameJob(client_, began_));
+            g_trampoline.enqueue_front(new ServerFrameJob(client_, began_, waitBegan_));
         }
     }
     virtual const char *describe() const { return "server frame"; }
@@ -2629,12 +2943,22 @@ public:
 private:
     ClientSession *client_;
     double began_;
+    double waitBegan_;  // (real ms)
     bool done_;
 };
 
 class ClientSession : public Session {
     int presencePlace_;                 // (on_async_tick: our place as last said, and when)
+    bool presencePaused_ = false;
     double presenceAt_;
+    // The others' Presence, by player number (the host's 0): whose, whether its game stands still, as of when (real ms).
+    struct PeerPresence {
+        std::string callsign;
+        bool paused = false;
+        double at = -1;
+    };
+    std::map<int, PeerPresence> peers_;
+    bool hostKeepsAlive_ = false;       // the host has sent its own Presence: it keeps the link alive
 public:
     ClientSession()
         : presencePlace_(-1), presenceAt_(0), shipNet_(0), seat_(SEAT_WINGMAN), chase_(true), seatFrames_(-1), lastServerFrame_(0), lastServerFrameAt_(0),
@@ -2748,6 +3072,7 @@ public:
     }
 
     virtual void on_mission_reset() {
+        flight_loop_left();
         despawn_all_ships();
         entities_.reset();
         humans_.clear();
@@ -2789,6 +3114,7 @@ public:
     }
 
     virtual void on_mission_ended() {
+        flight_loop_left();
         liven_everyone();
         within_briefed_mission = false;
         // Out of the flight loop: said to the server, which waits for the
@@ -2814,6 +3140,13 @@ public:
             load_mission_tree_progress(missionTreeProgress_);
             missionTreeProgress_.clear();
         }
+        if (!objectiveFlags_.empty()) {
+            // (The host's, a landing wingman's folded in: our debriefing and score as the host's.  A wingman whose
+            // own landing ended the mission is out of its loop before the host's MissionEnd comes, and keeps its own,
+            // which are the ones the host folded in.)
+            write_objective_flags(objectiveFlags_, false, "the host");
+            objectiveFlags_.clear();
+        }
         if (!missionEndCampaignState_.empty()) {
             // The host's record as its flight loop returned, ours as ours
             // does: the campaign loop ahead branches the host's way.
@@ -2830,6 +3163,7 @@ public:
     }
 
     virtual void on_frame_top() {
+        flight_loop_ran();
         if (ignoreNextFrameTop_) {
             ignoreNextFrameTop_ = false;
             return;
@@ -2951,6 +3285,35 @@ public:
     }
     bool is_dead() const { return dead_; }
 
+    // A host that has gone quiet in flight or at the launch has stopped with its link up (its page closed, its machine
+    // asleep): we fly on alone.  Quiet is kQuietMostMs with nothing at all from a host that keeps the link alive
+    // (Presence), kOldQuietMostMs with no frame of an older one's.  What has come is taken before this is asked.  (The
+    // wait at the briefing has no end: a host may sit in the barracks as long as it likes.)
+    bool host_gone_quiet(double waitBegan) {
+        const double now = perf_now_ms();
+        if (dead_ || (hostKeepsAlive_ ? now - conn_.heard_at() <= kQuietMostMs
+                                      : now - std::max(waitBegan, lastServerFrameAt_) <= kOldQuietMostMs)) {
+            return false;
+        }
+        const char *why = hostKeepsAlive_ ? "The host has sent nothing for 30 seconds: flying on alone"
+                                          : "The host has sent nothing for five minutes: flying on alone";
+        show_notice(why);
+        drop(why);
+        return true;
+    }
+
+    // The pilot whose game stands still, as its Presence says (the host's first), while we wait: "" when none is.
+    std::string paused_pilot() const {
+        const double now = perf_now_ms();
+        for (std::map<int, PeerPresence>::const_iterator it = peers_.begin(); it != peers_.end(); ++it) {
+            if (it->second.paused && now - it->second.at < kPausedFreshMs) {
+                return !it->second.callsign.empty() ? it->second.callsign
+                       : it->first == 0 ? std::string("The host") : std::string("The other player");
+            }
+        }
+        return "";
+    }
+
     // How long the server may be silent in the high-latency mode before we
     // wait for it: the round trip plus a second, at least a second and a half.
     double silence_ms() const {
@@ -3043,12 +3406,18 @@ public:
         } else if (st.ok() && msg.has_in_flight_scene()) {
             host_scene((int)msg.in_flight_scene().scene());
         } else if (st.ok() && msg.has_presence()) {
-            // where another pilot is (the host's: whether its mission has begun, our briefing door open then)
+            // where another pilot is (the host's: whether its mission has begun, our briefing door open then), and
+            // whether its game stands still; the host's own is its sign of life (a guest's is relayed by any host)
             int player = msg.presence().has_player() ? (int)msg.presence().player() : 0;
             rv_set_peer_where(player, (int)msg.presence().place());
             if (player == 0) {
                 rv_set_briefing_lock(!msg.presence().briefed());
+                hostKeepsAlive_ = true;
             }
+            PeerPresence &peer = peers_[player];
+            peer.callsign = shown_text(msg.presence().callsign(), kCallsignMost);
+            peer.paused = msg.presence().paused();
+            peer.at = perf_now_ms();
         } else if (st.ok()) {
             handle_incoming_chat(msg.chat());
         } else if (st.failed()) {
@@ -3062,15 +3431,22 @@ public:
                 wclog(1, "connected to %s as %s (in the base)", conn_.describe().c_str(), callsign_.c_str());
             }
         }
-        // our own place to the host when it changes and every few seconds (RetroVega's rvWhere)
-        if (is_rv() && !dead_ && conn_.is_open() && hasSentConnect_) {
-            int place = rv_where();
+        // our own Presence to the host when it changes and every few seconds: our place (RetroVega's rvWhere), whether
+        // our game stands still, and our sign of life (kPresenceEveryMs)
+        if (!dead_ && conn_.is_open() && hasSentConnect_) {
+            int place = is_rv() ? rv_where() : 0;
+            const bool paused = game_stands_still();
             double now = perf_now_ms();
-            if (place != presencePlace_ || now - presenceAt_ >= 3000.0) {
+            if (place != presencePlace_ || paused != presencePaused_ || now - presenceAt_ >= kPresenceEveryMs) {
+                if (paused != presencePaused_) {
+                    wclog(1, "our game %s", paused ? "stands still: the host is told we have paused" : "flies again");
+                }
                 presencePlace_ = place;
+                presencePaused_ = paused;
                 presenceAt_ = now;
                 NetworkMessage mine;
                 mine.mutable_presence()->set_place((Bit32u)place);
+                mine.mutable_presence()->set_paused(paused);
                 conn_.send(mine);
             }
         }
@@ -3268,6 +3644,9 @@ private:
     bool send_connect() {
         NetworkMessage msg;
         msg.mutable_connect()->set_callsign(callsign_);
+        if (is_wc1()) {
+            msg.mutable_connect()->set_protocol(kProtocol);
+        }
         if (!conn_.send(msg)) {
             return false;
         }
@@ -3303,7 +3682,17 @@ private:
             set_wing_bumps_mode((int)b.wing_bumps());
         }
         load_mission_tree_progress(b.mission_tree_progress());
+        // (A mission's ending that came after our own loop had returned -- our own landing ended it -- is not left to
+        // be taken at the next mission's end.)
+        missionTreeProgress_.clear();
+        objectiveFlags_.clear();
         load_campaign_state(b.campaign_state());
+        // (Wing Commander 1 indexes its campaign's table with both: thirteen series, four missions each at most)
+        if (is_wc1() && (b.series_id() < 1 || b.series_id() > 13 || b.mission_id() > 3)) {
+            wclog(0, "the server flies series %u mission %u, which the campaign has not", b.series_id(), b.mission_id());
+            drop("the server's mission is not one of the campaign's");
+            return;
+        }
         wr8(ds::currentMission, (Bit8u)b.mission_id());
         wr8(ds::currentSeries, (Bit8u)b.series_id());
         if (g_traits.missionTables && b.has_mission_ship_table()) {
@@ -3319,6 +3708,9 @@ private:
     void apply_start_state(const NetworkMessage &msg) {
         const Game &game = msg.game();
         shipNet_ = game.assigned_player_id();
+        if (is_wc1() && !game.has_protocol()) {
+            wclog(1, "the host's build predates hit results (protocol %d): its hits are replayed from its seeds", kProtocol);
+        }
         seat_ = !game.has_seat() ? SEAT_WINGMAN : game.seat() == SEAT_DRONE ? SEAT_DRONE
               : game.seat() == SEAT_GUNNER ? SEAT_GUNNER : SEAT_WINGMAN;
         if (seat_ == SEAT_GUNNER) {
@@ -3432,6 +3824,7 @@ private:
                 wr16(ds::missionStatus, (Bit16u)end.game_update());
                 lastWrittenMissionStatus_ = end.game_update();
                 missionTreeProgress_ = end.mission_tree_progress();
+                objectiveFlags_ = end.objective_flags();
                 missionEndCampaignState_ = end.campaign_state();
                 wclog(1, "server ended the mission: %s", status_name(end.game_update()));
             }
@@ -3456,7 +3849,7 @@ private:
         }
         if (frame.humans_size() > 0) {
             std::set<int> humans;
-            for (int i = 0; i < frame.humans_size(); i++) {
+            for (int i = 0; i < frame.humans_size() && i < 256; i++) {   // (a room's pilots: a few)
                 humans.insert((int)frame.humans(i));
             }
             if (humans != humans_) {
@@ -3513,8 +3906,21 @@ private:
                 pendingHealth_.push_back(su);
             }
         }
-        for (int i = 0; i < frame.event_size(); i++) {
-            enqueue_remote_event(frame.event(i));
+        // (one fly-by a frame: the host's game starts one at a time, and each holds the picture for its frames)
+        bool flyby = false;
+        for (int i = 0; i < frame.event_size() && i < kEventsMost; i++) {
+            const Event &ev = frame.event(i);
+            if (ev.has_autopiloting() && !ev.autopiloting().finish_camera()) {
+                if (flyby) {
+                    wclog(1, "dropped a fly-by: another came in the same frame");
+                    Event rest = ev;
+                    rest.clear_autopiloting();
+                    enqueue_remote_event(rest);
+                    continue;
+                }
+                flyby = true;
+            }
+            enqueue_remote_event(ev);
         }
     }
 
@@ -3536,6 +3942,7 @@ private:
     GameState lastWrittenMissionStatus_;
     Bit32u lastVictoryPlusOne_;
     std::string missionTreeProgress_;
+    std::string objectiveFlags_;           // WC1: the host's objectives' flags from its MissionEnd, taken at our loop's return
     std::string missionEndCampaignState_;  // WC2: the host's campaign record at its flight loop's return
     bool isFresh_;
     bool hasRestartedMission_;
@@ -3560,16 +3967,17 @@ private:
 
 bool ClientLagJob::start() {
     std::string note;
-    bool launching = false;
-    if (g_session != server_ || !server_->clients_behind(&note, &launching)) {
+    bool atOnce = false;
+    flight_loop_ran();  // (our game waits, it has not paused)
+    if (g_session != server_ || !server_->clients_behind(&note, &atOnce)) {
         done_ = true;
         set_wait_note("");
         perf_idle_wait(PIC_FullIndex() - began_);
         return false;
     }
-    // (a guest still on the deck: said at once; a guest's link glitching in flight: only after a good while, the
-    // picture stands still meanwhile and the players know the network for what it is)
-    if (PIC_FullIndex() - began_ > (launching ? kLaunchNoteMs : kWaitNoteMs)) {
+    // (a guest still on the deck or paused: said at once; a guest's link glitching in flight: only after a good while,
+    // the picture stands still meanwhile and the players know the network for what it is)
+    if (PIC_FullIndex() - began_ > (atOnce ? kLaunchNoteMs : kWaitNoteMs)) {
         set_wait_note(note);
     }
     idle_call();
@@ -3577,7 +3985,8 @@ bool ClientLagJob::start() {
 }
 
 bool StartStateJob::start() {
-    if (g_session != client_ || client_->is_dead() || !client_->start_state_waiting()) {
+    flight_loop_ran();
+    if (g_session != client_ || client_->is_dead() || !client_->start_state_waiting() || client_->host_gone_quiet(waitBegan_)) {
         done_ = true;
         set_wait_note("");
         perf_idle_wait(PIC_FullIndex() - began_);
@@ -3591,17 +4000,25 @@ bool StartStateJob::start() {
 }
 
 bool ServerFrameJob::start() {
+    flight_loop_ran();
     // (The session can be gone: a drop tears it down at the next safe point.)
     if (g_session != client_) {
         done_ = true;
+        set_wait_note("");
         perf_idle_wait(PIC_FullIndex() - began_);
         return false;
     }
     bool due = client_->scene_due();  // (consumed whether or not a frame came)
-    if (client_->take_server_frame() || due) {
+    if (client_->take_server_frame() || due || client_->host_gone_quiet(waitBegan_)) {
         done_ = true;
+        set_wait_note("");
         perf_idle_wait(PIC_FullIndex() - began_);
         return false;
+    }
+    // (the host's game, or another guest's it waits for, stands still: said, as a guest still on the deck is)
+    const std::string paused = client_->paused_pilot();
+    if (PIC_FullIndex() - began_ > kLaunchNoteMs) {
+        set_wait_note(paused.empty() ? "" : paused + " paused");
     }
     idle_call();
     return true;
@@ -3738,7 +4155,11 @@ bool wc_net_chat_ready() {
         // chat with my buddy": the prompt opened only for Wing Commander's session).  TIE Fighter's room likewise (the
         // user, 2026-11-09: "hitting shift or 0 doesn't let me chat"): in flight (its registration desk takes a typed name)
         return (wc::priv_session_active() && wc::priv_in_flight()) || (tie_session_active() && tie_in_flight())
-               || (wc::tv_session_active() && wc::tv_in_flight());     // (Terminal Velocity's: in flight, where 0 is no key of its)
+               || (wc::tdm_session_active() && wc::tdm_in_flight())    // (the TIE Fighter demo's room: wcnet_tiedemo_session.cpp)
+               || (wc::tv_session_active() && wc::tv_in_flight())      // (Terminal Velocity's: in flight, where 0 is no key of its)
+               // (Wing Commander III's: in flight, where its 0 cycled the left VDU's screens, each of which has its own
+               // key: S, W, C, D)
+               || (wc::wc3_session_active() && wc::wc3_flying());
     }
     if (is_rv()) {
         return !rv_typing();
@@ -3825,8 +4246,16 @@ void wcnetSendChatMessage(const std::string &msg) {
         tie_session_chat(msg);          // (TIE Fighter's room: its own session, none of the commands below)
         return;
     }
+    if (!g_session && wc::tdm_session_active()) {
+        wc::tdm_session_chat(msg);      // (the TIE Fighter demo's room)
+        return;
+    }
     if (!g_session && wc::tv_session_active()) {
         wc::tv_session_chat(msg);       // (Terminal Velocity's room: wcnet_tv_session.cpp)
+        return;
+    }
+    if (!g_session && wc::wc3_session_active()) {
+        wc::wc3_session_chat(msg);      // (Wing Commander III's room: wcnet_wc3_session.cpp)
         return;
     }
     // "/rocks on", "/rocks soft" and "/rocks off" in the comms prompt are a

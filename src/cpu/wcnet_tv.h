@@ -30,6 +30,12 @@ void tv_check_hooks(Bit32u eip);
 // The program is in memory, and where (linear addresses).
 bool tv_found();
 
+// The page's Low detail (Shadows 486, Debris Off; off: Shadows Pentium, Debris Normal), written at the next frame's top.
+void tv_set_low_detail(bool on);
+
+// The next weapon with ammunition, chosen at the next frame (the page's split screen: the right pilot's R key).
+void tv_next_weapon();
+
 // The flight's facts (all 0 / false while not found).  Positions and angles are the game's: 32-bit world units,
 // angles 16-bit (0x10000 a turn) kept in 32-bit words.
 bool tv_in_flight();            // a level is being flown (frames seen within the last half second)
@@ -39,6 +45,7 @@ struct TvShip {
     Bit32s vel[3];              // per second (16.16 seconds: the game's frame time)
     Bit32s spin[3];             // the angles' rates
     Bit32s shield;              // 0x10000 full
+    Bit32s fuel;                // the afterburner's
 };
 bool tv_player(TvShip *out);
 int tv_level();                 // the campaign's level index (-1: none)
@@ -71,6 +78,25 @@ enum TvFn { TV_FN_FIRE = 0, TV_FN_DRAW_MODEL = 1, TV_FN_HIT = 2, TV_FN_LOAD_MODE
 Bit32u tv_fn(TvFn f);           // the function's linear address (0: none)
 Bit32u tv_data(int dataId);     // a tvsig::D_* address (0: none)
 
+// Split screen (wcnet_tv_split.cpp, WCTVSPLIT=1): two pilots at this machine.
+int tv_narrow_view();          // the narrow view (WCTVNARROW=1) in force: first column * 1000 + last, else 0
+bool tv_split_on();
+void tv_split_frame();          // at a frame's top
+void tv_split_places(std::vector<Bit32u> &out);   // more places to watch (linear), once the program is found
+bool tv_split_hook(Bit32u eip);  // one of them reached (true: nothing more to do there)
+int tv_split_live();            // whose frame this is: 0 pilot 1, 1 pilot 2 (-1: no split)
+void tv_split_key(int scan, bool down);
+void tv_split_draw();
+bool tv_split_ship(int pilot, TvShip *out);   // split screen: pilot 0's or 1's ship, whoever's frame this is
+void tv_split_level();          // a level about to be flown
+void tv_split_kill(int pilot);
+void tv_split_fuel(int n);      // (a rig's: !tvsplitfuel=<n>)  // (a rig's: !tvsplitdie=<1|2>)
+bool tv_split_key_filter(int kbdKey, bool pressed);
+void tv_split_key_scan(int scan, bool pressed);
+bool tv_split_mouse_button(int button, bool pressed);   // the mouse's buttons: true when ours (pilot 2's middle)
+bool tv_split_mouse_motion(float xrel, float yrel);     // its motion: true when ours (a middle drag)    // the real keyboard's key (pilot 1's)   // a key of the keyboard: true when it was a pilot's of ours
+bool tv_split_update(int obj);   // an object's update about to be made: true to skip it (the other pilot's frame flies it)           // at the remote ships' place: the other pilot's ship   // pilot 2's keys (the game's scan codes)
+
 // Key-script aids (wcnet_hooks.cpp): "!tv..." items; true when the item was one of ours.
 bool tv_script_item(const std::string &item, double t);
 
@@ -79,6 +105,8 @@ bool tv_script_item(const std::string &item, double t);
 // drawn, the call to be stepped over); at the cockpit copy's entry (its place; true: made, returned from); the check
 // mode's return to the game's code after its own (WCNET_TV_SPANS=check: true if it was the one awaited).
 void tv_span_reset();
+void tv_span_map_arm(const std::string &name);  // !tvspanmap=<name>: the next frame's pixels by the twin that drew them
+void tv_span_map_frame();                         // (at each frame's top)
 bool tv_span_setup(Bit32u codeDelta, Bit32u codeLo, Bit32u codeHi);
 bool tv_span_checking();
 bool tv_span_call();

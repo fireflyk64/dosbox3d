@@ -7,7 +7,7 @@
  * and the flight (flight.c: for now the drawing benchmark, 20 seconds in the
  * cockpit; the mission is still won 80% of the time at random).  The
  * debrief, the campaign's next move, and at the end "You win" or "You lose". */
-#include <stdio.h>
+#include "rvio.h"
 #include <string.h>
 #include <stdlib.h>
 #include "rv.h"
@@ -27,6 +27,7 @@
 #include "flight.h"
 #include "simulator.h"
 #include "game.h"
+#include "planet.h"
 
 enum { MODE_ROOM, MODE_TALK, MODE_BRIEF, MODE_DECK, MODE_DEBRIEF, MODE_BUNK,
        MODE_NAME, MODE_LOG, MODE_MESSAGE, MODE_ENDING, MODE_BOARD, MODE_DEAD, MODE_HOME, MODE_QUIT };
@@ -409,11 +410,42 @@ static void mission_want(int a, int b)
     ships_want(want, nw, 0);
 }
 
+/* the families of songs that have siblings (the user's soundtrack review, 2026-11-17: a second quarters song "which can
+ * be randomly selected when going into that room", a second bar song, the launch "should randomly select from 2", more
+ * for the debrief won, a variation of the carrier lost) */
+static const unsigned char __far k_quarters[] = { RV_MUSIC_QUARTERS, RV_MUSIC_QUARTER2 };
+static const unsigned char __far k_bar[] = { RV_MUSIC_BAR, RV_MUSIC_BAR2 };
+static const unsigned char __far k_launch[] = { RV_MUSIC_LAUNCH, RV_MUSIC_LAUNCH2 };
+static const unsigned char __far k_win[] = { RV_MUSIC_WIN, RV_MUSIC_WIN2 };
+static const unsigned char __far k_lost[] = { RV_MUSIC_LOST, RV_MUSIC_LOST2 };
+
+/* one of a family: the one playing, if it is of the family (a room re-entered, a talk, the debrief's second screen),
+ * else one by the music's dice */
+static int family_cue(const unsigned char __far *cues, int n)
+{
+    int k, now = music_playing();
+    for (k = 0; k < n; k++)
+        if (cues[k] == now)
+            return now;
+    return cues[music_pick(n)];
+}
+
 /* each room's song: the quarters and the locker, the lounge, the bar (and the rest) */
 static int room_song(int room)
 {
-    return room == RV_R_QUARTERS || room == RV_R_LOCKER ? RV_MUSIC_QUARTERS
-         : room == RV_R_LOUNGE ? RV_MUSIC_LOUNGE : room == RV_R_DECK ? RV_MUSIC_LAUNCH : RV_MUSIC_BAR;
+    return room == RV_R_QUARTERS || room == RV_R_LOCKER ? family_cue(k_quarters, 2)
+         : room == RV_R_LOUNGE ? RV_MUSIC_LOUNGE : room == RV_R_DECK ? family_cue(k_launch, 2) : family_cue(k_bar, 2);
+}
+
+/* a room's song as the room is entered: from its start or one of its sections' (its "sect" markers), by the clock (the
+ * user, 2026-11-17, of the lounge: "people never stay in this room for long and so we want them to hear different parts
+ * of the music"; of the bar's: "4 different sensible start points in this song and the original").  The same song
+ * already playing goes on (music.c cue_from) */
+static void room_music(int room, int fade_ms)
+{
+    int cue = room_song(room), n = music_sects(cue);
+    music_cue_sect(cue, fade_ms, n > 0 && cue != music_playing() && room != RV_R_DECK ? music_pick(n + 1) - 1 : -1);
+    /* (the deck's from its top: the launch theme's blocks are the deck, the catapult, the thrust ... in turn) */
 }
 
 static void enter_room(int room)
@@ -445,7 +477,7 @@ static void enter_room(int room)
         g_scene.underlay = flight_window_draw;
         g_scene.leave = flight_window_close;
     }
-    music_cue(room_song(room), 250);
+    room_music(room, 250);
     scene_draw();
     vid_fade(64);
 }
@@ -894,6 +926,12 @@ static void brief_overlay(int y0, int y1)
  * click; Esc leaves the rest.  With the wingman dead, " and NAME" is cut from "You and NAME ..." (rvdata holds every
  * briefing to that), so the mission is flown solo.  A debrief with the wingman lost in the flight says so first, and
  * that is where the loss becomes final (flying a mission again after dying undoes it, launch) */
+/* A secret mission's (missions.txt `type secret`; the user, 2026-11-20, of Enigma's envoy: "it's very secret so I think
+ * it should just be solberg talking to you directly not the whole briefing room.  We have a closeup solberg shot so we
+ * should use that only and skip the room for this...they wouldn't talk about a top secret mission with everyone"): every
+ * line in its speaker's close-up, the XO's too, the room, its screen and the pilots rising never shown; the debrief
+ * the same */
+#define BRIEF_SECRET (g_m.type == RV_TYPE_SECRET)
 static char __far g_xo_words[RV_TALK + 48];
 static int g_lost_wing = -1;
 static int g_line_room, g_line_at, g_lines_left, g_line_face;
@@ -946,12 +984,15 @@ static void line_page(int k)
     int who = t->speaker == RV_SPEAKER_YOU ? person_of(RV_ROLE_HERO) : t->speaker;
     g_line_at = k;
     g_stage_at = 0;
-    if (g_pilots[who].role == RV_ROLE_XO) {
+    if (g_pilots[who].role == RV_ROLE_XO && !BRIEF_SECRET) {
         line_face_off();
         say(who, line_words(t));
         vid_dirty(292, 378);
+    } else if (g_line_face && who == g_speaker) {   /* (the same face goes on: no fade between its lines) */
+        say(who, line_words(t));
+        vid_dirty(0, SCR_H);
     } else {
-        say(who, t->text);
+        say(who, line_words(t));
         g_line_face = show_face();
     }
 }
@@ -989,7 +1030,7 @@ static int enter_home(void)
     g_stage_at = 0;
     g_mode = MODE_HOME;
     rvWhere = RV_WHERE_DEBRIEF;         /* (home from the flight: Kit at the plate, then the debriefing) */
-    music_cue(g_won ? RV_MUSIC_WIN : RV_MUSIC_LOSE, 250);   /* (the debrief's: it carries on under what follows) */
+    music_cue(g_won ? family_cue(k_win, 2) : RV_MUSIC_LOSE, 250);   /* (the debrief's: it carries on under what follows) */
     vid_dirty(0, SCR_H);
     scene_draw();
     vid_fade(64);
@@ -1038,7 +1079,7 @@ static void start_briefing(int debrief)
     }
     if (!debrief)
         briefingStarted();
-    music_cue(debrief ? (g_won ? RV_MUSIC_WIN : RV_MUSIC_LOSE) : RV_MUSIC_BRIEFING, 250);
+    music_cue(debrief ? (g_won ? family_cue(k_win, 2) : RV_MUSIC_LOSE) : RV_MUSIC_BRIEFING, 250);
     scene_draw();
     vid_fade(64);
 }
@@ -1114,7 +1155,7 @@ static void enter_deck(void)
     g_clip_frame = 0;
     g_clip_at = g_now;
     g_mode = MODE_DECK;
-    music_cue(RV_MUSIC_LAUNCH, 250);
+    music_cue(family_cue(k_launch, 2), 250);
     scene_draw();
     vid_fade(64);
 }
@@ -1238,7 +1279,7 @@ static void enter_lost(void)
     g_lost_level = 0;
     g_lost_t0 = ticks();
     g_mode = MODE_DEAD;
-    music_cue(RV_MUSIC_LOST, 1500);
+    music_cue(family_cue(k_lost, 2), 1500);
     vid_dirty(0, SCR_H);
     scene_draw();
 }
@@ -1404,14 +1445,16 @@ static void flight_prepare(void)
     g_guest = rvNetRole == 2;
     if (g_guest) {
         uint16_t node = currentSeries, k = currentMission;
-        if (node < g_nnodes && k < RV_MISSIONS_PER_NODE && g_nodes[node].missions[k] < g_nmissions) {
-            camp_mission(g_nodes[node].missions[k], &g_m);
+        uint16_t mi = node < g_nnodes && k < RV_MISSIONS_PER_NODE ? g_nodes[node].missions[k] : 0xFFFF;
+        if (mi < g_nmissions) {
+            camp_mission(mi, &g_m);
             camp_load_rules(&g_m);      /* (its rules; its tables are the host's already) */
             /* the fighter the host's records give this pilot: its cockpit, and its sets among the flight's (the user,
              * 2026-11-03: "in the set with the franklin the wingman kept the schroedinger cockpit and the first mission
              * was not able to see any franklins at all": its own save's fighter had been loaded, not the host's) */
             g_camp.player_ship = (uint8_t)camp_flight_fighter();
             camp_follow(node, k);       /* (and its story where the host's is: the debrief moves it on with the host's) */
+            planet_mission(&g_m);       /* (the host's planet: its own mission's was its save's) */
             rocks_want(g_m.nfield > 0 || g_field > 0);
             RV_LOG("guest: the host's mission %.16Fs (node %u, mission %u there)", (char __far *)g_m.id, node, k);
         } else {
@@ -1510,13 +1553,18 @@ static void launch(void)
         g_camp.escort_lost = (uint8_t)logic_escort_lost();
     }
     g_prepared = 0;                     /* (the next flight meets again: a retry, the next mission) */
+    g_mk_acts = 0;
     if (g_winrate >= 0 || g_route || g_noflight)
         victoryPoints = won;
-    g_mk_acts = 0;
+    else                                /* won: every point the mission can give earned (the user, 2026-11-20: "don't
+                                           scold if they won the points"; logic_end's verdict, every enemy at the
+                                           points flown gone, had a toured patrol lost) */
+        victoryPoints = (uint16_t)(camp_points(-1) == camp_points(1));
     missionVictoryCalc();                           /* the layer's moment: a wingman's score becomes the host's (after
                                                        missionEnded, which flight_fly calls as the loop returns) */
     g_won = victoryPoints != 0;
-    g_points = camp_points(g_winrate >= 0 || g_route || g_noflight ? g_won : -1);   /* (a test's flight: all or none) */
+    g_points = camp_points(g_won ? 1 : g_winrate >= 0 || g_route || g_noflight ? 0 : -1);   /* (a test's flight: all
+                                                       or none; a guest's won: the host's word, every point) */
     mission_free_assets();
     RV_LOG("mission %.16Fs %s", (char __far *)g_m.id, g_won ? "won" : "lost");
     g_now = ticks();
@@ -1905,7 +1953,7 @@ static void bunk_input(const Input *in0)
             close_bunks();
             enter_room(RV_R_QUARTERS);
             sprintf(g_msg, "Bunk %d loaded: %s. Layer %u, mission %u.", g_bunk_sel + 1, g_camp.name,
-                    g_nodes[g_camp.node].layer, g_camp.mission + 1);
+                    g_nodes[g_camp.node].layer, camp_place(g_camp.node, g_camp.mission));
             message(g_msg);
         }
     }
@@ -1981,6 +2029,8 @@ static void log_overlay(int y0, int y1)
     /* the lattice: s at the top, v and l at the bottom */
     for (i = 0; i < (int)g_nnodes; i++) {
         int targets[2], t;
+        if (!g_nodes[i].layer)          /* (aside from the campaign's way: Mirage's) */
+            continue;
         log_place(i, row_h, &x, &y);
         targets[0] = g_nodes[i].good;
         targets[1] = g_nodes[i].bad;
@@ -1999,7 +2049,7 @@ static void log_overlay(int y0, int y1)
     log_place(RV_NODE_BAD, row_h, &x, &y);
     gfx_text(FONT_BODY, x - 6, y + 6, "L", RV_TEXT_WHITE, y0, y1);
     sprintf(s, "Layer %u, mission %u of %u.  Flown: %u.  Trend: %+d", g_nodes[g_camp.node].layer,
-            g_camp.mission + 1, camp_node_missions(g_camp.node), g_camp.flown, g_camp.trend);
+            camp_place(g_camp.node, g_camp.mission), camp_node_missions(g_camp.node), g_camp.flown, g_camp.trend);
     gfx_text(FONT_BODY, 300, 84, s, RV_TEXT_WHITE, y0, y1);
     if (g_nodes[g_camp.node].pass_mark && g_camp.points != POINTS_UNKNOWN) {   /* (the old game's points: camp_points) */
         sprintf(s, "Points here: %u of the %u that win it.", g_camp.points, g_nodes[g_camp.node].pass_mark);
@@ -2274,11 +2324,14 @@ int game_run(void)
             }
             break;
         case MODE_TALK:
+            /* Enter skips all of it, as Esc does; a click goes a line at a time (the user, 2026-12-06: "allow you to
+             * skip all talk with the enter key--click should still go through one line at a time like today"; Esc is
+             * the browser's key for leaving full screen) */
             face_tick();
-            if ((in.clicked || in.key == KEY_ENTER) && !speech_done())
+            if (in.clicked && !speech_done())
                 speech_finish();                /* (the first click: the whole line; the next goes on) */
             else if (in.clicked || in.key == KEY_ENTER || in.key == KEY_ESC) {
-                int k = in.key == KEY_ESC || g_conv_owner < 0 ? -1 : conv_next();
+                int k = in.key == KEY_ESC || in.key == KEY_ENTER || g_conv_owner < 0 ? -1 : conv_next();
                 if (k >= 0)
                     conv_page(k);
                 else {
@@ -2294,10 +2347,11 @@ int game_run(void)
             else
                 brief_tick();
             if (g_lines_left) {                 /* (a click anywhere: the pointer comes in over the XO) */
-                int next = in.clicked || in.key == KEY_ENTER;
-                if (in.key == KEY_ESC) {        /* (the rest of it unheard: straight on) */
+                int next = in.clicked;
+                if (in.key == KEY_ESC || in.key == KEY_ENTER) {   /* (the rest of it unheard: straight on; Enter too) */
                     g_lines_left = 0;
-                    line_face_off();
+                    if (!BRIEF_SECRET)
+                        line_face_off();
                     g_stage = 2;
                     g_stage_at = g_now;
                 } else {
@@ -2315,9 +2369,10 @@ int game_run(void)
                             line_page(k);
                         } else {                /* (the last line: a click goes on at once, the wait takes the screen off) */
                             g_lines_left = 0;
-                            line_face_off();
+                            if (!BRIEF_SECRET)
+                                line_face_off();
                             g_stage_at = g_now + 18;
-                            if (in.clicked || in.key == KEY_ENTER) {
+                            if (in.clicked) {
                                 g_stage = 2;
                                 g_stage_at = g_now;
                             }
@@ -2345,7 +2400,7 @@ int game_run(void)
                 if (!g_stage_at)
                     g_stage_at = g_now + 18;
                 if (g_now >= g_stage_at || go) {
-                    if (g_mode == MODE_BRIEF && g_stage < 2) {
+                    if (g_mode == MODE_BRIEF && g_stage < 2 && !g_line_face) {
                         g_stage++;
                         g_stage_at = g_now + 7;
                         vid_dirty(g_stage == 1 ? 0 : 100, SCR_H);   /* the first: the screen goes off too */
@@ -2353,12 +2408,14 @@ int game_run(void)
                         int brief = g_mode == MODE_BRIEF;
                         g_stage_at = 0;
                         if (brief) {
+                            g_line_face = 0;    /* (a secret briefing: from the close-up straight to the deck) */
                             enter_deck();
                         } else if (debrief_settle()) {
+                            line_face_off();
                             g_scene.full = ending_full;
                             g_scene.no_room = 1;
                             g_mode = MODE_ENDING;
-                            music_cue(g_camp.ending == ENDING_GOOD ? RV_MUSIC_WIN : RV_MUSIC_LOSE, 300);
+                            music_cue(g_camp.ending == ENDING_GOOD ? family_cue(k_win, 2) : RV_MUSIC_LOSE, 300);
                             vid_dirty(0, SCR_H);
                             RV_LOG("ending: %s after %u missions", g_camp.ending == ENDING_GOOD ? "victory" : "loss",
                                    g_camp.flown);
@@ -2367,6 +2424,7 @@ int game_run(void)
                                 shot_save("ENDING");
                             }
                         } else {
+                            g_line_face = 0;
                             next_mission();
                             enter_room(RV_R_BAR);
                         }
@@ -2406,8 +2464,8 @@ int game_run(void)
             plate_tick();
             if (speech_heard() && !g_stage_at)
                 g_stage_at = g_now + 40;
-            if ((in.clicked || in.key == KEY_ENTER) && !speech_done())
-                speech_finish();                /* (the first click: all she says; the next goes on) */
+            if (in.clicked && !speech_done())
+                speech_finish();                /* (the first click: all she says; the next goes on; Enter: on at once) */
             else if (in.clicked || in.key == KEY_ENTER || in.key == KEY_ESC || (g_stage_at && g_now >= g_stage_at))
                 start_briefing(1);
             break;

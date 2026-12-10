@@ -56,7 +56,8 @@ is left. The same day (the user's picks, from a breakdown of what was near):
 the log's formats went far (`RV_LOG("format", ...)` in rv.h, a static far
 format handed to `rv_logf`: 3.6 KB in RV.EXE; logic.c still uses `rv_log`); the
 fixed block ends at 0x7400, not 0x8000 (`END` in abi/rvabi.def: the 3 KB after
-the mission tables were never used, and no offset moved); the screenshots'
+the mission tables were never used, and no offset moved; since 2026-11-14 it is 62 slots, not 128, the mission tables
+at 0x3200 and the end at 0x4200: 12.5 KB more for DOS, ABI 3, the user's "Should be 64 probably ... Or like 62"); the screenshots'
 row, the music's file reads and VESA's mode information go through
 `rv_filebuf`, and the briefing's two text copies are one (game.c `g_shown`). The stack was 8 KB until
 2026-10-31 (the user's call): the deepest use seen is 1.7 KB, a fight to the
@@ -201,7 +202,7 @@ a table of their own in RVGAME.DAT (`RvMission.talk0`, `ntalk`), loaded into XMS
 
 | Line | Where it plays |
 |---|---|
-| `briefing [WHO] [conditions] "line"` | the briefing, in turn; a click goes to the next, Esc leaves the rest |
+| `briefing [WHO] [conditions] "line"` | the briefing, in turn; a click goes to the next, Enter or Esc leaves the rest |
 | `win` / `lose [WHO] [conditions] "line"` | the debrief, the same way |
 | `talk ROOM A B [conditions] "line"` | table talk in the bar or lounge: subtitles, round and round; A and B seated there |
 | `say ROOM OWNER WHO [conditions] "line"` | clicking OWNER: their conversation, a page a click, each page in its speaker's face. WHO is OWNER, `you`, anyone else seated there who may talk to OWNER, or in the bar Tally |
@@ -265,9 +266,15 @@ the autopilot stops at it, facing the point, as the old one did (traced 2026-11-
 15,335 km short of points of 10,000, 15,000 and 15,000), where the point has ships still to come; where it has nobody to
 come the autopilot goes on to 1,200 km of it (`NAV_CLOSE_KM`; traced 2026-11-07, the old autopilot to Enyo 1's empty
 nav 2: 1,171 km a moment after its jump; the user: "I thought you had to get within 1500 or 1000 km in the original to
-have 'visited' something"). A waypoint inside a field (two in the 40 missions: Enigma 1's nav 2, Crucible 2's nav 1)
-is the field's middle: the autopilot takes the player 3,000 km short of it, facing it, where the rocks come, and goes no
-further; the cross and the distance are the middle's; the point is reached only within `NAV_CLOSE_KM` of it, flown
+have 'visited' something"). A waypoint inside a field (two in the 40 missions: Enigma 1's nav 2, Crucible 2's nav 1;
+and Barnard's Star's planet mission's nav 1) is the field's middle: the autopilot takes the player to 500 km outside the
+field's edge, facing the middle, as for any field on its way, and goes no further; the rocks come at once (3,050 km
+ahead); the cross and the distance are the middle's; it is some 8,300 km
+flown through the rocks; such a field's radius is 9,000 km or more (the user, 2026-11-16: "it should be at the edge of the asteroid field (maybe the field should
+be bigger if it's already at the edge) and so you have to fly a good solid 7000-10000km to get to the nav point right
+now it's just like 2000 away": it had stopped 3,000 km short of the middle, inside); a press of A refused there, or with
+a field across the way, says AUTOPILOT: FLY THROUGH THE FIELD under the gunsight (ENEMIES NEAR when they hold it), and
+the AUTO lamp follows the logic's answer (`logic_auto_why`);  the point is reached only within `NAV_CLOSE_KM` of it, flown
 through the rocks by hand (`nav_field`, `nav_goal`, `nav_stop`, `nav_in_reach`; the user, 2026-11-06: "asteroids were
 supposed to be entirely surrounding nav 2", and 2026-11-08, when it was reached anywhere in the field: "nav 2 was
 visited as soon as I exited autopilot--I could have steered around the field. The nav point needs to be in the middle
@@ -366,13 +373,25 @@ were far enough apart that the last one's ships were gone before the next one's 
 2026-11-04, so is `SCENE_KM`. A capital ship or friendly fighter that far off is held: `maybeEntityType` is
 `ET_OFFSCENE`, so it is no ship to anything (no target, no radar, nothing to run into), keeps its slot, its damage and
 its place, and is back within 15,500 km. An enemy fighter stays, since it can fly after the player; so do the wing, a
-ship the player is escorting, the ships of the nav point the player came to last, and the launch's once every waypoint
-is flown (`nav_point_here`: the player arrives at a point's reach, 10,000 to 30,000 km out, and what it came for is in
-the scene however far; on the small map's 7,200 km CEPHID2's destroyer was held 8,100 km off the autopilot's stop, the
-user's "did not see the destroyer"). M8.39.
+ship the player is escorting, and the ships of the nav point the player came to last (`nav_point_here`: the player
+arrives at a point's reach, 10,000 to 30,000 km out, and what it came for is in the scene however far; on the small
+map's 7,200 km CEPHID2's destroyer was held 8,100 km off the autopilot's stop, the user's "did not see the destroyer").
+M8.39. The launch's ships are not among them: until 2026-11-16 they came in as soon as every waypoint was flown, so
+the carrier was on the radar and a target from Enigma 1's Nav 3, 45,000 km off (the user: "it should have despawned
+for the time being until you get close"). Now the carrier comes in at 15,500 km like any other; the landing clearance
+still reaches 25,000 km (`home_slot` finds it held), and the autopilot home still stops 4,000 km off its hull.
+
+**What may be targeted:** T, Y, AUTO and the lock take only a ship in front of the pilot within `TARGET_KM`, 16,000 km
+by the cockpit's readout (hull to hull), the scene's reach; a target that goes farther is dropped (`target_tick`). Before
+2026-11-16 anything in the scene was a target, however far (the user: "we shouldn't be able to target things far
+away"). M10.15.
 
 The views: F5 the chase camera (behind and above the player's ship, looking its way, the ship in the lower
-third of the view; F5 again or F1 back to the cockpit), and the autopilot's flyby: A, when the autopilot may go,
+third of the view; F5 again or F1 back to the cockpit), the player's death (from the step the ship is seen dying, the
+camera leaves the cockpit at once and pulls up, back and round to the left from inside the blast to 1,100 km in three
+seconds, slowing, the basis the ship's as it died; no key changes it; the player's dying lasts those three seconds,
+`DEATH_STEPS_PLAYER`, then the death screen: the user, 2026-11-21, "that out-of-body experience"; fx.c's `death`
+gives the player's ship its blast and a second one a second later; RVT.EXE `!` kills the player, tests/death.txt), and the autopilot's flyby: A, when the autopilot may go,
 shows the formation from outside for three seconds (a camera sliding along its left side from ahead to behind,
 looking at the player's ship) and then jumps it to the nav point. As the flyby begins the player faces the nav point,
 and the ships the jump takes along that this machine's AI flies close up on it and fly with it, its heading and its
@@ -709,7 +728,23 @@ Built (src/music.c, src/opl.c):
   little as they can, a bass on the chord, and a seeded melody writer that
   works phrase by phrase (chord tones on the strong beats, scale steps
   between, an arch, fall or rise, answers in the question's rhythm).
-  LAUNCH, WIN and LOSE are still `tools/midi.py`'s short placeholders.
+  LOSE is still `tools/midi.py`'s short placeholder; LAUNCH and WIN are too, each beside a sibling written in
+  full (below).
+- **The siblings** (2026-11-17, the user's soundtrack review: "another song like this which can be randomly
+  selected when going into that room... a little shorter and way more relaxing", "another song with a similar
+  theme but some differences", the launch "should randomly select from 2"): `tools/songs2.py` writes *Quiet
+  Hours* (QUARTER2, 4.7 minutes at 54 a minute in D flat, no drums: piano and a wide pad, the tine piano's long
+  tune; a harp in B flat minor, rippling like running water on each chord's five notes under the vibraphone's
+  long notes; nylon guitar and a low flute in G flat; the tune on the vibraphone over broken piano chords, a
+  falling vibraphone line for colour, into the top) and *Dog Watch* (BAR2, 8.6 minutes at 104 swung in D minor, on an upright bass: the head on
+  guitar and vibraphone; Harbour Lights, an A flat ballad with a low clarinet; Salt Road, a C minor latin
+  montuno growing out of the ballad (its ride and strings carried over, the clarinet's tune in the latin
+  rhythm while the band builds); Galley Blues, a G organ trio; the head again on flute and guitar). `tools/stings2.py` writes
+  *Stand Down* (WIN2, the won debrief: harp eighths, the horn's tune, the strings an octave up, an oboe over a
+  horn chorale, 40 s round). `tools/cruise_c.py` writes *Catapult* (LAUNCH2: the deck's pulses on C, the
+  catapult held on B, then E major and Outbound's motor). `game.c` picks one of a family by the music's dice
+  (`family_cue`, `music_pick`) unless one of the family is already playing: a room re-entered, the deck into
+  the launch, the debrief's two screens keep theirs.
 - **Hearing it without a sound card:** `tools/oplrender.sh` builds
   `build/oplrender`, which runs `src/opl.c` on the host through DOSBox's
   own OPL3 emulator (dbopl) and writes a WAV: a song
@@ -1023,10 +1058,22 @@ look great", of a blue-noise stipple beside it "Let's go checkerboard", then
 "can the cloak checkerboard also do interlacing as well then maybe it doesn't
 need to alternate patterns since every other row will be gone"), by the game's own turned rows and never by the sprite card, with no engine flame; no AI
 picks it or keeps it, a seeker loses it, the shields are down and the
-SIGNATURE reads 2%, the E/M lamp dark and STEALTH lit; the afterburner or a
+SIGNATURE reads 2%, the E/M lamp dark and STEALTH lit; the cockpit dark (the
+user, 2026-11-15: "when cloaked most cockpit lights should turn off...it should
+be quite dim if possible except for the EM ones"): every lamp out but the E/M
+ones (EMCON, STEALTH, sensor, signature ladder: panel.c `state`), and the
+cockpit's own colours at a third (video.c `vid_dim`, flight.c `CLOAK_DIM`) but
+its E/M box's, which tools/rvpack.py gives colours of their own (cockpit.json
+`em_box`: `EM_COLOURS` 6, 208-213; the dim takes 214 on), so the box stays as
+bright as ever; disrupted, still dark; the afterburner or a
 transmission (the comm's lines, a chat line: 3 s) disrupts it, seen with the
 shields still down, CLOAK DISRUPTED under the gunsight; a shot or Alt+C ends
-it and the shields come back; logic.c `cloak_*`, rvFlags bits 6-7);
+it, for good, and the shields come back; then Alt+C brings it back only 30 s
+after it went off (the user, 2026-11-15: "ensure the shroedinger permanently
+decloaks after firing blasts or missiles until alt-c is pressed again. Ideally
+there would be a solid 30 or 60 second cooldown before it may be pressed again
+after a decloak": logic.c `CLOAK_WAIT_STEPS`; pressed too soon, CLOAK
+CHARGING under the gunsight for 3 s); logic.c `cloak_*`, rvFlags bits 6-7);
 MASTER WARN is lit for a damaged system, the cockpit hurt or a
 shield under a quarter, blinking for 5 s whenever a warning is new and then
 steady (the user, 2026-11-05: "Blink, then steady"; it had blinked for the
@@ -1280,7 +1327,7 @@ the emulator.
   set in 40 ms on the host with lightfield.c's kernels (the same C will
   build a DOS SETUP.EXE). The page makes them itself when RetroVega is
   flown: `web/rvsprites.js` is the generator in JavaScript, byte for byte
-  the C tool's output (`scripts/rvsprites-check.mjs` compares every set
+  the C tool's output (`tests/rvsprites-check.mjs` compares every set
   under node), 0.1-0.4 s a ship, so the 1.2 MB-a-fighter files are never
   downloaded; a copy of RV.EXE without them falls back to the .RV views,
   scaled and turned at draw time.
@@ -1418,7 +1465,7 @@ palette is indexed, and a real pixel's colour reads as drawn). Full size
 is untouched, so the exact path and block 0 are as before. A one-pixel
 wing now survives as a line down to an eighth; the page makes its 19
 sets in about 12 s under node (the box scan is a pass over the source
-per size) — see scripts/rvsprites-check.mjs's timing.
+per size) — see tests/rvsprites-check.mjs's timing.
 
 **The player's roll on far ships** (2026-10-20): rolling the camera never
 switches a view (the direction to the camera in the ship's frame does not
@@ -2987,6 +3034,37 @@ hit test reads single bits in a tight loop, and XMS is a driver call and a copy 
 The budget: `build.sh` prints what RV.EXE leaves of DOSBox's 640,512 bytes, warns under 8 KB and refuses under 2 KB. A real DOS with its
 drivers offers less than DOSBox does.
 
+**The balloon** (the user, 2026-11-14: "Please make a 24k size item called balloon_check_with_human_before_reducing so that we have
+an emergency amount we can deploy carefully"): mem.c's `balloon_check_with_human_before_reducing`, 18 KB of RV.EXE's image held for
+nothing, so that the room is there when something must have it. Never shrink or remove it without asking the user first. Its size
+is `RV_BALLOON_KB` (`BALLOON_KB=0 ./build.sh` builds without it; "Make it easy for a human to disable it"); RV.EXE only, the test
+builds feed their heaps from that room. build.sh prints it beside what is free, and fails when the size asked for is not in the map.
+24 KB until 2026-11-15, when the user let 4 KB go: "also deflate the balloon by an extra 4 KB so that we have some head room"
+(RV.EXE had 2,304 bytes left for DOS after the planet's picture without the card, on the terrain branch).
+20 KB until 2026-11-19: the planets' air (logic.c `step_air`), its heat's glow and plumes cost RV.EXE 3.0 KB and left 976 bytes
+(the build refuses under 2,048); asked, the user picked "Balloon 20 -> 18 KB": 3,024 bytes left.
+RVP.EXE has no balloon and was at its own edge the same day (9 KB free in DOS at its start, more than 6 needed): the play
+tests' names, 30 KB of its far data, are cut to their number, word and functions in its copy (build.sh); 19 KB free now.
+
+**What 2026-11-14 gave back** (the user's picks from a survey of RV.EXE's image), before the balloon took 24 KB of it:
+
+| Change | Bytes for DOS |
+|---|---|
+| 62 slots, not 128 (abi/rvabi.def: the fixed block ends at 0x4200) | 12,800 |
+| The music's two rings, 256 events each, not 1024 (music.c: note events, some 10 s of the busiest song; the user: "Power of two is best") | 9,216 |
+| The explosion cache, 2 cels, not 4 (explode.c: a miss is a 2.3 KB XMS copy) | 4,608 |
+| rvio.c for Watcom's stdio (its FILE table, its buffers in the near heap, the printf and scanf engines, the POSIX-level read) | 10,592 |
+
+RV.EXE left 2,816 bytes for DOS in the morning; 38,400 without the balloon at night, 13,824 with it. In flight (quiet.sh) DOS had
+46,192 bytes free before the balloon.
+
+**rvio.c** is the part of stdio the game uses, on DOS's own calls (rvio.h has the list): the usual names are macros for its
+functions in the DOS builds, the native builds have the real stdio. Text mode is stdio's (CR LF written for '\n', CR dropped as a
+line is read), so the files are byte for byte what they were. One formatter serves `sprintf` and the files, with every format the
+game has (%d %u %x %X %s %c, the flags - + 0, a width, a string's precision, l and F). A file is a DOS handle with 48 bytes of
+read-ahead for `fgetc` and `fgets`, six at most; the near heap keeps 256 bytes (main.c `NEAR_KEEP`), 2 KB while stdio's buffers
+lived in it. The music reports any wait for its rings in the log at a flight's end (`music: N ticks waited`: never seen).
+
 ## Fonts, pointer, driver
 
 - **Fonts:** rasterised by `tools/rvpack.py` into our own bitmap format,
@@ -3022,6 +3100,24 @@ Two dev aids in the native build (never the page's, never RV.EXE):
   can be set; each flight ends with a `bot: result` line on stderr (how it ended, shots, hits, missiles, kills,
   the escort's state, the arrival's geometry) and the program exits 0 won, 1 lost. With `RV_VCLOCK=1` and no
   window a flight takes a few seconds: `rv --data DIR --mute /fly 24`.
+  Over a planet (2026-11-19, for "Make sure the atmo missions are winnable" of the planets' air) it knows the
+  ground, which it had not (its planet flights had all ended in it): low, or sinking with under 5 s to go, or with
+  the ground rising where it will be 1 to 3 s on, it pulls up over the horizon at full throttle, steeply on the
+  afterburner and gently without its fuel; in the air (under 6,000 km) it never sets under 250 kps and lights the
+  afterburner when a climb has taken its speed.
+  Its rules in the air since (the user: "improve the mind of the bot so it can win by including some rules like not
+  bumping the cap ship and not pursuing an enemy straight up"): a capital ship is kept 1,500 km from its hull
+  (`CAP_KEEP`: away level and a little up, back in from outside for another pass); a target is followed no steeper
+  than 15 degrees, 30 with the afterburner's fuel in hand (`CLIMB_MAX`, `CLIMB_BURN`), level with the afterburner lit
+  while under 230 kps (`CLIMB_KPS`), a target overhead circled under, the guns only with the nose truly on the aim.
+  And anywhere: in a mission with an asteroid field the throttle is at 150 kps for an autopilot's arrival, and in or by
+  a field with no fight on (a rock at 400 kps is 545 points: Barnard's planet mission was lost 7 s in, every flight);
+  a rock about to strike is flown away from in the cruise and the autopilot's wait too.
+  The planet missions (`/fly 40` to `53`), four seeds each, the same pilot on the dynamics before the air and with it:
+  42 of 56 won before, 41 of 56 in the air (before these rules 18 of 55 and 13 of 56). Eleven of the fourteen are won
+  at least twice in four in the air; never won on either: the canyon run (an endless stream) and Enigma (the cloak's
+  mission: the pilot does not cloak); Cephid 1 in 4 before, 0 in 4 in the air (the flights traced were lost above the
+  air).
 - **The recording** (`RV_CAPTURE=PREFIX` with `RV_VCLOCK=1`): the pictures at exactly 30 a second of the game's own
   time through ffmpeg into PREFIX.video.mp4 (1280×800, square pixels as the page shows them), the sound beside them
   in PREFIX.s16 (16-bit stereo at the chip's rate, said on stderr), rendered as the time comes with no sound device;

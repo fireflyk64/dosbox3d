@@ -95,7 +95,9 @@ to qc it": the work is on the branch `doom`, not merged, not deployed.
 * **A controller** picked in the Controller menu: the stick and the D-pad are the arrows; the buttons are DOOM's keys
   (`DOOM_PAD` in web/wc.js: fire, open, run, sidestep, the map, weapons).
 * **Leaving**: a DOOM page closes its room connection on `pagehide`.
-* **Free to play now**: a DOOM button; the archive byte for byte in web/demos (2,450,688 bytes, sha256 cacf0142...).
+* **Optional** (docs/optional-games.md): the page offers DOOM only on a site whose `web/site.js` names it; the
+  archive (2,450,688 bytes, sha256 cacf0142...) is not in the repository: `scripts/fetch-shareware.sh doom` puts it
+  into web/demos, and the game is then under "Free: fetched when picked" in the Game menu.
 * 50,000 cycles. The picture is 320 x 200, shown 640 x 400.
 
 ## 5. The rigs

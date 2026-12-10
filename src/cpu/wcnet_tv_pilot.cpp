@@ -3,6 +3,7 @@
  *  and the videos, flown at the level loop's frame top (before the game reads its keys):
  *
  *    !tvfly=obj:<index>          turn towards that object (hit points left: else the pilot lets go)
+ *    !tvfly=aim:<index>          the nose straight at that object, no height kept over it (a run that shoots it)
  *    !tvfly=near:<class>[:<r>]   towards the nearest object of that class with hit points within r world units (400),
  *                                chosen again when it dies (7 a craft, 9 an installation, 10 a ground vehicle)
  *    !tvfly=partner[:<right>:<up>:<back>]   on the other pilot's wing (world units in its own frame: 4, 0, 6)
@@ -11,7 +12,10 @@
  *                                in the last stretch)
  *    !tvtunnel=<n>               into tunnel n at once, by the game's own way in (its enter function, at a frame's top)
  *    !tvtunnelend                in a tunnel: the ship moved to its far end (the game's own way out takes it there)
+ *    !tvwarp=obj:<index>[:<south>:<up>]   the ship put beside that object (60 units towards -z, 20 above)
  *    !tvfly=off
+ *    !tvwarp=partner[:<right>:<up>:<back>]   the ship put in that slot on the other pilot's wing at once (its heading and
+ *                                pitch kept: !tvfly=head first, to be going the same way)
  *    !tvfire=1 / 0               fire whenever the target is within 140 units and within 3 degrees of the nose
  *    !tvfire=hold / 0            fire all the time
  *    !tvburn=<seconds>           hold the afterburner's key that long (it burns only with fuel: TRIBURN gives some)
@@ -46,6 +50,7 @@ namespace {
 enum Mode { M_OFF, M_OBJ, M_NEAR, M_PARTNER, M_HEAD, M_TUN };
 Mode g_mode = M_OFF;
 int g_obj = -1, g_class = -1;
+bool g_straight = false;            // (M_OBJ from "aim:": no climb over the hills first)
 double g_range = 400;
 double g_wing[3] = { 4, 0, 6 };
 double g_head = 0, g_pitch = 0;     // (radians, M_HEAD)
@@ -66,6 +71,8 @@ double wrap(double a) {
     return a;
 }
 double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+// The world wraps across and along every 4096 units (the game's differences are taken in 28 bits): the nearer way.
+double wrapped(double d) { return d - 4096.0 * floor(d / 4096.0 + 0.5); }
 
 bool object_pos(int i, double out[3]) {
     const Bit32u o = tv_object_addr(i);
@@ -82,7 +89,8 @@ int nearest_of(int cls, const double p[3], double range) {
         if (tv_object_class(i) != cls) continue;
         double q[3];
         if (!object_pos(i, q)) continue;
-        const double d2 = (q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]) + (q[2] - p[2]) * (q[2] - p[2]);
+        const double dx = wrapped(q[0] - p[0]), dz = wrapped(q[2] - p[2]);
+        const double d2 = dx * dx + (q[1] - p[1]) * (q[1] - p[1]) + dz * dz;
         if (d2 < bd) {
             bd = d2;
             best = i;
@@ -106,6 +114,9 @@ void key(int scanDataId, bool down, bool &wrote) {
 }  // namespace
 
 void tv_pilot_frame() {
+    // (split screen: the rigs' pilot flies pilot 1, or pilot 2 with WCTVSPLIT_PILOT=2)
+    static const int splitPilot = getenv("WCTVSPLIT_PILOT") && atoi(getenv("WCTVSPLIT_PILOT")) == 2 ? 1 : 0;
+    if (tv_split_live() >= 0 && tv_split_live() != splitPilot) return;
     if (g_mode == M_OFF && !g_fire && !g_wroteFire && !g_wroteBurn && !g_god && PIC_FullIndex() >= g_burnUntil) return;
     TvShip s;
     if (!tv_player(&s)) return;
@@ -182,10 +193,10 @@ void tv_pilot_frame() {
         want_h = g_head;
         want_p = g_pitch;
     } else if (have) {
-        double dx = t[0] - p[0], dy = t[1] - p[1], dz = t[2] - p[2];
+        double dx = wrapped(t[0] - p[0]), dy = t[1] - p[1], dz = wrapped(t[2] - p[2]);
         dist = sqrt(dx * dx + dy * dy + dz * dz);
         const double across = sqrt(dx * dx + dz * dz);
-        if (g_mode != M_PARTNER && g_mode != M_TUN && across > kDive * 0.4) {
+        if (g_mode != M_PARTNER && g_mode != M_TUN && !g_straight && across > kDive * 0.4) {
             dy += kAbove * clampd((across - kDive * 0.4) / (kDive * 0.6), 0, 1);     // (over the hills, then down onto it)
         }
         want_h = atan2(dx, dz);
@@ -234,9 +245,10 @@ void tv_pilot_frame() {
 bool tv_pilot_item(const std::string &item, double t) {
     if (item.compare(0, 7, "!tvfly=") == 0) {
         const std::string a = item.substr(7);
+        g_straight = a.compare(0, 4, "aim:") == 0;
         if (a == "off") {
             g_mode = M_OFF;
-        } else if (a.compare(0, 4, "obj:") == 0) {
+        } else if (a.compare(0, 4, "obj:") == 0 || g_straight) {
             g_mode = M_OBJ;
             g_obj = atoi(a.c_str() + 4);
         } else if (a.compare(0, 5, "near:") == 0) {
@@ -279,6 +291,40 @@ bool tv_pilot_item(const std::string &item, double t) {
         const Bit32u len = tv_r32(tv_data(tvsig::D_TUNNEL_LENGTH));
         tv_w32(tv_data(tvsig::D_PLAYER_POS) + 8, (len << 20) + 0x8000);
         wclog(1, "key script %.1fs: Terminal Velocity: to the tunnel's end (%u units)", t, len * 16);
+        return true;
+    }
+    if (item.compare(0, 15, "!tvwarp=partner") == 0) {
+        TvShip q;
+        if (!tv_session_partner(&q)) {
+            wclog(1, "key script %.1fs: Terminal Velocity: no partner to be put beside", t);
+            return true;
+        }
+        double w[3] = { 4, 0, 6 };
+        if (item.size() > 16) sscanf(item.c_str() + 16, "%lf:%lf:%lf", &w[0], &w[1], &w[2]);
+        const double h = q.ang[2] / kTurn;
+        const double right[3] = { cos(h), 0, -sin(h) }, back[3] = { -sin(h), 0, -cos(h) };
+        const Bit32u base = tv_data(tvsig::D_PLAYER_POS);
+        for (int k = 0; k < 3; k++) {
+            const double v = q.pos[k] / kUnit + right[k] * w[0] + back[k] * w[2] + (k == 1 ? w[1] : 0);
+            tv_w32(base + 4 * k, (Bit32u)(Bit32s)lrint(v * kUnit));
+        }
+        wclog(1, "key script %.1fs: Terminal Velocity: put on the partner's wing (%.1f right, %.1f up, %.1f back)", t, w[0], w[1], w[2]);
+        return true;
+    }
+    if (item.compare(0, 11, "!tvwarp=obj") == 0) {
+        // !tvwarp=obj:<index>[:<south>:<up>]: the ship put that many world units south of the object (towards -z) and
+        // above it (60, 20), still: a test at a far object without the flight there
+        int i = -1;
+        double back = 60, up = 20;
+        sscanf(item.c_str() + 12, "%d:%lf:%lf", &i, &back, &up);
+        double q[3];
+        if (!object_pos(i, q)) return true;
+        const Bit32u base = tv_data(tvsig::D_PLAYER_POS);
+        tv_w32(base + 0, (Bit32u)(Bit32s)lrint(q[0] * kUnit));
+        tv_w32(base + 4, (Bit32u)(Bit32s)lrint((q[1] + up) * kUnit));
+        tv_w32(base + 8, (Bit32u)(Bit32s)lrint((q[2] - back) * kUnit));
+        wclog(1, "key script %.1fs: Terminal Velocity: put %.0f units south of object %d '%s', %.0f above", t, back, i,
+              tv_object_name(i).c_str(), up);
         return true;
     }
     if (item == "!tvdone") {

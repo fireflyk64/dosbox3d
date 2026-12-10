@@ -37,6 +37,17 @@ The user, 2026-11-15:
     (wcnet_tiedemo.cpp `tdm_program_ended`, from game.cpp's program end): the batch file goes on to the game. In
     TIEMISS.EXE Esc ends the program at once, mid-flight (no question asked): the layer keeps the key from it
     (`tdm_key`, the page's and the native key filter), with a line in the log at most every 10 s.
+  * **An Esc from before TIEMISS ran** (2026-11-19, the user, hosting on the page: "the first clicked start.. then I
+    hit escape on the host...and it said waiting for another to join ... once the guest went through the showroom the
+    host immediately restarted and returned to the [showroom]"; the host's log: the launch, "the flight's frames are
+    coming", "our flight is over", "TIEMISS.EXE is gone from memory"). The key is kept only while TIEMISS runs, and
+    Esc is the way past the opening (DEMO.EXE): pressed twice there, or held, the second Esc comes after DEMO.EXE has
+    gone, waits in the BIOS's keyboard buffer, and TIEMISS reads it in its first flight frame (a host held at its
+    launch: minutes later). Now the buffer's Esc is taken out at the launch and at every frame's top
+    (wcnet_tiedemo.cpp `purge_esc`), the other keys kept in their order. Measured, Esc eight times from 8 s: before,
+    TIEMISS gone at its first frame; after, "an Esc pressed before TIEMISS ran taken out of the keyboard's buffer"
+    and the flight goes on. So Esc works in the showroom and skips the opening, and never reaches a flight (its one
+    use while TIEMISS runs: a guest held at its launch for a host already flying flies alone).
   * The showroom's introduction ("Say hello to Neon", the car driving in, the buttons one by one) took some 9 s
     during which it heard no key or click. The user: "there may be a time wait there--can we jump the clock ahead so
     people can click whenever?" It is timed by one routine (NEON.EXE is packed: found running, at load+0BB8:001B),
@@ -153,6 +164,11 @@ The demo is an earlier build of the TIE Fighter the CD port knows (docs/tiefight
 * A craft's data (CraftData, 0x18C bytes, the CD's shorter): +0x2C the planner's countdown (the CD's +0x2A), +0x40 its
   attacker, +0x5C its flight flag (the CD's +0x60), +0x9E its hull's damage (the CD's +0xA2) against +0xA2 (the CD's
   +0xA6: 1,000 a T/F), +0xA8 its systems, +0xC2 and +0xC4 its shields.
+* The collision test's bolt (collide_collisions, 05B3:0745; the CD's `laserx`.. and `laserxold`..), 32 bits each: where
+  the bolt is, DS:65D8, DS:65DE, DS:677A, and where it was a frame before, DS:620C, DS:6218, DS:6224. The impact along
+  that way, from its start (the hit test's, 05B3:15BF; the CD's `collidexoff`..), 16 bits each: DS:BF92, DS:BF9A,
+  DS:C06A. collide_laserhitcraft reads these, not the bolt's record: the struck side of the player's craft from the
+  bolt's way, and the flash put at the start plus the impact (05B3:1C02).
 * A flight group's record: +0x33 its craft, +0x42 the player's craft in it (1-based). DEMO.TIE's Alpha has 3 craft, the
   player its second: object 1, Alpha's first and third objects 0 and 2.
 
@@ -162,6 +178,7 @@ The demo is an earlier build of the TIE Fighter the CD port knows (docs/tiefight
 * tie_doframe's entry: the frame's top.
 * move_moveobjects's entry: the others' craft written in; our calls made.
 * laser_createprojectile, collide_laserhitcraft, collide_damagecraft: their entries.
+* paiman_boardmaneuver's entry (0BBC:17FE; its first 12 bytes checked once): a boarding craft's dock and transfer.
 * PSP:005C: the launch's idle.
 
 **Calls into the program** (`tdm_queue_call`, the CD's `tie_queue_call` in 16 bits).
@@ -197,9 +214,29 @@ TieOwners. Only the room's hello and the launch are the demo's own (TdmHello, Td
   of the room is there (a guest still in the opening after two minutes is left out). The host then says go with its
   random seeds.
   * A guest who comes to its launch while the host flies waits for the host's next launch (the end of the host's
-    flight: the campaign's next mission, or the same one again). Both are told: the host "X is waiting to launch: you
-    fly the next mission together", the guest "The host is flying a mission: you launch together at its next one. Esc
-    flies alone meanwhile". Esc there flies that one mission alone; the room's next launch takes the guest in again.
+    flight: the campaign's next mission, or the same one again). The guest's picture says "Waiting for HOST's next
+    launch (Esc: fly alone)"; the host's log that the guest waits. Esc there flies that one mission alone; the room's
+    next launch takes the guest in again.
+  * Over the picture only these waits ("Waiting for the others to launch", "Waiting for HOST to launch"); the room's
+    other notices and the campaign's (a mission's brief, its end, the next) go to the log alone (the user,
+    2026-11-15: "We need to minimize the added output text using the overlay in the game"). The radio lines are the
+    game's own messages.
+  * **The host at a launch again while a guest still flies the one before** (2026-11-19, the user: "the host exited
+    and went back to the neon showroom and got stuck waiting for the other to join--but the guest was in the
+    mission"): the host's program ended without its verdict (TIEMISS ended at once, by the Esc above). The host then
+    waited two minutes at its launch and flew without the guest. Now the guest, told the host is at a launch
+    (TdmState), ends its flight by the room's rule (3 s later) and does not wait for a verdict that is not to come.
+    Measured (the host's Esc left in its buffer, `WCNET_TDM_KEEP_ESC=1`, the showroom's release): the host's program
+    gone at launch 1, back at its launch 29 s later; the guest's flight ended, and both flew launch 2 together 5 s
+    after the host came.
+  * **A host that is gone is not waited for** (2026-11-19, the user, of the guest after the host closed its page:
+    "the guest keeps getting these intermittent waits for a host that is never coming back ... it played for a
+    bit...but then stopped a bit again..... every 10 or 20 seconds"). A session without its host tried again every
+    10 s, and each try waited up to 20 s for the host's channel with the emulator standing still. The wait is now
+    made once; after it a host is only looked for (`LobbyHub::peer_up`), and joined when its channel is up. The CD's
+    session the same. Measured, two pages, the host's closed (`HOST_LEAVES=60 scripts/web-tdm.sh`, the guest's key
+    script a `!tdmpose` a second): before, 3 lines of waiting and 27 of the guest's seconds flown in 60; after, none,
+    and 60 of 60.
 * **The seat.** At 0FC2:0136, the mission read, a guest writes the host's seeds and its own craft into the player's
   flight group: seat 1 the group's first craft the host does not fly, seat 2 the next (the CD's player-craft number).
   The mission's own setup then makes the same craft in the same object slots on every machine. The host flies object
@@ -218,13 +255,126 @@ TieOwners. Only the room's hello and the launch are the demo's own (TdmHello, Td
   * A hit on another machine's craft is sent and applied by the owner with the game's own call and a stand-in bolt.
   * This game damages only the craft it flies (`collide_damagecraft`'s entry), and shows its own hits on the others'
     craft at once; the owner's figures follow.
+  * **The flash of a hit another machine sent** (2026-11-19, the user: "whenever the host hits an object nearby the
+    little explosion animations play directly on the guests cockpit as if the guest were hit"). The game's routine
+    puts the flash at the collision test's globals (section 4), not at the bolt it is given. Called by the layer,
+    between the frame's collisions and its moves, they held what the test last looked at: with no bolt of the game's
+    own in flight that is our own craft (collide_collisions begins with the player's). So every hit applied for
+    another machine flashed on the cockpit of the pilot whose machine flew the target, and a hit on that pilot's own
+    craft took the front or rear shield by a stale direction. Now the shooter's machine sends the impact with the hit
+    (TieHit's cx, cy, cz, as the CD's session does), the owner writes the bolt's way and the impact into the globals
+    before the call and puts them back after.
+    * Measured, two machines in the Shuttles Run, both shooting the same shuttles (`!tdmsteer=type:9`), the flash's
+      distance logged as each hit was applied: before, 50 hits on the guest, every flash 350 to 2,300 units from the
+      guest's own craft and up to 9,600 from the shuttle hit; after, 48 hits, every flash 370 to 680 units from the
+      craft hit (its hull's surface).
 * **Deaths.** An owner's craft dying is sent; the others kill their copy with the game's own damage (a collision's).
   The kill is credited to the pilot whose hit began it (`collide_updatekills`). A craft gone without dying is gone
   everywhere.
 * **The room's end** (the user's rule for the CD version): a pilot down, or the host's flight over, ends everybody's
   flight 3 s later, through the mission's end flag.
+* **Which craft a message names: its identity, not its slot** (2026-11-15, the user: "I was chasing Gold 5 and shooting
+  it. It just kept running forward and wouldn't be damaged... I must have hit it a hundred times or two", and "I would
+  get randomly blast animations on my ship here and there--they weren't actually hurting me but they didn't originate
+  from anywhere--seems like some kind of desync").
+  * The slots part as the mission goes on: a craft dies a frame or two later on one machine, its explosion holds its
+    slot a while, and the next arrival takes another slot there. Measured, two machines through the demo's own mission
+    (the rebels destroyed as they came, `!tdmcraft` on both every 20 s): the same from the start, apart from 2
+    minutes on (BETA 3 in slot 6 on the guest, 8 on the host, for minutes; GOLD 5 in a slot the host had empty).
+    Every message named craft by slot, so a hit on GOLD 5 went to another craft or to none on its owner's machine
+    (never applied: it took hits forever, shown at once here and never fatal), its owner's reports went to another
+    craft, and the shots its machine made came out of whatever held that slot here, their flashes on our craft.
+  * Now each craft has an identity, its flight group and the order of its arrival in it (a group's craft are made one
+    after another, the same way everywhere): `kIdent | fg << 8 | arrival` (src/cpu/wcnet_tie_ident.h's `TieIdents`,
+    the CD's session's too since the user asked for one mechanism: "We should have the same mechanisms for both"). Every message names craft by it (TieCraft,
+    TieShot, TieHit, TieEvent, the frame's own craft and target, the owners' table: TieOwners.craft beside .owner),
+    each machine finding its own slot (`local`). The slots are scanned at the frame's top and at a hooked call's entry
+    (`scan_idents`, never from the clock's tick: a craft half made has its type and not yet its group); a new object in
+    a slot is a new craft, nothing of the last one's kept there (its owner the host's until the host says, its
+    report, a kill under way); one gone from its slot without its death sent is an exit, sent with its identity.
+  * A craft here that the host's table has gone without for 4 s (arrived only here, or gone there unseen here) is
+    flown here: held for an owner who never reports it, it would fly on straight forever.
+  * A bolt made here from another machine's report that hits a craft we fly passes: no flash, no hit (its shooter's
+    machine says whether it hit, and its word brings the hit and its flash). Before, every such bolt flashed on our
+    craft (the damage skipped), hits the shooter's machine never saw among them. The CD's session the same.
+  * Measured after (the same run, by identity): every craft on one machine was on the other, the same identity within
+    0.07 km of its owner's place near the pilots (up to 1.8 km for the far craft our AI flies between sparse reports),
+    with the slots apart as before.
+* **Dockings, as the CD's session makes them** (2026-11-16, the user, of the CD's: "we must fix all these not synced
+  items ... only the host can ever own ships that are doing docking operations"; and before: "We should have the same
+  mechanisms for both"). DEMO.TIE boards too: LAMBDA 3 (Board to Take, order 13, from 30 s), BLUE and LAMBDA (13 after
+  their first). The boarding maneuver is the maneuver table's 18th (DS-image 0x43004: 30 far pointers to the run
+  functions, then 30 to the inits; the CD's MODE_Board is 18 too): 0BBC:17FE, the CD's routine in 16 bits. Its
+  CraftData fields: +0x5D the maneuver, +0x5E its step (0 to the dock point, 1 aligning, docked within 16 units: "has
+  docked with"; 2 its delay, +0x60's 32-bit timer; at 0 the transfer; 3 backing off), +0x2E its target, +0x26 its
+  order (the transfer's kind: 0x1C to 0x1F only, deliver, take, exchange, capture: no pick-up, no reload in this build),
+  +0x8E, +0x92, +0x96 the push to the dock point, +0xAF the dock flags (a captured craft's 0x80 | its captor's group).
+  The AI's context is the planner's globals, which pai_updateplaneai (091E:018C) sets inline: DS:D008 the craft, BF8C
+  its record, D028 its flight group, D024 its leader, BF94 the leader's record, D02E its order's entry.
+  * The owner sends its dock and its transfer (TieEvent kinds 6 and 7, as the CD's); a copy another machine flies is
+    kept from both (the call skipped at its entry, AX 0).
+  * The others make the same call on their copy (`tdm_queue_call(TDM_BOARD)`, no arguments): the six globals set as the
+    planner sets them and put back after, the copy's target, order and step written first; a dock in two calls (the
+    first finds the dock point, the copy is put there, the second docks).
+  * The host flies every craft whose group has a boarding order (12 to 17), one boarding now or captured, and the craft
+    such a craft is boarding (at once).
+  * `!tdmcraft` shows a boarding (`board<step>><target>`) and the dock flags (`dock<flags>`).
+  * Measured (`scripts/tdmnet-duo.sh`, 340 s, the pilots idle; the two Prowlers that shot LAMBDA 3 down in the first
+    run killed at the start with `!tdmw`): LAMBDA 3 came out of hyperspace, flew to the yard's CREW QRTRS at the
+    game's pace (33 a tick), docked some 3 minutes later (sent; the guest made it at its first call) and took the
+    cargo 40 s after (order 0x1D, sent; the guest's copy made it, its step then 3); it then left through hyperspace on
+    both machines. Its place on the two machines within 0.1 km throughout. A held copy here runs no maneuver (unlike
+    the CD's, whose maneuvers run every tick): the guest's copy showed no boarding of its own.
 * **Left out of the CD's.** The front end (the demo has none), the mission picker, the pairings, the radio voices, and
   the inspection and reinforcement events (not in this mission).
+
+* **A hit of ours on another machine's craft, shown until its owner has it** (2026-11-19, found by the sync test
+  below). The shooter's machine shows its hit on its copy at once and the owner applies it for good. The owner's
+  figures were left out of the copy for 0.6 s after any hit of ours, so that a report sent before the hit arrived
+  would not undo it: with a hit every half second the copy ran on this machine's own sums for as long as the fire
+  lasted, without the owner's shields recharging or anybody else's hits.
+  * Measured, two machines at the repair yard's parked craft, both pilots and the Prowlers shooting the same craft,
+    the craft changing owner every 2 or 3 s as a pilot's nose swung past: the same Y-wing at 2,701 of 4,200 hull
+    damage and no shields on one machine, at none and 549 of shields on the other; a pilot's craft at 999 of 1,000
+    on the other machine for 4 to 6 s; and whichever machine flew the craft next went on from its own figures. In
+    420 s (199 tables, paired 0.47 s apart), 26 with a hull difference, 7 of the differences lasting 4 s or more.
+  * Now a report's figures are always written, and our hits its owner has not dealt with yet are summed over them
+    again (`reshow`). Each hit has its sender's serial (TieHit.serial), and every frame says how far its sender has
+    dealt with each seat's hits (TieFrame.hit_acks, counted once the game's call has come back, or the hit was left):
+    a report's figures have every hit up to there. A hit is kept 2 s at most (an owner that sends no counts, a page
+    of before: 0.6 s). A craft this machine takes over keeps them in its figures.
+  * After, the same 420 s (paired 0.25 s apart): 13 tables with a hull difference, each one or two hits on their
+    way (75 to 850 points), none the same over two tables (one craft under fire differed by one 75-point hit in two
+    tables running, at other figures).
+* **A craft's warheads are its owner's count** (2026-11-19, the same test). A launcher's shot made here from a report
+  takes nothing off the copy's count, and the reports did not carry it: the T/Bs of the demo's own mission at 2
+  torpedoes on the host and 4 on the guest from their first shots to the flight's end, and the machine that flew one
+  next had them all again. Each report now has the count of every launcher (TieCraft.warheads, CraftData +0x114's
+  slots of type 0x18 and up), written into the copy.
+* **A dying craft stays its owner's** (the host's table moved it to another pilot while its death ran: a second
+  death sent, hits sent after it).
+* **The sync test** (`scripts/tdmnet-sync.sh NAME SECONDS MISSION "host keys" "guest keys"`, `scripts/tdmnet-syncmp.py`):
+  a flight on two machines, each logging every craft every 2 s (`!tdmcraft`, with the wall clock), the tables then
+  paired by the wall clock and compared by identity: a craft on one machine only, its place, hull, shields,
+  warheads, dying, boarding, the goals; the differences lasting 4 s or more listed apart. `WCNET_LOG_WALL=1` stamps
+  every log line with the wall clock (two machines' logs side by side); `!tdmsteer=hostile:km:type` flies at the
+  nearest enemy of one type (the corvettes: 15).
+  * Flown 2026-11-19 with both pilots at the rebels and never shot down (`!tdmsteer=god`, `hostile:1.2`), after the
+    fixes above: the demo's own mission 420 s, the Shuttles Run 300 s, Corvette Hunt 330 s with torpedo runs on the
+    corvettes (`hostile:2.0:15`, W), Escort the Prowlers 400 s. Every craft on both machines throughout, places
+    within 0.26 km near the pilots; nothing lasting but arrivals out of hyperspace seen a fifth of a second apart
+    (1,800 units a tick: 0.4 km), a torpedo counted a table late, and the 3 s between the host's flight ending and
+    the guest's. Two corvettes sunk by the host's torpedoes on the guest's machine, the kills credited to the host.
+  * Not flown: three pilots; a pilot on a slow link.
+* **A pilot's craft under fire dies as the game has it** (2026-11-19, the user, of the fight take recorded for the
+  video: "an xwing hitting the tie interceptor in mission 2 a few dozen times but it never exploded. It did register
+  system damage. That might have been the recording having some cheat mode on"). It was the take's:
+  tfvideo/lab/demofight.sh flies both machines with `!tdmsteer=god`, which writes our craft's hull damage back to
+  none every frame (the systems' damage stays); its guest's log shows the T/I at "725 of 1750" after each of the
+  X-wing's hits. Measured without it, both pilots flown at the X-wings and never firing (`!tdmsteer=type:1:0.0`),
+  three launches: the host's T/I took an X-wing's hits at 725, 1,450 and 2,175 of 1,750 (the X-wing flown by the
+  guest's machine, the hits sent over) and blew up on both machines, "You are down" on one and "HOST is down" on the
+  other; the guest's the same the third time.
 
 ## 6. Measured (2026-11-15)
 
@@ -257,10 +407,8 @@ TieOwners. Only the room's hello and the launch are the demo's own (TdmHello, Td
 
 * **A kill credited across machines** has not been seen yet: it needs a pilot's own shot to finish a craft another
   machine flies.
-* **A guest who arrives once the host flies** waits for the host's next launch (section 5, told so on both screens;
+* **A guest who arrives once the host flies** waits for the host's next launch (section 5, told so over its picture;
   Esc flies alone meanwhile): a long flight of the host's is a long wait.
-* **The flash of a hit applied from another machine** is drawn where the stand-in bolt is (the shooter's bolt's
-  place): the CD port's impact offset globals are not known in this build.
 * **The campaign's balance** (section 8) is set from measured speeds, hulls, shields and torpedo damage and from the
   AI's own flights, not yet from people flying it: the shuttle run's timing, the bomber's escorts and the escort's
   Y-wings may want a turn once flown.
@@ -406,6 +554,25 @@ improved accordingly". The CD port's keyboard (docs/tiefighter.md step 7), fitte
   mickeys (some 80 degrees a second in a T/F, near the CD port's keyboard roll); Shift the whole stick. Nothing up and
   down while rolling (the X-roll's up and down is the throttle).
 * Space fires: the mouse's left button, held while Space is, unless DS:CD98 is set: then Space is the game's.
+* 0 is not passed to the game, and is the room's comms key (2026-11-19, the user: "the 0 button to chat raises the view
+  to "high" can we intercept 0 in flight and not send to the TIE demo or TIE CD though there is the buffer
+  problem--cus if you start looking on high you may never be able to look down if a stray 0 is sent... and it's a
+  toggle"). TIEMISS's own 0 turns the pilot's head to "12:00 high" and back; the demo's room had no comms prompt
+  (the CD's room has had one), so every 0 was the game's.
+  * The key is kept from TIEMISS always (`tdm_key`), and a 0 typed before TIEMISS ran is taken out of the BIOS's
+    keyboard buffer with the Esc (`purge_keys`, at the launch and at every frame's top).
+  * In a room, in flight, 0 opens the emulator's comms prompt as in the CD's (`tdm_session_active`,
+    `tdm_session_chat`: the line to every pilot of the room, the host passing a guest's on, over each picture for
+    8 s as "CALLSIGN: text").
+  * Measured: 0 in flight, the picture before and after the same view (forward) where it was "12:00 HIGH" before;
+    0 three times while the opening is skipped: before, the flight began at "12:00 HIGH"; now the keys are taken
+    out and it begins forward. Two machines: "HOST: Form up on me" on the guest's picture, "GUEST: On your wing" on
+    the host's.
+  * No reset of a view already turned: with the key kept and the buffer cleared no 0 reaches the flight.
+* Q is not passed to the game (the user, 2026-11-15: "Q as eject is punishing--can we disable that key"): the game's
+  Q offers the flight's end and its Space confirms it, an eject, and Space is the trigger here, so a Q pressed by
+  mistake and the next shot ended the flight. Measured: Q then Space twice, the flight ended each time; now it flies
+  on and the Space fires.
 * The mouse and a controller as the CD port has them (the user, 2026-11-15: "point to aim mouse mode should be default.
   They can select drag to aim just like on cd version. also joystick should be like cd version too"): the page's
   Flight choice beside Controller, shown for the demo too (`isTie` in web/wc.js), given at the launch
@@ -414,7 +581,8 @@ improved accordingly". The CD port's keyboard (docs/tiefighter.md step 7), fitte
   pad's mickeys, each game's least and most: the demo's 17 to 191 across, 25 to 127 up and down; the CD's frame makes
   its own from the same function); the demo's frame adds them, the keys' over them.
   * **Point to aim** (the default): the pointer moves the ring (drawn round the gunsight's middle, (159.5, 76.5) of
-    the 320 x 200 picture, measured on a frame), its distance from the middle is the stick. The game's bank into a
+    the 320 x 200 picture, measured on a frame; not drawn within the middle's dead zone, the CD's rule), its distance
+    from the middle is the stick. The game's bank into a
     turn is left out: user_inputforplane's `sub [roll],turn` for a turn that is not the X-roll's (image 0x15818,
     load+1411:1708, its 21 bytes through the function's `retf` checked once) is stepped over to its way out
     (1411:1718), as the CD port steps over its own. The right button held with the mouse moved across rolls, once the
@@ -428,6 +596,36 @@ improved accordingly". The CD port's keyboard (docs/tiefighter.md step 7), fitte
     CD a pad moved the pointer as in a menu and, in the joystick's mode, steered nothing. Both TIE games' flights
     count now. A pad at rest says (0, 0) every frame: its stick steers only while pushed, or the pointer would be held
     still.
+
+**On a phone** (2026-11-19, the user: "On mobile turning joystick does nothing and there's no way to adjust lasers to
+increased power", then "F9 simply isn't on mobile. And it's a bit user unfriendly that they run out of lasers and
+that's it ... the one button for laser power up/down for now. And then start with one tick up of charging in case they
+don't know"). The same for the CD game.
+* **The touch stick steers.** The page's touch stick (retrovega/web/touch.js) moved the steering pointer of the games that have
+  one (Wing Commander's, RetroVega's); TIE Fighter and its demo have none, so it steered nothing there. For them it
+  is now the emulator's stick, as a controller's (`wc_web_stick`, web/wc.js): right turns right, the thumb up climbs
+  (as the pointer's games do), let go flies straight.
+* **A Lasers button.** The flight's Nav button (these games have no navigation map) reads "Lasers" and presses F9:
+  the lasers' recharge rate a step up, to the most, then none, then up again (the game's own key and message).
+* **A flight starts one step up.** The page says so at the launch (WCNET_TIE_TOUCH=1: a phone's or a tablet's at
+  first, then every page's, the user the same day: "the single tap increased power to lasers would be useful on
+  desktop web too not just mobile"; the rigs' native runs do not), and 1.5 s into each flight the emulator presses F9 once if our craft still has the setting it
+  was made with (`tie_controls_touch_step`; the setting is CraftData +0xC9 here, the CD's laser_power at +0xD1: 2 as
+  made, F9 to 3, 4, then 0: measured). A craft already a step up is left alone.
+* **A touch lost is not a stick stuck** (the user, the same day, on an iPhone: "I was playing then a notification
+  came up...and now my virtual joystick is stuck slightly upward and to the left and I can't steer it at all", and
+  "I also saw a "copy text" notice"). The stick kept the pointer that held it and took no other until that one's end,
+  which the phone never told the page (a notification, or the long press's "Copy" menu, takes a touch away so). Now
+  (retrovega/web/touch.js, every game's): a new touch on the stick takes it from a pointer already holding it; whenever a touch
+  begins or ends anywhere, a stick or a held button (Fire) that no touch on the screen began on is let go
+  (`reconcile`: a touch stays its first element's, Touch.target); and in flight nothing round the picture can be
+  selected or long-pressed into the "Copy" menu (touch.css `html.touch-flying`). The phone test: a stick given a
+  pointer that never ends is let go by a touch on another button, and taken by a touch on the stick.
+* `node scripts/web-tdm-touch.mjs PAGE_URL ZIP`: one page as a Pixel 7, the demo dropped, a room of one (a phone's
+  Players is 1). Measured: the touch controls shown in flight, the Nav button "Lasers"; the flight begun at setting 3;
+  the stick held up pitched the craft as the Down arrow does (a climb); held right it turned the nose 140 degrees in
+  2 s, and let go the turn stopped (0.07 degree in 1.5 s); the Lasers button made it 4 ("LASERS RECHARGING AT MAXIMUM
+  RATE."): TDM TOUCH OK.
 
 **Measured** (native, `!tdmpose`: our craft's attitude, nose, target and the shots made):
 * A T/F, Left held 1 s: turning from the first frame, the ramp full in some 0.4 s; Right held 1 s brought the nose

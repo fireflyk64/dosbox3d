@@ -1,6 +1,6 @@
 AM_CPPFLAGS = -I$(top_builddir)/include -I$(top_srcdir)/include -I$(builddir) $(PROTOBUF_CFLAGS)
 
-SUBDIRS = cpu debug dos fpu gui hardware libs ints misc shell platform
+SUBDIRS = cpu debug dos fpu gui hardware libs ints misc shell platform w32
 
 bin_PROGRAMS = dosbox
 
@@ -18,7 +18,7 @@ wc.pb.cc wc.pb.h: $(srcdir)/wc.proto
 
 dosbox_SOURCES = dosbox.cpp wc.pb.cc $(ico_stuff)
 dosbox_LDADD = cpu/libcpu.a debug/libdebug.a dos/libdos.a fpu/libfpu.a  hardware/libhardware.a gui/libgui.a \
-               ints/libints.a misc/libmisc.a shell/libshell.a hardware/serialport/libserial.a libs/gui_tk/libgui_tk.a $(PROTOBUF_LIBS)
+               ints/libints.a misc/libmisc.a shell/libshell.a hardware/serialport/libserial.a libs/gui_tk/libgui_tk.a w32/libw32.a libs/mpeg2/libmpeg2.a libs/a52/liba52.a $(PROTOBUF_LIBS)
 EXTRA_dosbox_DEPENDENCIES =
 
 EXTRA_DIST = winres.rc dosbox.ico wc.proto pre.js web_runtime.js wclobby_web.js
@@ -51,7 +51,7 @@ if EMSCRIPTEN_BUILD
 dosbox_LDFLAGS = -sINITIAL_MEMORY=134217728 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=4194304 \
                  -sFORCE_FILESYSTEM=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createDOSBox -sENVIRONMENT=web \
                  -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 \
-                 -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_wc_web_emulated_ms,_wc_web_perf,_wc_web_ds_byte,_wc_web_tap_escape,_wc_web_key,_wc_web_pointer,_wc_web_mouse_button,_wc_web_in_flight,_wc_web_set_rocks,_wc_web_rocks,_wc_web_set_wing_bumps,_wc_web_rvgx_loaded,_wc_web_tie_mouse,_wc_web_stick,_wc_web_tie_mission --profiling-funcs \
+                 -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_wc_web_emulated_ms,_wc_web_perf,_wc_web_ds_byte,_wc_web_tap_escape,_wc_web_key,_wc_web_pointer,_wc_web_mouse_button,_wc_web_in_flight,_wc_web_tv_in_flight,_wc_web_tv_low_detail,_wc_web_set_rocks,_wc_web_rocks,_wc_web_set_wing_bumps,_wc_web_rvgx_loaded,_wc_web_tie_mouse,_wc_web_stick,_wc_web_tie_mission --profiling-funcs \
                  -sEXPORTED_RUNTIME_METHODS=FS,ENV,callMain,UTF8ToString,HEAPU8 \
                  --pre-js $(srcdir)/pre.js --js-library $(srcdir)/web_runtime.js
 EXTRA_dosbox_DEPENDENCIES += $(srcdir)/pre.js $(srcdir)/web_runtime.js

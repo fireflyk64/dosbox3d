@@ -8,11 +8,18 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <algorithm>
 #include <deque>
+#include <map>
 #include <vector>
+#include <google/protobuf/descriptor.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/message.h>
+#include <google/protobuf/wire_format_lite.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/select.h>
+#include <poll.h>
 #include "wcnet_transport.h"
 #include "wcnet_perf.h"
 #include "wcnet_log.h"
@@ -50,6 +57,8 @@ const char *message_type_name(const NetworkMessage &msg) {
     if (msg.has_priv_hit()) return "priv_hit";
     if (msg.has_priv_shot()) return "priv_shot";
     if (msg.has_priv_pod_taken()) return "priv_pod_taken";
+    if (msg.has_ipx_hello()) return "ipx_hello";
+    if (msg.has_ipx_packet()) return "ipx_packet";
     if (msg.has_doom_hello()) return "doom_hello";
     if (msg.has_doom_start()) return "doom_start";
     if (msg.has_doom_packet()) return "doom_packet";
@@ -65,17 +74,208 @@ const char *message_type_name(const NetworkMessage &msg) {
 // ---------------------------------------------------------------------------
 // Connection: protobuf (de)serialization and per-category queues
 
+// What a message may take in memory once parsed, and what the messages parked unread on a link may take together: the
+// game's own are a few kilobytes.
+enum { kParsedMost = 64 << 20, kNestingMost = 8, kBlockCost = 16 };
+
+// A parsed message of that type on its own, with the pointer to it and what malloc keeps beside it.
+static size_t object_cost(const google::protobuf::Descriptor *type) {
+    static std::map<const google::protobuf::Descriptor *, size_t> known;
+    std::map<const google::protobuf::Descriptor *, size_t>::iterator it = known.find(type);
+    if (it != known.end()) {
+        return it->second;
+    }
+    const google::protobuf::Message *proto = google::protobuf::MessageFactory::generated_factory()->GetPrototype(type);
+    size_t cost = (proto ? proto->SpaceUsedLong() : 1024) + sizeof(void *) + kBlockCost;
+    known[type] = cost;
+    return cost;
+}
+
+// What parsing a message would take in memory, worked out from its bytes before any of it is parsed: an entry of a
+// repeated message is two bytes on the wire and a whole object here, so a megabyte could ask for hundreds.  false when
+// the bytes do not parse.
+static bool wire_cost(google::protobuf::io::CodedInputStream &in, const google::protobuf::Descriptor *type, int depth,
+                      size_t *cost) {
+    using google::protobuf::FieldDescriptor;
+    using google::protobuf::internal::WireFormatLite;
+    if (depth > kNestingMost) {
+        return false;
+    }
+    for (;;) {
+        const uint32_t tag = in.ReadTag();
+        if (tag == 0) {
+            return in.ConsumedEntireMessage();
+        }
+        const FieldDescriptor *field = type->FindFieldByNumber(WireFormatLite::GetTagFieldNumber(tag));
+        uint64_t value64;
+        uint32_t value32;
+        switch (WireFormatLite::GetTagWireType(tag)) {
+        case WireFormatLite::WIRETYPE_VARINT:
+            if (!in.ReadVarint64(&value64)) {
+                return false;
+            }
+            *cost += field ? 8 : 32;   // (an unknown field is kept, in a list of its own)
+            break;
+        case WireFormatLite::WIRETYPE_FIXED32:
+            if (!in.ReadLittleEndian32(&value32)) {
+                return false;
+            }
+            *cost += field ? 8 : 32;
+            break;
+        case WireFormatLite::WIRETYPE_FIXED64:
+            if (!in.ReadLittleEndian64(&value64)) {
+                return false;
+            }
+            *cost += field ? 8 : 32;
+            break;
+        case WireFormatLite::WIRETYPE_LENGTH_DELIMITED: {
+            if (!in.ReadVarint32(&value32) || value32 > (uint32_t)kParsedMost) {
+                return false;
+            }
+            if (field && field->type() == FieldDescriptor::TYPE_MESSAGE) {
+                *cost += object_cost(field->message_type());
+                google::protobuf::io::CodedInputStream::Limit limit = in.PushLimit((int)value32);
+                const bool ok = wire_cost(in, field->message_type(), depth + 1, cost);
+                in.PopLimit(limit);
+                if (!ok) {
+                    return false;
+                }
+            } else {
+                // A string, bytes, a packed array (an entry is a byte at least, and 8 at most here) or an unknown field.
+                *cost += (size_t)value32 * (field && field->is_packable() ? 8 : 1) + sizeof(std::string) + kBlockCost;
+                if (!in.Skip((int)value32)) {
+                    return false;
+                }
+            }
+            break;
+        }
+        default:
+            return false;   // (groups: wc.proto has none)
+        }
+        if (*cost > (size_t)kParsedMost) {
+            return false;
+        }
+    }
+}
+
+// A message off the wire, weighed and then parsed: false (and the link is the caller's to close) when it does not
+// parse or would take more memory than kParsedMost.
+static bool parse_weighed(const std::string &data, NetworkMessage &msg, const char *what) {
+    google::protobuf::io::CodedInputStream in((const uint8_t *)data.data(), (int)data.size());
+    size_t cost = object_cost(NetworkMessage::descriptor());
+    if (data.size() > (size_t)kParsedMost || !wire_cost(in, NetworkMessage::descriptor(), 0, &cost)) {
+        wclog(0, "%s: a message that does not parse, or would take more than %d MiB parsed", what, (int)(kParsedMost >> 20));
+        return false;
+    }
+    if (!msg.ParseFromArray(data.data(), (int)data.size())) {
+        wclog(0, "%s: protobuf parse failed", what);
+        return false;
+    }
+    return true;
+}
+
 Connection::Connection() : stream_(NULL) {}
 Connection::~Connection() { close(); }
+
+// The password of the games made and joined from here (WCPASSWORD: the page's Private box, a launcher, the command
+// line), read as each link is taken up; 64 characters of it at most.
+static std::string link_password() {
+    const char *env = getenv("WCPASSWORD");
+    std::string password = env ? env : "";
+    if (password.size() > 64) {
+        password.resize(64);
+    }
+    return password;
+}
+
+static bool g_passwordRefused = false;
+bool link_password_refused() { return g_passwordRefused; }
 
 void Connection::adopt(Stream *stream) {
     close();
     stream_ = stream;
+    password_ = link_password();
+    authSent_ = false;
+    authSeen_ = password_.empty();
+    heardAt_ = perf_now_ms();
+}
+
+void Connection::take_over(Connection &from) {
+    close();
+    stream_ = from.stream_;
+    password_ = from.password_;
+    authSent_ = from.authSent_;
+    authSeen_ = from.authSeen_;
+    held_.swap(from.held_);
+    heldBestEffort_.swap(from.heldBestEffort_);
+    heldAfter_ = from.heldAfter_;
+    heldFailed_ = from.heldFailed_;
+    heardAt_ = from.heardAt_;
+    for (int i = 0; i < NUM_CATEGORIES; i++) {
+        queues_[i].swap(from.queues_[i]);
+        parkedBytes_[i] = from.parkedBytes_[i];
+        from.parkedBytes_[i] = 0;
+    }
+    from.stream_ = NULL;
+}
+
+// Our password goes first on a link, once (wc.proto: Auth).
+bool Connection::send_auth() {
+    if (authSent_ || password_.empty() || !stream_) {
+        return true;
+    }
+    authSent_ = true;
+    NetworkMessage auth;
+    auth.mutable_auth()->set_password(password_);
+    std::string out;
+    return auth.SerializeToString(&out) && stream_->send(out);
+}
+
+// The other side's first message, when we have a password: its own, the same.  false: the link is not for us.
+bool Connection::take_auth(const NetworkMessage &msg) {
+    if (msg.has_auth() && msg.auth().refused()) {
+        wclog(0, "wrong password: %s has another than ours%s", describe().c_str(), password_.empty() ? " (we gave none)" : "");
+        g_passwordRefused = true;
+        return false;
+    }
+    const bool ok = msg.has_auth() ? !password_.empty() && msg.auth().password() == password_ : authSeen_;
+    if (!ok && stream_) {
+        // (told why, so that its player is: the link closes after this)
+        NetworkMessage refusal;
+        refusal.mutable_auth()->set_refused(true);
+        std::string out;
+        if (refusal.SerializeToString(&out)) {
+            stream_->send(out);
+        }
+    }
+    if (msg.has_auth()) {
+        if (password_.empty()) {
+            // (the other side has one and we have none: it will not take our messages)
+            wclog(0, "wrong password: %s has one and we have none", describe().c_str());
+            g_passwordRefused = true;
+            return false;
+        }
+        if (msg.auth().password() != password_) {
+            wclog(0, "wrong password from %s: closed", describe().c_str());
+            g_passwordRefused = true;
+            return false;
+        }
+        authSeen_ = true;
+        g_passwordRefused = false;
+        return true;
+    }
+    if (!authSeen_) {
+        wclog(0, "no password from %s, and ours is set: closed", describe().c_str());
+        g_passwordRefused = true;
+        return false;
+    }
+    return true;
 }
 
 void Connection::close() {
     for (int i = 0; i < NUM_CATEGORIES; i++) {
         queues_[i].clear();
+        parkedBytes_[i] = 0;
     }
     held_.clear();
     heldBestEffort_.clear();
@@ -89,7 +289,7 @@ void Connection::close() {
 }
 
 bool Connection::send(const NetworkMessage &msg) {
-    if (!stream_) {
+    if (!stream_ || !send_auth()) {
         return false;
     }
     if (wclog_level() >= 3) {
@@ -305,7 +505,7 @@ RecvStatus Connection::read_raw_best_effort(std::string &data) {
 }
 
 bool Connection::send_best_effort(const NetworkMessage &msg) {
-    if (!stream_) {
+    if (!stream_ || !send_auth()) {
         return false;
     }
     std::string out;
@@ -324,10 +524,15 @@ RecvStatus Connection::poll_best_effort(NetworkMessage &msg) {
     if (!st.ok()) {
         return st;
     }
-    if (!msg.ParseFromArray(data.data(), (int)data.size())) {
-        wclog(0, "protobuf parse failed (best effort)");
+    if (!parse_weighed(data, msg, "best effort")) {
+        close();
+        return RecvStatus::STATUS_FAIL;
+    }
+    // (nothing is taken from a link before its password, and that comes the reliable way)
+    if (!authSeen_ || msg.has_auth()) {
         return RecvStatus::STATUS_NO_DATA;
     }
+    heardAt_ = perf_now_ms();
     return RecvStatus::STATUS_OK;
 }
 
@@ -335,25 +540,65 @@ RecvStatus Connection::read_one(NetworkMessage &msg, bool blocking) {
     if (!stream_) {
         return RecvStatus::STATUS_FAIL;
     }
-    std::string data;
-    RecvStatus st = read_raw(data, blocking);
-    if (!st.ok()) {
-        return st;
+    for (;;) {
+        std::string data;
+        RecvStatus st = read_raw(data, blocking);
+        if (!st.ok()) {
+            return st;
+        }
+        if (!parse_weighed(data, msg, describe().c_str())) {
+            close();
+            return RecvStatus::STATUS_FAIL;
+        }
+        if (!take_auth(msg)) {
+            close();
+            return RecvStatus::STATUS_FAIL;
+        }
+        if (msg.has_auth()) {
+            continue;   // (the password itself is no message of the game's)
+        }
+        heardAt_ = perf_now_ms();
+        if (wclog_level() >= 3) {
+            wclog(3, "RECV %s", msg.DebugString().c_str());
+        }
+        return RecvStatus::STATUS_OK;
     }
-    if (!msg.ParseFromArray(data.data(), (int)data.size())) {
-        wclog(0, "protobuf parse failed");
-        return RecvStatus::STATUS_FAIL;
+}
+
+// A message of the kind nobody asked for waits for whoever takes that kind.  A session that takes none of it (a game
+// with no chat of its own; a guest not yet let in) would keep every one a peer sends, so the wait has an end: the chat
+// kind (chat, presence) loses its oldest, which nobody misses; the game's cannot lose one, and the link goes.
+bool Connection::park(MessageCategory cat, const NetworkMessage &msg) {
+    enum { kParkedMost = 65536, kParkedBytes = kParsedMost };
+    const size_t size = (size_t)msg.SpaceUsedLong();
+    while (!queues_[cat].empty() && (queues_[cat].size() >= kParkedMost || parkedBytes_[cat] + size > kParkedBytes)) {
+        if (cat != CAT_CHAT) {
+            wclog(0, "%s: more of the game's messages than are kept, with nobody taking them: closing", describe().c_str());
+            close();
+            return false;
+        }
+        parkedBytes_[cat] -= std::min(parkedBytes_[cat], (size_t)queues_[cat].front().SpaceUsedLong());
+        queues_[cat].pop_front();
     }
-    if (wclog_level() >= 3) {
-        wclog(3, "RECV %s", msg.DebugString().c_str());
+    parkedBytes_[cat] += size;
+    queues_[cat].push_back(msg);
+    return true;
+}
+
+// The next parked message of that kind, if any.
+bool Connection::unpark(MessageCategory cat, NetworkMessage &msg) {
+    if (queues_[cat].empty()) {
+        return false;
     }
-    return RecvStatus::STATUS_OK;
+    msg = queues_[cat].front();
+    queues_[cat].pop_front();
+    const size_t size = (size_t)msg.SpaceUsedLong();
+    parkedBytes_[cat] -= size < parkedBytes_[cat] ? size : parkedBytes_[cat];
+    return true;
 }
 
 RecvStatus Connection::recv(MessageCategory cat, NetworkMessage &msg) {
-    if (!queues_[cat].empty()) {
-        msg = queues_[cat].front();
-        queues_[cat].pop_front();
+    if (unpark(cat, msg)) {
         return RecvStatus::STATUS_OK;
     }
     // Blocking: the time this takes is what a frame waits for the others.
@@ -368,14 +613,14 @@ RecvStatus Connection::recv(MessageCategory cat, NetworkMessage &msg) {
             perf_wait(perf_now_ms() - began);
             return RecvStatus::STATUS_OK;
         }
-        queues_[got].push_back(msg);
+        if (!park(got, msg)) {
+            return RecvStatus::STATUS_FAIL;
+        }
     }
 }
 
 RecvStatus Connection::poll(MessageCategory cat, NetworkMessage &msg) {
-    if (!queues_[cat].empty()) {
-        msg = queues_[cat].front();
-        queues_[cat].pop_front();
+    if (unpark(cat, msg)) {
         return RecvStatus::STATUS_OK;
     }
     // Everything that has arrived is read, until one of `cat` turns up: a
@@ -389,7 +634,9 @@ RecvStatus Connection::poll(MessageCategory cat, NetworkMessage &msg) {
         if (got == cat) {
             return RecvStatus::STATUS_OK;
         }
-        queues_[got].push_back(msg);
+        if (!park(got, msg)) {
+            return RecvStatus::STATUS_FAIL;
+        }
     }
 }
 
@@ -449,10 +696,45 @@ static std::string peer_name(int fd) {
     return buf;
 }
 
+class TcpStream;
+// The connections a listener has taken that are still open here: anyone who reaches the port makes one, so there are
+// only so many (far more than any game's seats, or an IPX network's machines), and one that has sent nothing at all
+// kSilentMs after it came (every game's guest says who it is at once) is closed.
+static std::vector<TcpStream *> g_accepted;
+enum { kAcceptedMost = 64, kSilentMs = 30000 };
+
 class TcpStream : public Stream {
 public:
-    explicit TcpStream(int fd) : fd_(fd), name_(peer_name(fd)) {}
-    ~TcpStream() { close(); }
+    explicit TcpStream(int fd, bool accepted = false) : fd_(fd), name_(peer_name(fd)), acceptedAt_(perf_now_ms()) {
+        if (accepted) {
+            g_accepted.push_back(this);
+        }
+    }
+    ~TcpStream() {
+        close();
+        for (size_t i = 0; i < g_accepted.size(); i++) {
+            if (g_accepted[i] == this) {
+                g_accepted.erase(g_accepted.begin() + i);
+                break;
+            }
+        }
+    }
+
+    // How many accepted connections are open, the silent ones past their time closed first.
+    static int accepted_open() {
+        const double now = perf_now_ms();
+        int open = 0;
+        for (size_t i = 0; i < g_accepted.size(); i++) {
+            TcpStream *s = g_accepted[i];
+            // (no whole message yet and nothing waiting to be read: a guest whose hello this side has not got round to is not silent)
+            if (s->fd_ != -1 && !s->heard_ && now - s->acceptedAt_ > kSilentMs && !s->readable()) {
+                wclog(1, "%s said nothing in %d s: closed", s->name_.c_str(), kSilentMs / 1000);
+                s->close();
+            }
+            open += s->fd_ != -1;
+        }
+        return open;
+    }
 
     virtual bool is_open() const { return fd_ != -1; }
 
@@ -467,9 +749,7 @@ public:
     virtual bool send_best_effort(const std::string &bytes) { return send_marked(bytes, true); }
 
     virtual RecvStatus recv(std::string &bytes, bool blocking) {
-        if (!reliable_.empty()) {
-            bytes = reliable_.front();
-            reliable_.pop_front();
+        if (take(reliable_, bytes)) {
             return RecvStatus::STATUS_OK;
         }
         for (;;) {
@@ -478,7 +758,9 @@ public:
             if (!st.ok() || !bestEffort) {
                 return st;
             }
-            bestEffort_.push_back(bytes);
+            if (!keep(bestEffort_, bytes)) {
+                return RecvStatus::STATUS_FAIL;
+            }
         }
     }
 
@@ -492,10 +774,11 @@ public:
             if (bestEffort) {
                 return RecvStatus::STATUS_OK;
             }
-            reliable_.push_back(bytes);
+            if (!keep(reliable_, bytes)) {
+                return RecvStatus::STATUS_FAIL;
+            }
         }
-        bytes = bestEffort_.front();
-        bestEffort_.pop_front();
+        take(bestEffort_, bytes);
         return RecvStatus::STATUS_OK;
     }
 
@@ -525,55 +808,94 @@ private:
         return true;
     }
 
-    // One message off the socket, of either kind.
+    // One message off the socket, of either kind.  What has arrived is read into rx_ and a message leaves it when all of
+    // it is there: a peer that sends a length and stops holds nothing up when the caller would not wait (it held the
+    // whole emulator in the read of the rest).  rx_ holds one message of the framing's largest and one read, no more.
     RecvStatus read_frame(std::string &bytes, bool blocking, bool *bestEffort) {
-        if (fd_ == -1) {
-            return RecvStatus::STATUS_FAIL;
-        }
-        if (!blocking && !readable()) {
-            return RecvStatus::STATUS_NO_DATA;
-        }
-        unsigned char lengthData[3];
-        RecvFn fn = { fd_ };
-        ssize_t ret = xfer_all(fn, lengthData, sizeof(lengthData));
-        if (ret < (ssize_t)sizeof(lengthData)) {
-            if (ret < 0) {
-                perror("wcnet recv length failed");
-            } else {
-                wclog(1, "connection closed by peer");
+        enum { kHeader = 3, kRead = 65536 };
+        for (;;) {
+            if (fd_ == -1) {
+                return RecvStatus::STATUS_FAIL;
             }
-            return RecvStatus::STATUS_FAIL;
-        }
-        *bestEffort = (lengthData[0] & 0x80) != 0;
-        size_t len = ((size_t)(lengthData[0] & 0x7f) << 16) | ((size_t)lengthData[1] << 8) | lengthData[2];
-        if (len == 0) {
-            wclog(0, "empty message received");
-            return RecvStatus::STATUS_FAIL;
-        }
-        bytes.resize(len);
-        ret = xfer_all(fn, (unsigned char *)&bytes[0], len);
-        if (ret < (ssize_t)len) {
-            if (ret < 0) {
-                perror("wcnet recv data failed");
-            } else {
-                wclog(1, "connection closed by peer mid-message");
+            if (rx_.size() >= kHeader) {
+                const unsigned char *h = (const unsigned char *)rx_.data();
+                const size_t len = ((size_t)(h[0] & 0x7f) << 16) | ((size_t)h[1] << 8) | h[2];
+                if (len == 0) {
+                    wclog(0, "empty message received");
+                    return RecvStatus::STATUS_FAIL;
+                }
+                if (rx_.size() >= kHeader + len) {
+                    heard_ = true;
+                    *bestEffort = (h[0] & 0x80) != 0;
+                    bytes.assign(rx_, kHeader, len);
+                    rx_.erase(0, kHeader + len);
+                    return RecvStatus::STATUS_OK;
+                }
             }
-            return RecvStatus::STATUS_FAIL;
+            if (!blocking && !readable()) {
+                return fd_ == -1 ? RecvStatus::STATUS_FAIL : RecvStatus::STATUS_NO_DATA;
+            }
+            unsigned char in[kRead];
+            ssize_t got;
+            do {
+                got = ::recv(fd_, in, sizeof(in), 0);
+            } while (got < 0 && errno == EINTR);
+            if (got <= 0) {
+                if (got < 0) {
+                    perror("wcnet recv failed");
+                } else {
+                    wclog(1, rx_.empty() ? "connection closed by peer" : "connection closed by peer mid-message");
+                }
+                return RecvStatus::STATUS_FAIL;
+            }
+            rx_.append((const char *)in, (size_t)got);
         }
-        return RecvStatus::STATUS_OK;
     }
 
+    // (poll, not select: a descriptor past FD_SETSIZE, which a host with many connections reaches, is not one an
+    // fd_set holds)
     bool readable() const {
-        fd_set set;
-        FD_ZERO(&set);
-        FD_SET(fd_, &set);
-        struct timeval tv = { 0, 0 };
-        return select(fd_ + 1, &set, NULL, NULL, &tv) > 0;
+        struct pollfd p = { fd_, POLLIN, 0 };
+        return ::poll(&p, 1, 0) > 0;
+    }
+
+    // What is read while looking for the other kind is kept, up to a point, so that a peer that sends only what nobody
+    // takes fills no more memory than this.  Best-effort messages may be lost, and the oldest are; the others may not,
+    // and the link goes.
+    bool keep(std::deque<std::string> &queue, const std::string &bytes) {
+        enum { kKeptMost = 65536, kKeptBytes = 64 << 20, kKeptBestEffort = 4096 };
+        const bool lossy = &queue == &bestEffort_;
+        while (!queue.empty() && (queue.size() >= (size_t)(lossy ? kKeptBestEffort : kKeptMost) || keptBytes_ + bytes.size() > kKeptBytes)) {
+            if (!lossy) {
+                wclog(0, "%s: more unread messages than are kept: closing", name_.c_str());
+                close();
+                return false;
+            }
+            keptBytes_ -= queue.front().size();
+            queue.pop_front();
+        }
+        keptBytes_ += bytes.size();
+        queue.push_back(bytes);
+        return true;
+    }
+
+    bool take(std::deque<std::string> &queue, std::string &bytes) {
+        if (queue.empty()) {
+            return false;
+        }
+        bytes = queue.front();
+        queue.pop_front();
+        keptBytes_ -= bytes.size();
+        return true;
     }
 
     int fd_;
     std::string name_;
+    std::string rx_;   // bytes off the socket that are not a whole message yet
+    double acceptedAt_;
+    bool heard_ = false;   // a whole message has come
     std::deque<std::string> reliable_, bestEffort_;  // read while looking for the other kind
+    size_t keptBytes_ = 0;
 };
 
 class TcpListener : public Listener {
@@ -594,7 +916,12 @@ public:
             }
             return NULL;
         }
-        return new TcpStream(s);
+        if (TcpStream::accepted_open() >= kAcceptedMost) {
+            wclog(1, "%d connections are open already: one more turned away", (int)kAcceptedMost);
+            ::close(s);
+            return NULL;
+        }
+        return new TcpStream(s, true);
     }
 
     virtual std::string describe() const { return "tcp port " + portstr_; }

@@ -5,21 +5,22 @@
 #include "rvtypes.h"
 
 #define RVGAME_MAGIC "RVGAME"
-#define RVGAME_VERSION 26
+#define RVGAME_VERSION 28
 
+#define RV_GROUNDS 4
 #define RV_GOALS 12
 #define RV_PILOTS 16
-#define RV_NODES 32
+#define RV_NODES 16
 #define RV_MISSIONS 128
-#define RV_MISSIONS_PER_NODE 4
+#define RV_MISSIONS_PER_NODE 6
 #define RV_NAVS 8
 #define RV_SHIPS 16
 #define RV_SEATS 3
 #define RV_TALKS 200
 #define RV_FIELDS 7
 #define RV_SHIPTYPES 64
-#define RV_SHIPRECORDS 44
-#define RV_WEAPONS 40
+#define RV_SHIPRECORDS 40
+#define RV_WEAPONS 38
 #define RV_WEAPON_TYPES 64
 #define RV_ROOMS 2
 #define RV_ENGINES 4
@@ -50,6 +51,9 @@
 #define RV_ESCORT_HOME 3
 #define RV_ESCORT_STAY 4
 #define RV_ESCORT_BACK 5
+#define RV_ESCORT_STREAM 6
+#define RV_ESCORT_GUARD 7
+#define RV_ESCORT_FLEE 8
 #define RV_PILOT_NONE 0xFF
 #define RV_SPEAKER_YOU 0xFE
 #define RV_ROOM_RADIO 2
@@ -78,6 +82,15 @@
 #define RV_ROOM_LOUNGE 1
 #define RV_FIELD_ASTEROID 9
 #define RV_FIELD_MINE 10
+#define RV_GROUND_PAD 1
+#define RV_GROUND_ARCH 2
+#define RV_GROUND_CANYON 3
+#define RV_GROUND_TUNNEL 4
+#define RV_NAV_GROUND 4
+#define RV_NAV_LAST 8
+#define RV_NAV_SEQUEL 16
+#define RV_TYPE_PATROL 0
+#define RV_TYPE_SECRET 1
 #define RV_MUSIC_BRIEFING 0
 #define RV_MUSIC_BAR 1
 #define RV_MUSIC_LAUNCH 2
@@ -85,31 +98,53 @@
 #define RV_MUSIC_LOSE 4
 #define RV_MUSIC_QUARTERS 5
 #define RV_MUSIC_LOUNGE 6
-#define RV_MUSIC_CRUISE1 7
-#define RV_MUSIC_CRUISE2 8
-#define RV_MUSIC_CRUISE3 9
-#define RV_MUSIC_CRUISE4 10
-#define RV_MUSIC_CRUISE5 11
-#define RV_MUSIC_CRUISE6 12
-#define RV_MUSIC_CRUISE7 13
-#define RV_MUSIC_CRUISE8 14
-#define RV_MUSIC_HOMEWARD 15
-#define RV_MUSIC_HOMELOSS 16
-#define RV_MUSIC_BATTLE1 17
-#define RV_MUSIC_BATTLE2 18
-#define RV_MUSIC_BATTLE3 19
-#define RV_MUSIC_ROCKS 20
-#define RV_MUSIC_PANIC1 21
-#define RV_MUSIC_PANIC2 22
-#define RV_MUSIC_PANIC3 23
-#define RV_MUSIC_LOST 24
-#define RV_MUSIC_VICTORY1 25
-#define RV_MUSIC_VICTORY2 26
-#define RV_MUSIC_VICTORY3 27
-#define RV_MUSIC_TRAGEDY 28
-#define RV_MUSIC_COUNT 29
-#define RV_MUSIC_STINGS 25     /* from here on the cues are played once */
-#define RV_MUSIC_FILES "BRIEF.MID", "BAR.MID", "LAUNCH.MID", "WIN.MID", "LOSE.MID", "QUARTERS.MID", "LOUNGE.MID", "CRUISE1.MID", "CRUISE2.MID", "CRUISE3.MID", "CRUISE4.MID", "CRUISE5.MID", "CRUISE6.MID", "CRUISE7.MID", "CRUISE8.MID", "HOMEWARD.MID", "HOMELOSS.MID", "BATTLE1.MID", "BATTLE2.MID", "BATTLE3.MID", "ROCKS.MID", "PANIC1.MID", "PANIC2.MID", "PANIC3.MID", "LOST.MID", "VICTORY1.MID", "VICTORY2.MID", "VICTORY3.MID", "TRAGEDY.MID"
+#define RV_MUSIC_BAR2 7
+#define RV_MUSIC_QUARTER2 8
+#define RV_MUSIC_LAUNCH2 9
+#define RV_MUSIC_WIN2 10
+#define RV_MUSIC_CRUISE1 11
+#define RV_MUSIC_CRUISE2 12
+#define RV_MUSIC_CRUISE3 13
+#define RV_MUSIC_CRUISE4 14
+#define RV_MUSIC_CRUISE5 15
+#define RV_MUSIC_CRUISE6 16
+#define RV_MUSIC_CRUISE7 17
+#define RV_MUSIC_CRUISE8 18
+#define RV_MUSIC_CRUISE9 19
+#define RV_MUSIC_CRUISE10 20
+#define RV_MUSIC_CRUISE11 21
+#define RV_MUSIC_CRUISE12 22
+#define RV_MUSIC_HOMEWARD 23
+#define RV_MUSIC_HOMELOSS 24
+#define RV_MUSIC_BATTLE1 25
+#define RV_MUSIC_BATTLE2 26
+#define RV_MUSIC_BATTLE3 27
+#define RV_MUSIC_BATTLE4 28
+#define RV_MUSIC_BATTLE5 29
+#define RV_MUSIC_BATTLE6 30
+#define RV_MUSIC_BATTLE7 31
+#define RV_MUSIC_ROCKS 32
+#define RV_MUSIC_ROCKS2 33
+#define RV_MUSIC_PANIC1 34
+#define RV_MUSIC_PANIC2 35
+#define RV_MUSIC_PANIC3 36
+#define RV_MUSIC_PANIC1B 37
+#define RV_MUSIC_PANIC2B 38
+#define RV_MUSIC_PANIC3B 39
+#define RV_MUSIC_LOST 40
+#define RV_MUSIC_LOST2 41
+#define RV_MUSIC_VICTORY1 42
+#define RV_MUSIC_VICTORY2 43
+#define RV_MUSIC_VICTORY3 44
+#define RV_MUSIC_VICTORY4 45
+#define RV_MUSIC_VICTORY5 46
+#define RV_MUSIC_VICTORY6 47
+#define RV_MUSIC_TRAGEDY 48
+#define RV_MUSIC_CAPLOST 49
+#define RV_MUSIC_CAPLOST2 50
+#define RV_MUSIC_COUNT 51
+#define RV_MUSIC_STINGS 42     /* from here on the cues are played once */
+#define RV_MUSIC_FILES "BRIEF.MID", "BAR.MID", "LAUNCH.MID", "WIN.MID", "LOSE.MID", "QUARTERS.MID", "LOUNGE.MID", "BAR2.MID", "QUARTER2.MID", "LAUNCH2.MID", "WIN2.MID", "CRUISE1.MID", "CRUISE2.MID", "CRUISE3.MID", "CRUISE4.MID", "CRUISE5.MID", "CRUISE6.MID", "CRUISE7.MID", "CRUISE8.MID", "CRUISE9.MID", "CRUISE10.MID", "CRUISE11.MID", "CRUISE12.MID", "HOMEWARD.MID", "HOMELOSS.MID", "BATTLE1.MID", "BATTLE2.MID", "BATTLE3.MID", "BATTLE4.MID", "BATTLE5.MID", "BATTLE6.MID", "BATTLE7.MID", "ROCKS.MID", "ROCKS2.MID", "PANIC1.MID", "PANIC2.MID", "PANIC3.MID", "PANIC1B.MID", "PANIC2B.MID", "PANIC3B.MID", "LOST.MID", "LOST2.MID", "VICTORY1.MID", "VICTORY2.MID", "VICTORY3.MID", "VICTORY4.MID", "VICTORY5.MID", "VICTORY6.MID", "TRAGEDY.MID", "CAPLOST.MID", "CAPLOST2.MID"
 #define RV_ROLE_PILOT 0
 #define RV_ROLE_HERO 1
 #define RV_ROLE_BARMAN 2
@@ -280,6 +315,15 @@ typedef struct {
     uint8_t pts;
 } RvGoal;
 typedef struct {
+    uint8_t kind;
+    uint8_t nav;
+    uint16_t a;
+    uint16_t b;
+    uint16_t c;
+    uint16_t d;
+    int16_t heading;
+} RvGround;
+typedef struct {
     char id[RV_ID];
     uint8_t node;
     uint8_t type;
@@ -300,6 +344,13 @@ typedef struct {
     RvField field[RV_FIELDS];
     uint8_t ngoal;
     RvGoal goal[RV_GOALS];
+    int32_t px;
+    int32_t py;
+    int32_t pz;
+    uint16_t pradius;
+    uint16_t pseed;
+    uint8_t nground;
+    RvGround ground[RV_GROUNDS];
 } RvMission;
 typedef struct {
     char key[RV_KEY];
@@ -365,8 +416,8 @@ typedef struct {
 
 #define RV_HEADER_SIZE 68
 #define RV_PILOT_SIZE 121
-#define RV_NODE_SIZE 22
-#define RV_MISSION_SIZE 795
+#define RV_NODE_SIZE 26
+#define RV_MISSION_SIZE 860
 #define RV_SHIPTYPE_SIZE 182
 #define RV_WEAPON_SIZE 44
 #define RV_LINE_SIZE 114

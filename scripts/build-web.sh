@@ -179,12 +179,24 @@ say "assembling $OUT"
 mkdir -p "$OUT"
 cp "$BUILD/src/dosbox.js" "$BUILD/src/dosbox.wasm" "$OUT/"
 cp "$TS/dist/index.js" "$OUT/p2p-client.js"
-cp "$ROOT/web/index.html" "$ROOT/web/wc.js" "$ROOT/web/gamefiles.js" "$ROOT/web/gamepad.js" "$ROOT/web/usbpad.js" "$ROOT/web/touch.js" "$ROOT/web/touch.css" "$ROOT/web/voice.js" "$ROOT/web/hall.js" "$ROOT/web/chatfilter.js" "$ROOT/web/inno-worker.js" "$ROOT/web/so3.js" "$ROOT/web/rvsprites.js" "$ROOT/web/rvsprites-worker.js" "$ROOT/web/rvsets.js" "$ROOT/web/pvm.js" "$OUT/"
+cp "$ROOT/web/index.html" "$ROOT/web/wc.js" "$ROOT/web/gamefiles.js" "$ROOT/web/site.js" "$ROOT/web/gamepad.js" "$ROOT/web/usbpad.js" "$ROOT/retrovega/web/touch.js" "$ROOT/retrovega/web/touch.css" "$ROOT/web/voice.js" "$ROOT/web/hall.js" "$ROOT/web/chatfilter.js" "$ROOT/web/inno-worker.js" "$ROOT/web/so3.js" "$ROOT/retrovega/web/rvsprites.js" "$ROOT/retrovega/web/rvsprites-worker.js" "$ROOT/retrovega/web/rvsets.js" "$ROOT/web/pvm.js" "$ROOT/web/build.js" "$ROOT/web/savezip.js" "$ROOT/web/lazyfile.js" "$OUT/"
+# the page's build (web/build.js): its commit ("+" with changes in the tree) and the moment it was built; the pages in
+# a room and in the lobby compare theirs, and an older one is asked to reload (a page left open across a deploy keeps
+# its old game, and its flights would not match)
+BUILD_AT=$(date +%s)
+BUILD_ID="$(git -C "$ROOT" rev-parse --short HEAD)$(git -C "$ROOT" diff --quiet HEAD 2>/dev/null || echo +)-$BUILD_AT"
+sed -i "s|^export const PAGE_BUILD = .*|export const PAGE_BUILD = { id: \"$BUILD_ID\", at: $BUILD_AT };|" "$OUT/build.js"
+grep -q "^export const PAGE_BUILD = { id: \"$BUILD_ID\"" "$OUT/build.js" || { echo "web/build.js: the build not written in" >&2; exit 1; }
 # Special Operations 3's sealed package (so3/README.md), as the page fetches it
 mkdir -p "$OUT/so3" && cp "$ROOT/web/so3/so3.json" "$ROOT/web/so3/so3.enc" "$OUT/so3/"
 # the shareware the page offers to play at once, the archives exactly as their publishers released them (their own
 # VENDOR.DOC lets anyone pass them around unchanged, free of charge): docs/raptor.md, docs/terminalvelocity.md
+# (and a site's optional games' archives, where scripts/fetch-shareware.sh has put them: docs/optional-games.md)
 mkdir -p "$OUT/demos" && cp "$ROOT"/web/demos/*.zip "$OUT/demos/"
+# the site's one-game pages (/raptor, /tv, /vega: docs/quickplay.md), this page with a panel of its own: quick/<name>/ to
+# try beside the build (served with it), site/<name>/ for the site, where they are /dosbox/'s siblings
+python3 "$ROOT/scripts/make-quick-pages.py" "$ROOT/web/index.html" "$OUT/quick" "../../" > /dev/null
+python3 "$ROOT/scripts/make-quick-pages.py" "$ROOT/web/index.html" "$OUT/site" "../dosbox/" > /dev/null
 if [ -f "$DEPS/inno-build/innoextract.js" ]; then
     cp "$DEPS/inno-build/innoextract.js" "$DEPS/inno-build/innoextract.wasm" "$OUT/"
 else
@@ -197,14 +209,15 @@ if [ -z "${SKIP_RETROVEGA:-}" ]; then
     say "building RetroVega"
     "$ROOT/retrovega/build.sh" > "$BUILD/retrovega.log" 2>&1 || { tail -20 "$BUILD/retrovega.log"; exit 1; }
     (cd "$ROOT/retrovega/build/dos" && tar --format=ustar -czf "$OUT/retrovega.tar.gz" \
-        RV.EXE RV.DAT RVGAME.DAT BALLS.DAT SKY.DAT SHAPES.DAT EXPLODE.DAT SFX.DAT ROCKS.DAT RVOPL.BNK *.MID)
+        RV.EXE RV.DAT RVGAME.DAT BALLS.DAT SKY.DAT SHAPES.DAT EXPLODE.DAT SFX.DAT ROCKS.DAT RVOPL.BNK PVIEW.BIN *.MID)
+    # (PVIEW.BIN: the planet's picture on a machine without the sprite accelerator, RV.EXE /nogx; retrovega/src/pview.c)
     # the campaign for the page's mission menu, made with RVGAME.DAT from the same records (tools/rvdata.py)
     cp "$ROOT/retrovega/build/dos/RVNET.JSON" "$OUT/rv-campaign.json"
     # (the asteroid fields' rocks, ROCKS.DAT, 3.9 MB of the tarball, are in it since 2026-11-06: nearly every mission
     # has a field, a mine field is the same rocks, and the user: "can we simply include ROCKS.RV in the base game";
     # they had been fetched with a flight's sets, and a guest saw a mission's field without them)
     # the ships' views (SHIPnn.RV, 1-9 MB each at 6 degrees): not in the tarball but beside it, gzipped, fetched by
-    # the page for the types a flight needs when the game asks (RVWANT.TXT; web/rvsets.js),
+    # the page for the types a flight needs when the game asks (RVWANT.TXT; retrovega/web/rvsets.js),
     # with a manifest of what is there (retrovega/tools/artweb.py)
     python3 "$ROOT/retrovega/tools/artweb.py" --out "$OUT/rv" --build "$(git -C "$ROOT" rev-parse --short HEAD)"
 fi

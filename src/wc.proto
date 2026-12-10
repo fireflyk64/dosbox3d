@@ -29,6 +29,11 @@ message Damage {
         optional uint32 quantity = 3; // 16 bits
         optional uint32 ship_id = 4;
         optional fixed32 seed = 5;
+        // Wing Commander 1, server -> client: the target's health on the server
+        // right after the hit.  The game's damage draws on random numbers the
+        // seed does not cover; a client with this runs the hit for its effects,
+        // leaves any explosion to the server's despawn, and then takes this.
+        optional ShipHealth result = 6;
 }
 
 message WeaponFire {
@@ -90,6 +95,10 @@ message Despawn {
         optional uint32 ship_id = 1;
         optional uint32 shooter = 2;
         optional uint32 explode = 3;
+        // Wing Commander 1, with explode: the ship was destroyed on the server
+        // (the game rolls before it destroys a named pilot's ship, and an ace
+        // may escape).  A client with this destroys it without a roll of its own.
+        optional bool destroyed = 4;
 }
 
 message ShipUpdate {
@@ -197,16 +206,28 @@ message MissionEnd {
     // writes: a wingman landed by the host's word had none, and the Tiger's
     // Claw was missing from its landing.
     optional uint32 landed_on_plus_one = 5;
+    // Server -> client, Wing Commander 1: the mission objectives' flags, a
+    // byte each (objectiveTable +3), the host's with a landing wingman's
+    // folded in: the debriefing and the score read their "met" bits, which
+    // only the game of the pilot who asked the carrier for landing clearance
+    // sets.  The client's become these as its flight loop returns.
+    optional bytes objective_flags = 6;
 }
 
-// Client -> server: this player's own mission ended (death or ejection).  The
-// server removes the player's ship and the mission continues for everyone
-// else.  Landing is still a shared mission end and travels in MissionEnd.
+// Client -> server: this player's own mission ended (death, ejection or, since
+// 2026-09-25, a landing).  In Wing Commander 1 the host shares the ending
+// with everyone (merge_client_frame); in Wing Commander II a wingman's
+// landing is its own and the mission continues for everyone else.
 message PlayerEnd {
     optional GameState state = 1;
     // RetroVega: a guest that landed says on which ship (its network id + 1),
     // so the host's game lands everyone on it, and scores the landing.
     optional uint32 landed_on_plus_one = 2;
+    // Wing Commander 1: this player's mission objectives' flags as its own
+    // mission ended (MissionEnd.objective_flags): a landing wingman's game is
+    // the one that evaluated them, when it asked for clearance; the host ORs
+    // them into its own before the debriefing.
+    optional bytes objective_flags = 3;
 }
 
 message Frame {
@@ -258,6 +279,9 @@ message Frame {
 message Connect {
     optional string callsign = 1;
     optional string lastname = 2;
+    // What this side understands (kProtocol in wcnet_session.cpp): 2, hit
+    // results (Damage.result, Despawn.destroyed).  Absent: an older build.
+    optional uint32 protocol = 3;
 }
 
 message Game {
@@ -275,6 +299,7 @@ message Game {
     // A gunner: the view it starts in (3 the rear turret, 1 and 2 the side
     // turrets: a second gunner takes another turret).
     optional uint32 start_view = 6;
+    optional uint32 protocol = 7;  // as Connect.protocol, the server's
 }
 
 message ClientStartMissionReq {
@@ -291,10 +316,17 @@ message Chat {
 // Where a pilot is in its game (RetroVega's rvWhere: the bar, the briefing, flying, ...), out of band like chat:
 // a pilot sends its own when it changes and every few seconds, the host relays a guest's to the others with its
 // player number, and the host's says whether its mission has begun (a guest's briefing door opens then).
+// In every game of the session (WC1, WC2, RetroVega) it is also the link's sign of life: it goes every few seconds
+// whatever the game is doing, so a side that has had one from the other knows that side is still there while its
+// game stands still, and waits for it as long as they come (wcnet_session.cpp: kQuietMostMs).
 message Presence {
     optional uint32 player = 1;     // whose (the host's 0; set by the host when it relays)
     optional uint32 place = 2;      // RV_WHERE_*, 0 not known
     optional bool briefed = 3;      // the host's: its mission has begun (at its briefing or flying it)
+    // That pilot's game stands still in the flight (paused, a menu, a scene of its own): the others say so while they
+    // wait for it.
+    optional bool paused = 4;
+    optional string callsign = 5;   // whose, as the host knows it (set by the host: its own, or a guest's it relays)
 }
 message ServerSendBriefingStart {
     optional uint32 mission_id = 1;
@@ -360,6 +392,13 @@ message TieCraft {
     // Dying: the craft whose shot, decided on its own machine and applied here, began the death (that machine's pilot
     // is credited the kill there; none: a death of this machine's own).
     optional uint32 killer = 20;
+    // how often it has been boarded (CraftData +0x49 board_count: its owner's AI counts it; the boarded count and
+    // the exit's 'left unboarded' read it), when not 0
+    optional uint32 boarded = 21;
+    // Its warheads: the count of each weapon slot that is a launcher, in the slots' order (none: a craft without).
+    repeated uint32 warheads = 22;
+    // X-Wing: its side (the object's: a captured craft changes sides where its captor's AI runs)
+    optional uint32 side = 23;
 }
 // A shot (TIE Fighter): the shooter's object, the hardpoint, the projectile's type, as laser_createprojectile took them.
 message TieShot {
@@ -384,6 +423,10 @@ message TieHit {
     optional sint32 cx = 13;        // the impact's place from (ox, oy, oz), the collision test's (collidexoff..)
     optional sint32 cy = 14;
     optional sint32 cz = 15;
+    // The sending machine's count of the hits it has sent (from 1).  The machines that take its frames say how far
+    // they have dealt with them (TieFrame.hit_acks): the shooter shows its own hit on its copy of the craft at once,
+    // and keeps showing it over the owner's figures until those figures have it.
+    optional uint32 serial = 16;
 }
 // A frame of craft from their owner, best effort (the next supersedes it);
 // the host relays a guest's to the other guests with its player number.
@@ -399,6 +442,9 @@ message TieFrame {
     repeated TieShot shots = 9;
     repeated TieHit hits = 10;
     repeated TieEvent events = 11;  // what a pilot did to the mission on its own machine (sent reliably)
+    // By seat: the highest TieHit.serial of that seat's hits the sender had dealt with (applied to a craft it flies, or
+    // left) when it read this frame's craft: their figures have those hits.
+    repeated uint32 hit_acks = 12;
 }
 // A pilot's doing that the mission's state keeps on that pilot's machine alone (the user, 2026-11-07: "If it fails to
 // show up for a player that's a serious bug"): 1, reinforcements called (the S key and Space: the mission's penalty
@@ -409,17 +455,34 @@ message TieFrame {
 // hangar (exit 4): its owner's AI took it, a held copy never would.
 message TieEvent {
     optional uint32 kind = 1;
-    optional uint32 obj = 2;        // (2, 3) the craft's object slot
+    optional uint32 obj = 2;        // (2, 3, 4) the craft (its identity, wcnet_tie_ident.h: the TIE ports' slots part)
     optional uint32 type = 3;       // (2, 3) its ship index there (the same craft: +4)
     optional uint32 fg = 4;         // (2, 3) and its flight group (+0x35)
-    optional uint32 killer = 5;     // (3) the craft whose hit began the death (its object slot), when known
-    optional uint32 exit = 6;       // (4) 3 hyperspace, 4 a hangar (score_craftexitscoring's kind)
+    optional uint32 killer = 5;     // (3) the craft whose hit began the death (its identity), when known
+    optional uint32 exit = 6;       // (4) 3 hyperspace, 4 a hangar (score_craftexitscoring's kind); 5, 6 the same, towed
+                                    // out by the craft that picked it up (scored as carried: kind 7, then the count)
+    // (5) a craft dropped off by a craft of the sender's (a carrier's drop-off, made by its AI there only): the others
+    // make it with the game's own create_startflightgroup: its group (fg), its number in the group, the craft it is
+    // placed by (the group's leader, as the identity of wcnet_tie_ident.h; none: 0xFFFF), its own identity
+    optional uint32 craft = 7;
+    optional uint32 anchor = 8;
+    optional uint32 ident = 9;
+    // (6) a craft of the sender's docked with its target (paiman_boardmaneuver's dock: "has docked with"), (7) its
+    // transfer at its delay's end (cargo, a capture, a pick-up's tow, a repair, the counts): the others make the same
+    // call on their copy.  obj the boarder, `target` what it boards (an identity; a static object: 0x40000000 | its
+    // index), `order` the boarder's order (CraftData +0x24: the transfer's kind)
+    optional uint32 target = 10;
+    optional uint32 order = 11;
+    // (8) a reload craft another machine flies called by the sender's pilot (Shift-B, "Board me to reload and repair"):
+    // obj the craft.  The host gives it to the caller's machine until it has served (the rearming is the caller's)
 }
 // The host's word on who flies each craft (object slots 0..31): a seat each, 0 the host's.  Sent when it changes and
-// every 2 s, reliably.
+// every 2 s, reliably.  The TIE Fighter demo's names each craft in `craft` (owner[i] flies craft[i]): its identity, not
+// its slot (wcnet_tiedemo_session.cpp: two machines' slots part as craft die and arrive a frame apart).
 message TieOwners {
     repeated uint32 owner = 1;
     optional string mission = 2;
+    repeated uint32 craft = 3;
 }
 // Where a pilot is (TIE Fighter): its front end's scene (OpenTIE's SCENE_*), whether it flies, and the mission its
 // front end launches (the mission file's name).  Sent when it changes and every few seconds; the host relays a guest's
@@ -442,6 +505,7 @@ message TvHello {
     optional uint32 player = 2;
     optional uint32 seats = 3;
     optional string look = 4;
+    optional bool mesh = 5;             // an open room's: `player` the sender's own seat (everybody linked to everybody)
 }
 // A pilot's ship, some 15 times a second while it flies: the level, x y z and the three angles, their rates
 // (per second), the shield.  The host relays a guest's to the others (`player` the seat).
@@ -461,6 +525,9 @@ message TvState {
     // Where in the level: 0 outdoors, 1 + n in tunnel n (a tunnel has objects of its own, in the same table: what a
     // pilot sends of objects counts only for pilots in the same place)
     optional sint32 space = 13;
+    // Split screen (wcnet_tv_split.cpp): the seat's machine has two pilots, this the second's report (the seat's
+    // level, place in it and the rest as the first's)
+    optional bool second = 14;
 }
 // The host's choice of each seat's craft (the page's Craft menus, WCTVLOOKS): the model each pilot's ship is drawn
 // with by the others, by seat ("ship.bin" the TV-202, "icebrd.bin", "snowftr.bin", "hawk.bin", "gull1.bin", or
@@ -474,6 +541,17 @@ message TvDead {
     optional sint32 space = 3;
     optional sint32 level = 1;
     repeated uint32 index = 2 [packed = true];
+    // ... and those hurt (index, hit points, their most [+0x24, as this game set them up: for the logs], the state word):
+    // the newcomer's copy takes the lower hit points (the damage done while it was elsewhere: a tunnel, a death) when
+    // its state word says the same stage (a state of 101 or 301 is after a refill, 600 a craft going down)
+    repeated uint32 hurt = 4 [packed = true];
+    repeated sint32 hurt_hp = 5 [packed = true];
+    repeated sint32 hurt_max = 6 [packed = true];
+    repeated sint32 hurt_state = 7 [packed = true];
+    // A boss fight's word, every 2 s from each pilot whose nav point is the mission's goal: the boss and its hit zones
+    // as its game has them (in hurt..), taken by every game in the place (the lower hit points, at the same stage; a
+    // zone or boss gone there goes here the game's way)
+    optional bool fight = 8;
 }
 // New objects a game made (a launcher's craft, a generator's): only the machine of the pilot nearest the launcher
 // lets its game make one, and tells the others the object's whole record (0xB4 bytes) and its slot in the table;
@@ -536,6 +614,16 @@ message PrivHello {
     optional uint32 player = 2;
     optional uint32 seats = 3;
     optional string face = 4;       // the pilot's face on the others' comm screens: "<cast>:<id>" (MER_DP:14 the merchant woman)
+    optional uint32 friendly_fire = 5;  // (the host's reply) its room's rule: 0 between two pilots targeting each other, 1 always, 2 never
+    optional uint32 crew = 6;           // (the host's reply) 1: a crew's room -- the host flies, the guests man its ship's turrets
+                                        // (docs/privateer.md section 30)
+    optional bool mesh = 7;             // an open room's hello (section 37): every pilot linked to every other, its seat the
+                                        // room's; `player` is then the seat of the one it is said to (an older guest's own)
+    optional uint32 waves = 8;          // the room's waves (the host's, an open room's lowest seat's; docs/privateer.md
+                                        // sections 43-44): 0 medium -- more enemies for more pilots, each other pilot's share
+                                        // made by its own game; 1 easy -- every wing as the mission or encounter makes it;
+                                        // 2 hard -- the wing doubled, all of it the nav point's owner's.  (The field was
+                                        // `easy` for a day: 0 or 1, the same meanings)
 }
 // Where a pilot is (Privateer): flying or not, its system (the name the game shows), its place in the system (the
 // game's world units: 256 to the game's metre), and why it was sent now (PrivWhy).  Sent on those occasions and every
@@ -552,6 +640,15 @@ message PrivPresence {
     optional sint32 nav = 9;        // the nav sphere the pilot is in (the game's sphere id, 0..7; -1 none)
     optional string face = 11;      // its face ("<cast>:<id>", as its hello)
     repeated uint32 missions = 10 [packed = true];  // the nav spheres the pilot has a mission objective at
+    optional uint32 system_id = 12; // the system's id (QUADRANT.IFF's, as the game's sphere records have it; 0 not known)
+    // (a crew's pilot) the base it is at, or launched from, and that base's system (the game's own two bytes, ds:6556
+    // and ds:6557), and the systems it has flown through since that launch, the launch's first: a gunner's launch
+    // begins at that base and follows that way
+    optional uint32 base = 13;
+    optional uint32 base_system = 14;
+    repeated uint32 path = 15 [packed = true];
+    optional bool own_extras = 16;  // the pilot's game makes its own share of the co-op extras (PrivExtras); an older
+                                    // page's has none: the nav point's owner adds that share to its own wing, as before
 }
 // A nav point's owner (the host's word, docs/privateer.md section 9): of the pilots present at it, the one whose game
 // runs its encounter for everybody.  Sent reliably when it changes and every few seconds.
@@ -563,6 +660,9 @@ message PrivOwner {
 }
 message PrivOwners {
     repeated PrivOwner owners = 1;
+    // (an open room) sent by the pilot deciding, or by one that decided until a moment ago (a pilot coming back after a
+    // sleep listens for this table before it decides again: the copies the others hold may be older)
+    optional bool decider = 2;
 }
 // A ship of the game's own (an encounter's) as its owner's machine flies it: its identity (the owner's near pointer),
 // what to make it as (type, appearance, cast: the AI's file), place, attitude, velocity, whether it lives, its armour.
@@ -583,6 +683,9 @@ message PrivNpc {
     optional bool pod = 14;                         // a cargo pod (type CDBRTYPE): its cargo record and units follow
     repeated bytes cargo = 15;                      // its cargo records (0x28 bytes each)
     optional uint32 units = 16;
+    repeated sint32 shield = 17 [packed = true];    // the four quadrants' shields (the damage model's int32 at +0x31 + 6q)
+    optional bool gone = 18;                        // (with alive false) gone from its owner's game without dying: an
+                                                    // autopilot or a jump left it behind; given back quietly, no explosion
 }
 // The owner's encounter ships, best effort, while another pilot is near; the host relays a guest's with its seat.
 message PrivScene {
@@ -593,12 +696,30 @@ message PrivScene {
 }
 // A hit decided on one machine on a ship another machine flies (a pilot's own ship, or an encounter ship its owner
 // runs): the owner applies it (reliable; the host relays).  id 0: the owner's own ship.
+// The co-op extras shared out (docs/privateer.md section 44): the nav point's owner, its game spawning a hostile wing
+// while other pilots are there, tells each of them how many more of the wing's ships its own game is to make -- they
+// fly in that pilot's game, after that pilot, lag-free; the owner's wing is as the game made it.  Sent once, to `to`
+// (a star's hub relays it).
+message PrivExtras {
+    optional uint32 player = 1;     // the sender
+    optional uint32 to = 2;         // the seat to make them
+    optional string system = 3;
+    optional sint32 nav = 4;        // the nav sphere
+    optional string type = 5;       // the wing's ships: type, appearance and cast names (8 letters at most)
+    optional string appearance = 6;
+    optional string cast = 7;
+    optional uint32 count = 8;
+}
 message PrivHit {
     optional uint32 player = 1;     // the sender
     optional uint32 owner = 2;      // the seat whose ship it is
     optional uint32 id = 3;
     optional sint32 loc = 4;        // the quadrant hit (0..3)
     optional sint32 damage = 5;
+    optional bool by_pilot = 6;     // the shot was the sender's own ship's (not one of its game's other ships)
+    optional bool provoke = 7;      // (damage 0) the sender's pilot angered the ship -- its fire or its comm's taunt -- in the
+                                    // sender's game (its copy's pilot's anger rose); told to the owner, whose game has no way yet
+                                    // to act on it within the game's rules (no writes into the AI's memory: section 18)
 }
 // An encounter ship of the sender's fired its guns (best effort): the others' copies fire too.
 // A cargo pod of another's (its owner's game made it: expelled, or a ship's death) taken by our tractor beam: its
@@ -607,10 +728,75 @@ message PrivPodTaken {
     optional uint32 player = 1;
     optional uint32 owner = 2;
     optional uint32 id = 3;
+    // (a crew's pilot to its crew: its pod gone from its scene -- tractored aboard, the units it brought, the hold's units
+    // and size after; or lost, units 0)
+    optional uint32 units = 4;
+    optional uint32 hold = 5;
+    optional uint32 room = 6;
+}
+// A crew's room: the pilot's ship as its game wrote it at its launch (PLAYTYPE.IFF, an IFF FORM REAL) and the hull it
+// is flown as (0 Tarsus, 1 Orion, 2 Centurion, 3 Galaxy): a gunner's flight is flown in it (reliable; at every launch
+// of the pilot's, and to a gunner who joins).
+message PrivCrewShip {
+    optional uint32 player = 1;
+    optional uint32 hull = 2;
+    optional bytes file = 3;
+    optional uint32 serial = 4;         // the pilot's launches, counted
+}
+// A gunner's turret as its own game turns and fires it (best effort, some 15 a second while it moves or fires): which
+// (1, 2), its angles (256 a degree) and attitude within the ship (3x3, 1.0 = 256), its guns firing.
+message PrivTurret {
+    optional uint32 player = 1;
+    optional uint32 turret = 2;
+    optional sint32 yaw = 3;
+    optional sint32 pitch = 4;
+    repeated sint32 m = 5 [packed = true];
+    optional bool fire = 6;
+    optional uint32 shots = 7;          // its volleys so far this flight (the pilot's game shows one for each)
+    optional bool tractor = 8;          // its tractor beam held (B, or the launcher's button, in a turret with the ship's tractor)
+    optional uint32 tractor_id = 9;     // ... on that cargo pod of the pilot's game (its id there: the target in the gunner's)
+    repeated PrivVolley volleys = 10;   // its last volleys (those of the last 250 ms: a lost word's are in the next)
+}
+// A gunner's volley as its own game made it (its bolts decide what they hit): the pilot's game puts its copies of the
+// bolts on them, aged by half the round trip -- the pilot's state's stamp back, less the time the gunner held it.
+message PrivVolley {
+    optional uint32 seq = 1;            // the volley's number this flight (PrivTurret's shots when it was made)
+    optional uint32 state_ms = 2;       // the stamp of the pilot's last state the gunner had when it fired (PrivState.ms)
+    optional uint32 held_ms = 3;        // ... how long the gunner had had it then
+    repeated sint32 bolts = 4 [packed = true];  // per bolt: its place x, y, z and velocity x, y, z (world units, per second)
+}
+// A crew member's key for the pilot's ship (reliable): what is not flying or shooting but still the ship's business --
+// 1 the shield level (the game's S key: fewer shields up, more energy for the guns, and back).
+message PrivCrewKey {
+    optional uint32 player = 1;
+    optional uint32 key = 2;
+}
+// A crew's comms.  A crew member's message to a ship of the pilot's game (the comm menu's choice: the number the game
+// puts in that ship's comm record), for the pilot's game to hand to the real ship (reliable); and a line said on the
+// pilot's comm (whoever asked: the pilot or a crew member), for the crew's screens (reliable): the speaker's id in the
+// pilot's game (0: not a ship of its scene) and the line as the game shows it ("NAME: text").
+message PrivCrewComm {
+    optional uint32 player = 1;
+    optional uint32 id = 2;
+    optional uint32 msg = 3;
+}
+message PrivCrewLine {
+    optional uint32 id = 1;
+    optional string text = 2;
+}
+// A pilot's guns as its game has them (docs/privateer.md section 38): each gun's first 0x36 bytes (its bolt's speed,
+// name, bolt type, gun type, group, mount, station, refire, damage, delay, energy, switched on), sent when they change
+// and every few seconds to the pilots near; their copy of its ship is given those guns (else it fires its stock type's)
+message PrivGuns {
+    optional uint32 player = 1;
+    repeated bytes gun = 2;
 }
 message PrivShot {
     optional uint32 player = 1;
-    optional uint32 id = 2;
+    optional uint32 id = 2;             // the ship that fired, in the sender's game (0: the sender's own ship)
+    optional uint32 groups = 3;         // the gun groups it fired (its control record's +0x1E bits 3-6; 0: not known)
+    optional sint32 target_seat = 4;    // its target, as the receivers know ships: the seat of its owner (-1: none known),
+    optional uint32 target_id = 5;      // and its id there (0: that pilot's own ship)
 }
 // A pilot's ship as its own machine flies it (Privateer), best effort, while another pilot shares its system: its place
 // (world units), attitude (3x3, 1.0 = 256), velocity (units a second, from its last places) and appearance (what the
@@ -629,7 +815,30 @@ message PrivState {
     optional sint32 vy = 10;
     optional sint32 vz = 11;
     optional bool destroyed = 12;       // its last: the ship was destroyed (reliable; its puppets die too)
+    repeated sint32 armor = 13 [packed = true];     // the four quadrants' armour, as the target display shows them
+    repeated sint32 shield = 14 [packed = true];    // the four quadrants' shields (the damage model's int32 at +0x31 + 6q)
+    optional sint32 target_seat = 15;   // the pilot its targeting system is on (the seat; -1 none, or no pilot)
+    optional bool afterburner = 16;     // its afterburner lit (the control record's +0x1E bit 0, Tab: docs/privateer.md section 39)
+    optional sint32 energy = 17;        // (a crew's pilot) the guns' energy now (x 256): the crew's copies of the ship draw on it
+    optional uint32 ms = 18;            // (a crew's pilot) its clock when sent (ms): echoed in a gunner's volleys
+    // An added ship (docs/privateer.md section 42: 1 the Stiletto).  `appearance` then names the hull it is flown on
+    // (FIGHTER), which is what a game without the added ships shows; a game with them shows the ship itself.
+    optional uint32 added_ship = 19;
 }
+// A room's or a TCP game's password (WCPASSWORD), when it has one: the first
+// message each side sends on a link, before any of the game's.  A side with
+// a password takes nothing from a link until this has come with the same
+// one, and closes a link whose first message is another or whose password
+// differs; a side with none closes a link that brings one (the other side
+// would take nothing from it).  Sent as it is: it keeps strangers out of a
+// game, and is no secret from whoever carries the link.
+message Auth {
+    optional string password = 1;
+    // Sent, with no password, by a side about to close the link over it: the
+    // other side's was missing or not the same.
+    optional bool refused = 2;
+}
+
 message NetworkMessage {
     optional Connect connect = 1;
     optional Game game = 2;
@@ -638,6 +847,7 @@ message NetworkMessage {
     optional uint32 epoch = 5;
     optional uint64 frame_number = 6;
     optional Chat chat = 7;
+    optional Auth auth = 8;
 
 // handshake
     optional ClientStartBriefingReq start_briefing_req = 16;
@@ -661,6 +871,13 @@ message NetworkMessage {
     optional PrivHit priv_hit = 45;
     optional PrivShot priv_shot = 46;
     optional PrivPodTaken priv_pod_taken = 47;
+    optional PrivCrewShip priv_crew_ship = 48;
+    optional PrivTurret priv_turret = 49;
+    optional PrivCrewKey priv_crew_key = 50;
+    optional PrivCrewComm priv_crew_comm = 51;
+    optional PrivCrewLine priv_crew_line = 52;
+    optional PrivGuns priv_guns = 53;
+    optional PrivExtras priv_extras = 54;
     // Terminal Velocity's (from 60: docs/terminalvelocity.md)
     optional TvHello tv_hello = 60;
     optional TvState tv_state = 61;
@@ -690,6 +907,185 @@ message NetworkMessage {
     optional WolfState wolf_state = 112;
     optional WolfEvent wolf_event = 113;
     optional WolfSnap wolf_snap = 114;
+    // the room's IPX network (from 120: src/cpu/wcnet_ipx.cpp, docs/armada.md)
+    optional IpxHello ipx_hello = 120;
+    optional IpxPacket ipx_packet = 121;
+    // Wing Commander III's (from 130: docs/wc3.md)
+    optional Wc3Hello wc3_hello = 130;
+    optional Wc3State wc3_state = 131;
+    optional Wc3Follow wc3_follow = 132;
+    optional Wc3Pilot wc3_pilot = 133;
+    optional Wc3Shot wc3_shot = 134;
+    optional Wc3World wc3_world = 135;
+    optional Wc3Dead wc3_dead = 136;
+    optional Wc3Event wc3_event = 137;
+    optional Wc3Save wc3_save = 138;
+    optional Wc3Missile wc3_missile = 139;
+    optional Wc3MissileGone wc3_missile_gone = 140;
+    optional Wc3Choice wc3_choice = 141;
+}
+
+// The host's campaign (reliable): its game saved in slot 99 (C:\00000099.WSG and the index C:\WSG_NDX.WSG), sent
+// when a guest idle in a room has other story flags than the host's; the guest's game loads it (its follows up to
+// `follow_serial` taken by it).
+message Wc3Save {
+    optional uint32 serial = 1;
+    optional uint32 follow_serial = 2;
+    optional uint32 choice_serial = 5;      // (WC4) the host's scene choices made before it
+    optional bytes save = 3;
+    optional bytes index = 4;
+}
+
+// Wing Commander III (docs/wc3.md).  A pilot says hello; the host answers with its seat.
+message Wc3Hello {
+    optional string callsign = 1;
+    optional uint32 player = 2;
+    optional uint32 seats = 3;
+    optional uint32 choice_serial = 4;      // (WC4, the host's) its scene choices made before this guest came
+}
+
+// A pilot's state, ten times a second out of a flight: where its gameflow is (the room it stands in, -1 none; idle
+// there), the gameflow's act and scene, whether it flies.
+message Wc3State {
+    optional uint32 player = 1;
+    optional sint32 room = 2;
+    optional bool idle = 3;
+    optional sint32 act = 4;
+    optional sint32 scene = 5;
+    optional bool in_flight = 6;
+    optional string callsign = 7;       // (the host's relays: a guest's name for the other guests)
+    optional uint32 flags_hash = 8;     // the gameflow's story flags (FNV-1a of the 256): another than the host's, a save
+    optional bool following = 9;        // (a guest's) the host's follows not yet all taken
+}
+
+// A pilot in flight, every frame (best effort): its ship as the game has it (position, 32-bit units; orientation 3 x 3
+// 8.8 fixed, rows right forward up; speed 24.8 kps), launched from the bay or not yet.  The others fly it as their
+// wingman's ship.
+message Wc3Pilot {
+    optional uint32 player = 1;
+    optional uint32 frame = 2;
+    repeated sint32 pos = 3 [packed=true];
+    repeated sint32 mat = 4 [packed=true];
+    optional sint32 speed = 5;
+    optional bool launched = 6;
+    optional bool dead = 7;             // its ship blown up (the others blow up theirs)
+    optional sint32 status = 8;         // the flight's status (0xE4638: 1 flying, 2 landed, ...)
+    optional uint32 autopilots = 9;     // (the host's) its autopilots this flight: a guest makes as many
+    optional string ship_type = 10;     // its ship's type ("HELLCATP"): the others make theirs of it when the mission's
+                                        // wingman's ship is not this pilot's
+    repeated Wc3MslState msl = 11;      // (a guest's) its own missiles to decide (those aimed at it)
+    optional string want = 12;          // (a guest's) its target's id: the AI ship it would own (docs/wc3.md 5.7)
+    repeated Wc3Obj obj = 13;           // (a guest's) the AI ships it owns, where they are
+    optional double t = 14;             // the sender's clock (its emulated ms) when its ship was there
+    optional bytes hurt = 15;           // its ship's shields, armour and damage (as Wc3Obj.hurt)
+}
+
+// The host's ships besides the pilots' (the AI's: fighters, capital ships), twelve times a second (best effort): each
+// known by its name and its order among the flight's ships of that name (two Darkets: Darket#0, Darket#1).  The guests
+// fly their copies from these (their AI's think skipped).
+message Wc3Obj {
+    optional string name = 1;
+    optional uint32 ordinal = 2;
+    repeated sint32 pos = 3 [packed=true];
+    repeated sint32 mat = 4 [packed=true];
+    optional sint32 speed = 5;
+    optional double t = 6;              // the sender's clock (its emulated ms) when it was there
+    optional bytes hurt = 7;            // its shields, armour and damage as its owner's game has them (docs/wc3.md
+                                        // 5.9: sent when they change, at most 4 times a second, and every second)
+}
+message Wc3World {
+    optional uint32 frame = 1;
+    repeated Wc3Obj obj = 2;
+    repeated Wc3MslState msl = 3;       // the host's own missiles to decide
+    repeated Wc3Own own = 4;            // the AI ships the guests own (the rest are the host's)
+}
+
+// An AI ship a guest owns (its game flies it, decides its hits, fires for it, tells its death).
+message Wc3Own {
+    optional string name = 1;
+    optional uint32 ordinal = 2;
+    optional uint32 seat = 3;
+}
+
+// A ship of the host's began to die (reliable): the guests blow up their copy.
+message Wc3Dead {
+    optional string name = 1;
+    optional uint32 ordinal = 2;
+}
+
+// Events (reliable): 1 the host engaged the autopilot (the guests' too), 2 the host's flight ended (`status`: the
+// guests land), 3 a pilot's ship blown up (any machine's own, as its flight ends; the host passes a guest's on).
+message Wc3Event {
+    optional uint32 player = 1;
+    optional uint32 kind = 2;           // 1 the host's autopilot, 2 the host's flight ended (the guests land), 3 a
+                                        // pilot's ship blown up (everybody's is: all replay the mission, docs/wc3.md 5.8)
+    optional sint32 status = 3;
+}
+
+// A pilot's gun fired (reliable): the gun's name (its weapon: NEUTGUN ...) and its hardpoint (the gun's offset on its
+// ship, the game's units).  The others fire the same gun of that pilot's ship as they have it (the wingman's), the one
+// at the nearest hardpoint of that name.
+message Wc3Shot {
+    optional uint32 player = 1;
+    optional string gun = 2;
+    repeated sint32 at = 3 [packed=true];
+    optional string shooter = 4;        // an AI ship's (the host's): its name and ordinal; none: the pilot's own ship
+    optional uint32 ordinal = 5;
+    repeated sint32 pos = 6 [packed=true];      // (a pilot's: its ship where it fired, for the copy to fire from there)
+    repeated sint32 mat = 7 [packed=true];
+}
+
+// A missile launched (a pilot's, or the host's AI's): made on the others' copy of that ship from its hardpoint of those
+// missiles, aimed at the same target (wcnet_wc3.cpp: "" none, "@pilot" the sender's ship, "@wingman" the sender's
+// wingman, else a ship's name#ordinal).
+message Wc3Missile {
+    optional uint32 player = 1;
+    optional string type = 2;           // the hardpoint's missiles' name (IRMISS, ...)
+    optional sint32 hardpoint = 3;
+    optional string target = 4;
+    optional string shooter = 5;        // an AI ship's (the host's); none: the pilot's own ship
+    optional uint32 ordinal = 6;
+    repeated sint32 pos = 7 [packed=true];      // (a pilot's: its ship where it launched)
+    repeated sint32 mat = 8 [packed=true];
+    optional uint32 kind = 9;           // the hardpoint's missiles' kind (its +9 byte: the missile's +0xA4)
+    optional uint32 serial = 10;        // its id: the launching machine's seat (player) and this serial
+    optional sint32 authority = 11;     // the seat whose game decides it (its target's pilot's, else the host's 0)
+}
+
+// A shared missile where its authority's game has it (Wc3World's, the host's; Wc3Pilot's, a guest's own).
+message Wc3MslState {
+    optional uint32 seat = 1;
+    optional uint32 serial = 2;
+    repeated sint32 pos = 3 [packed=true];
+    repeated sint32 mat = 4 [packed=true];
+}
+
+// A shared missile's authority's copy is gone (it hit, or its life ran out): the others end theirs.
+message Wc3MissileGone {
+    optional uint32 player = 1;
+    optional uint32 seat = 2;
+    optional uint32 serial = 3;
+}
+
+// The host ran one of the gameflow's hotspots the others follow (the briefing, the wingman chosen, the flight deck):
+// the room, the hotspot's gump and the index of its code.  Each guest, idle in that room (brought to it first, for
+// Flight Control), runs the same code.  Serials count from 1 per host session.
+message Wc3Follow {
+    optional uint32 serial = 1;
+    optional sint32 room = 2;
+    optional sint32 gump = 3;
+    optional uint32 index = 4;
+    optional uint32 flags_hash = 5;     // the host's story flags as the click found them: a guest at another point of
+                                        // the story drops it (and takes the host's campaign instead)
+    optional uint32 code_hash = 6;      // (WC3) the room's gameflow code through the end of the hotspot's: a talk sets
+                                        // flags (Rachel's first: flag 10) but never this, so a guest compares this one
+}
+
+// Wing Commander IV: the host's choice in a scene (the value the scene player gave the gameflow), in order from 1 per
+// host session.  A guest's own choice there is replaced by it; a guest there first waits for it.
+message Wc3Choice {
+    optional uint32 serial = 1;
+    optional sint32 value = 2;
 }
 
 // Raptor: Call of the Shadows (docs/raptor.md).  A pilot says hello; the host answers with its seat.
@@ -697,6 +1093,8 @@ message RapHello {
     optional string callsign = 1;
     optional uint32 player = 2;
     optional uint32 seats = 3;
+    optional bool mesh = 4;             // an open room's: `player` the sender's own seat (everybody linked to everybody)
+    optional bool all_out = 5;          // the sender's word (WCRAPOUT=all): one pilot shot down ends the wave for everybody
 }
 
 // A pilot's state: every frame of a wave, else ten times a second.  The launch: a pilot at the ship computer's
@@ -720,6 +1118,7 @@ message RapState {
     // the sprite from a third dword's y down to y)
     repeated uint32 shot = 14 [packed=true];
     optional uint32 bank = 15;          // its bank (playerpic: 0..6, 3 level), which spreads its engines' flames
+    optional string callsign = 16;      // (the host's relays, out of a wave: a guest's name for the other guests)
 }
 
 // The damage a pilot's weapons (and its ship's crashes) did to the wave's enemies since its last: (the enemy's index
@@ -728,12 +1127,14 @@ message RapHits {
     optional uint32 player = 1;
     optional uint32 run = 2;
     repeated uint32 hit = 3 [packed=true];
+    optional uint32 catchup = 4;        // 1 + the seat of a pilot come into the wave: every hit of the wave so far, for it alone
 }
 
 // A pilot blown up in the wave flown together: everybody's is over (the user's rule).
 message RapDead {
     optional uint32 player = 1;
     optional uint32 run = 2;
+    optional bool all = 3;              // the room's rule (its lowest seat's all_out): everybody in the run blown up too
 }
 
 // The TIE Fighter demo (docs/tiedemo.md).  A pilot says hello; the host answers with its seat.
@@ -763,6 +1164,21 @@ message TdmState {
     optional uint32 verdict = 10;
     optional uint32 next = 11;
     optional bool over = 12;
+    // X-Wing (docs/xwing.md): the mission file the host's go launches (its path less the drive: "\\mission\\defect.xwi"),
+    // and how many pilots fly it (the player's flight group is made that large)
+    optional string mission_name = 13;
+    optional uint32 pilots = 14;
+}
+
+// The room's IPX network (src/cpu/wcnet_ipx.cpp, docs/armada.md).  A guest says hello to the host on its link, the
+// host answers; then packets, each whole, its IPX header first, as the program on that machine made it.
+message IpxHello {
+    optional string callsign = 1;
+    optional bytes node = 2;            // its node on the network (6 bytes)
+    optional uint32 seat = 3;           // (the host's answer) the guest's seat
+}
+message IpxPacket {
+    optional bytes data = 1;
 }
 
 // DOOM (docs/doom.md): the game's own network game, the emulator its network driver (DOOMNET.COM).  A player's

@@ -69,7 +69,7 @@ async function openPage(who, script, callsign) {
     u.searchParams.set("env." + kv.slice(0, i), kv.slice(i + 1));
   }
   await page.goto(u.toString());
-  if (zip === "fetch") await page.click("#demoTfd");      // (the page's button: the Internet Archive's zip, fetched)
+  if (zip === "fetch") await page.selectOption("#program", "tiedemo");      // (picked in the Game menu: the Internet Archive's zip, fetched)
   else await page.setInputFiles("#gamefile", zip);
   await page.waitForFunction(() => document.getElementById("sourceStatus").dataset.state === "error"
     || (document.getElementById("sourceStatus").dataset.state === "ready" && document.getElementById("program").value === "tiedemo"), null, { timeout: 120000 })
@@ -114,6 +114,10 @@ const hOther = lines(host).filter((l) => / obj 0 of pilot 2: here/.test(l)).leng
 console.log(`${stamp()} craft reports sent: host ${hc}, guest ${gc}; the other's shots made: host ${hm}, guest ${gm}; the other pilot's craft seen: host ${hOther} s, guest ${gOther} s`);
 check(hc > 100 && gc > 20 && hOther > 10 && gOther > 10, "both pages fly the other's craft from its reports");
 check(hm > 0 && gm > 0, "each page made the other pilot's shots");
+// (the page's keepalive line to the lobby server, every 25 s, is answered "unknown message type" by a server from
+// before it: neither page's console says so, the user: "I get a lot of this in my console ... it's really distracting")
+const noise = all(host, /unknown message type "ping"/).length + all(guest, /unknown message type "ping"/).length;
+check(noise === 0, `no line of the lobby server's answers to the keepalive in either console (${noise})`);
 // the campaign (docs/tiedemo.md section 8): the demo's own mission first on both; a host's scripted win (!tdmwin)
 // takes both pages to the next mission, the guest by the host's verdict and go
 check(all(host, /campaign: mission 1 of 4, The Ambush/).length > 0 && all(guest, /campaign: mission 1 of 4, The Ambush/).length > 0,
@@ -127,6 +131,23 @@ if (/!tdmwin/.test(hostScript)) {
 for (const p of [host, guest]) {
   const fr = lines(p).map((l) => Number((/\(([0-9.]+) ms a frame\)/.exec(l) || [0, 0])[1])).filter((x) => x > 0);
   if (fr.length) console.log(`${stamp()} ${p.who}: ${(1000 / (fr.reduce((s, x) => s + x, 0) / fr.length)).toFixed(1)} frames a second in flight (the game's clock)`);
+}
+// HOST_LEAVES=<seconds>: the host's page then closed and the guest watched that long (the user, 2026-11-19: "the host
+// closed the browser and the guest keeps getting these intermittent waits for a host that is never coming back"): the
+// guest is told, never waits for the host again (the emulator stood still 20 s at each wait), and its game goes on,
+// by the seconds of its own clock its key script's !tdmpose lines show (GUEST_SCRIPT: one a second).
+if (process.env.HOST_LEAVES) {
+  const n = Number(process.env.HOST_LEAVES);
+  const poses = () => new Set(guest.logs.map((l) => (/key script ([0-9.]+)s: TIE demo: pose/.exec(l) || [])[1]).filter(Boolean)).size;
+  const mark = guest.logs.length, p0 = poses();
+  await host.page.close();
+  await new Promise((r) => setTimeout(r, n * 1000));
+  const after = guest.logs.slice(mark);
+  const waits = after.filter((l) => /waiting for a connection to player 0|no connection to player 0/.test(l)).length;
+  const flown = poses() - p0;
+  check(after.some((l) => /the host\) is gone/.test(l)), "guest: told the host is gone");
+  check(waits === 0, `guest: no wait for the host that left (${waits} lines of waiting)`);
+  check(flown >= 0.7 * n, `guest: its game went on, ${flown} of its own seconds in ${n} s`);
 }
 for (const p of [host, guest]) fs.writeFileSync(path.join(shotDir, `${p.who}.log`), p.logs.join("\n") + "\n");
 await browser.close();

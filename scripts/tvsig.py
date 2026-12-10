@@ -57,6 +57,13 @@ ANCHORS = [
     ('load_model_fn', 0x402E0, 0, 48, "a model loaded from the game's files, by name: its handle (a name it cannot find ends the program)"),
     ('campaign', 0x2EC79, 0x2EC58 - 0x2EC79, 0x2EC8F - 0x2EC58, "the campaign loop's call of the level function (the level's index in memory, its file's name pushed): the index, the count, the names"),
     ('span_call', 0x3E85D, -9, 0x30, "the polygon filler's call of a scanline's span routine (through the pointer the polygon's kind set): esi, edi its two edges, ebx the row"),
+    # (the quick start, WCQUICK: the menus passed by, wcnet_tv.cpp's quick_*)
+    ('menu_screen', 0x31CD9, -5, 0x31, "the menus' loop: the screen of the moment called (0x31B80: the menu shown, a choice's handler back, then called)"),
+    ('play_menu', 0x31876, -0x14, 0x30, "the Play Game screen: New Game's handler (0x2E5A0) the choice"),
+    ('new_game', 0x2E5A0, 0, 0x60, "New Game: the episode (0x2E140: its call +0x1C), its levels, the difficulty (0x2E370: +0x3C), the pilot's name and call sign (0x4B5C0: +0x45), then the campaign"),
+    ('pilot_names', 0x4B697, 0, 0x45, "the pilot's screen: the name and the call sign typed, copied to the game's"),
+    # (the page's Low detail, flipped in flight: wcnet_tv.cpp's tv_set_low_detail)
+    ('detail_menu', 0x31182, 0, 0xA8, "the Graphics Options menu's labels: Shadows (Off, 486, Pentium) read, then Debris (Off, Normal, Overkill)"),
 ]
 
 # An anchor's other windows, from another program: anchor, the program (1: the registered GAME.EXE, the second
@@ -64,6 +71,8 @@ ANCHORS = [
 VARIANTS = [
     ('campaign', 1, 0x2ED8E, 0x2ED74 - 0x2ED8E, 0x2ED9E - 0x2ED74,
      {'level_index': 0x2ED74 + 1 - 0x2ED8E, 'level_count': 0x2ED79 + 2 - 0x2ED8E, 'level_names': 0x2ED88 + 1 - 0x2ED8E}),
+    # (the registered New Game: long jumps, its calls at +0x1C, +0x44 and +0x51: wcnet_tv.cpp's quick start knows both)
+    ('new_game', 1, 0x2E640, 0, 0x5E, {'episode_file': 0x2E669 + 1 - 0x2E640}),
 ]
 
 # The span routines drawn natively (src/cpu/wcnet_tv_span.cpp): name, image start, image end, what it is.  Each is
@@ -80,6 +89,7 @@ SPANS = [
     ('zbuf_lit', 0x48693, 0x48A90, "u and v stepped (no divide) into a strip, then each pixel nearer than the depth buffer's drawn lit and its depth kept"),
     ('fill', 0x49503, 0x4954A, "one colour (rep stos)"),
     ('none', 0x42F13, 0x42F18, "no pixels (push, pop, ret)"),
+    ('mask_fill', 0x496BC, 0x49707, "the shadows' mask (Shadows: Pentium): 1s along a row of a 64-wide byte buffer (0xAE348), rep stos"),
     ('height', 0x3C7E0, 0x3C96B, "the terrain's height under a point (x, z): the height map's cell interpolated on the half its diagonal cuts (an entry)"),
     ('poly', 0x3E510, 0x3E8E3, "the polygon filler 0x3E720 (vertices, count) with its edge setup 0x3E510 and edge finder 0x3E6E0: projected, edges stepped row by row, a span routine per row (an entry)"),
     ('cockpit_copy', 0x2FAB0, 0x2FB17, "the cockpit's 320-wide picture into the 640-wide frame, each byte doubled, by its rows' runs (an entry: its caller's call made natively)"),
@@ -116,12 +126,23 @@ DATA = [
     ('in_tunnel', 'tunnel_enter_fn', 0x423AC - 0x42380 + 2, "1 in a tunnel (the object table then the tunnel's own)"),
     ('tunnel_count', 'tunnel_loop', 0x4257B - 0x42540 + 2, "the level's tunnels"),
     ('tunnel_mouths', 'tunnel_loop', 0x425A9 - 0x42540 + 2, "tunnel 0's mouth, x y z (the next tunnel's 0x173C further)"),
+    ('nav_index', 'tunnel_loop', 0x42547 - 0x42540 + 2, "the nav point flown to (the level's NAV list, 0..)"),
+    ('nav_types', 'tunnel_loop', 0x4255F - 0x42540 + 3, "the nav points' types, 0xA4 bytes apart (0 targets, 1 tunnel, 2 checkpoint, 3 departure, 4 tunnel's exit, 5 the mission goal: a boss; 6 the start): its place x y z 0xC before, a boss's object +0x54, its hit zones' count +0x68 and objects +0x6C"),
     ('tunnel_length', 'tunnel_frame', 0x42AB1 - 0x42A90, "the tunnel's length in 16-unit steps of z (the way out past it)"),
     ('awake_hostiles', 'reinforce', 0x23E87 + 2 - 0x23EF1, "the hostiles awake near the player this frame (the objects' loop counts them): the reinforcements' measure"),
     ('reinforce_clock', 'reinforce', 0x23EB8 + 2 - 0x23EF1, "the reinforcements' clock (16.16: a quarter of the frame time added, one at 1.0)"),
     ('level_index', 'campaign', 0x2EC58 + 2 - 0x2EC79, "the campaign's level, 0.."),
     ('level_count', 'campaign', 0x2EC5E + 2 - 0x2EC79, "the campaign's level count"),
     ('level_names', 'campaign', 0x2EC6D + 1 - 0x2EC79, "the levels' file names, 0x28 bytes each"),
+    ('briefing_flag', 'settings', 0x329BD - 0x329AF + 1, "VOX.INI's briefingFlag: the level's slide show of its craft and targets before it"),
+    ('cinema_flag', 'settings', 0x329B6 - 0x329AF + 2, "VOX.INI's cinemaFlag: the cinematics"),
+    ('demo_flag', 'settings', 0x329AF - 0x329AF + 2, "VOX.INI's showDemoFlag: the demos the title runs"),
+    ('new_game_fn', 'play_menu', 1, "New Game's handler"),
+    ('episode_file', 'new_game', 0x2E5C5 - 0x2E5A0 + 1, "the episode's file name (its levels' list), New Game's"),
+    ('pilot_name', 'pilot_names', 0x4B699 - 0x4B697 + 1, "the pilot's name (9 characters at most)"),
+    ('pilot_callsign', 'pilot_names', 0x4B6BC - 0x4B697 + 1, "the pilot's call sign (9 characters at most)"),
+    ('shadows', 'detail_menu', 0x31183 - 0x31182, "VOX.INI's airShadowFlag: 0 off, 1 486 (a flat one), 2 Pentium (each craft's own shape: 0x1EA60 reads it every frame)"),
+    ('debris', 'detail_menu', 0x31223 - 0x31182, "VOX.INI's partsFlag: 0 off, 1 normal, 2 overkill (the debris' code reads it every frame)"),
 ]
 
 

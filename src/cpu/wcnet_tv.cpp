@@ -50,7 +50,8 @@ Bit32u g_hitSkip = 0;
 
 // The places watched (linear), by what they are.
 enum Place { P_FRAME, P_DRAW, P_UPDATE, P_HIT, P_FIRE, P_LEVEL, P_LEVEL_END, P_LAUNCH, P_LAUNCH_END, P_GENERATE, P_GENERATE_END,
-             P_REINFORCE, P_REINFORCE_END, P_REINFORCE_CAP, P_REINFORCE_CLOCK, P_SPAN, P_COCKPIT, P_HEIGHT, P_POLY, P_PACE, P_COUNT };
+             P_REINFORCE, P_REINFORCE_END, P_REINFORCE_CAP, P_REINFORCE_CLOCK, P_SPAN, P_COCKPIT, P_HEIGHT, P_POLY, P_PACE,
+             P_Q_MENU, P_Q_EPISODE, P_Q_DIFF, P_Q_NAMES, P_COUNT };
 Bit32u g_campaignCall = 0;     // the campaign loop's call of the level function (its return address: + 5)
 Bit32u g_places[P_COUNT];
 
@@ -60,10 +61,28 @@ Bit32u g_places[P_COUNT];
 // 0x49710 ("jmp $; jmp <frame top>"), where each slice's cycles are skipped (as DOSBox's own HLT does: no
 // instructions emulated, the interrupts still taken) until the time is up; then on through the second jmp to the
 // frame top, which goes on with the frame (its hooks ran before the idle).
+// The quick start (WCQUICK=1: the site's one-game page /tv, docs/quickplay.md; the user, 2026-12-05: "sidestep the menu
+// screens and go right into flight for the first level with the callsign set to whatever was typed in the webpage"):
+// the briefings, cinematics and demos off (VOX.INI's flags, in memory: what the game reads; the file as it was), the
+// menus' loop's first screen answered with New Game's handler, and New Game's own screens answered as a player would:
+// the first episode (share.vox in both builds), the difficulty (WCQUICKDIFF, else the game's own default, 1), the
+// pilot's name and call sign (WCCALLSIGN, 9 characters).  The campaign next, the first level: the room's launch as ever.
+bool g_quick = false;           // the menus' next screen is answered with New Game
+bool g_quickNew = false;        // New Game's screens answered
+void quick_flags_off();
 double g_paceFps = -1;
 Bit32u g_paceStub = 0;          // the idle (linear; 0: no cap)
 double g_paceLast = 0, g_paceUntil = 0;
 bool g_paceResume = false;      // the frame top next reached is the idle's way back
+// The page's Low detail (the user, 2026-12-07: "the lag was ok and got horrible later ... a low detail mode that turns
+// down shadows to basic and turns off debris ... he can't change it in game without leaving"): Shadows 486 (the flat
+// one: no mask drawn per craft) and Debris Off, written into the settings the game reads every frame (VOX.INI's
+// airShadowFlag and partsFlag, in memory) at a frame's top; off again, the page's own launch settings (Shadows Pentium,
+// Debris Normal).  The 2026-11-16 crowd rig: both lowered 76 / 71 frames a game second against the best's 52 / 51.
+// The picture's size is not touched (the user: "whatever the current res is--but other settings can go down").  The
+// reinforcing game on Low detail also adds fewer craft (below, at the reinforcements' cap).
+int g_lowWanted = 0;            // the page's: 1 low, 0 not
+int g_lowApplied = -1;          // what was last written since the program was found (-1: nothing yet)
 unsigned g_paceIdles = 0;
 double g_paceIdleMs = 0;
 
@@ -198,6 +217,30 @@ bool scan() {
     // the test's end, where a hit we answer "skip" goes on (counted, nothing applied): the same function's, as the
     // shareware has it, or none (every hit applied)
     g_hitSkip = place_of(A_HIT_END) - place_of(A_HIT_APPLY) == 0x2937F - 0x29327 ? place_of(A_HIT_END) : 0;
+    // the quick start's places: the menus' call of the screen, New Game's calls of its three (another build, another
+    // layout: the registered New Game's jumps are long ones)
+    const char *quick = getenv("WCQUICK");
+    g_quick = g_quickNew = false;
+    g_places[P_Q_MENU] = g_places[P_Q_EPISODE] = g_places[P_Q_DIFF] = g_places[P_Q_NAMES] = 0;
+    if (quick && quick[0] == '1') {
+        const Bit32u ng = place_of(A_NEW_GAME);
+        const bool reg = g_variant[A_NEW_GAME] >= 0;
+        const Bit32u at[4] = { place_of(A_MENU_SCREEN), ng + 0x1C, ng + (reg ? 0x44u : 0x3Cu), ng + (reg ? 0x51u : 0x45u) };
+        bool calls = true;
+        for (int i = 0; i < 4; i++) {
+            Bit8u op = 0;
+            calls = calls && rd8(at[i], &op) && op == 0xE8;
+        }
+        if (calls) {
+            g_places[P_Q_MENU] = at[0];
+            g_places[P_Q_EPISODE] = at[1];
+            g_places[P_Q_DIFF] = at[2];
+            g_places[P_Q_NAMES] = at[3];
+            g_quick = true;
+        } else {
+            wclog(1, "Terminal Velocity: the quick start's calls are not where they were looked for: the menus as the game has them");
+        }
+    }
     // the polygon filler's call of a span routine and the cockpit copy's entry, made natively where a twin is
     // (wcnet_tv_span.cpp)
     g_places[P_SPAN] = g_places[P_COCKPIT] = g_places[P_HEIGHT] = g_places[P_POLY] = g_places[P_PACE] = 0;
@@ -228,10 +271,13 @@ bool scan() {
     return true;
 }
 
+std::vector<Bit32u> g_splitPlaces;     // (wcnet_tv_split.cpp's)
 void set_watch(bool on) {
     for (int i = 0; i < P_COUNT; i++) {
         if (g_places[i]) wc_net_watch32[g_places[i] & 0xffff] = on;
     }
+    if (on) { g_splitPlaces.clear(); tv_split_places(g_splitPlaces); }
+    for (size_t i = 0; i < g_splitPlaces.size(); i++) wc_net_watch32[g_splitPlaces[i] & 0xffff] = on;
 }
 
 void clear_calls();
@@ -458,6 +504,16 @@ void tv_tick() {
         return;
     }
     g_found = true;
+    g_lowApplied = -1;
+    {   // (the page's Low detail at the launch, WCTVLOW=1: VOX.INI already has it; the reinforcements' share below too)
+        static bool once = false;
+        if (!once) {
+            once = true;
+            const char *low = getenv("WCTVLOW");
+            if (low && low[0] == '1') g_lowWanted = 1;
+        }
+    }
+    if (g_quick) quick_flags_off();     // (the title's cinematic and demos too, if not yet begun)
     g_frames = g_framesReported = 0;
     g_nextReportMs = now + 1000;
     set_watch(true);
@@ -513,11 +569,114 @@ bool tv_fast_hook(Bit32u eip) {
     return false;
 }
 
+namespace {
+
+// The quick start's name and call sign: WCCALLSIGN, the characters the game's font has, 9 at most ("Pilot" if none)
+std::string quick_callsign() {
+    std::string out;
+    const char *env = getenv("WCCALLSIGN");
+    for (const char *c = env ? env : ""; *c && out.size() < 9; c++) {
+        const char u = *c;
+        if ((u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || (u >= '0' && u <= '9') || u == '-' || u == '.' || (u == ' ' && !out.empty())) out += u;
+    }
+    while (!out.empty() && out[out.size() - 1] == ' ') out.erase(out.size() - 1);
+    return out.empty() ? "Pilot" : out;
+}
+void quick_string(Bit32u at, const std::string &text) {
+    for (size_t i = 0; i <= text.size(); i++) mem_writeb_checked(at + (Bit32u)i, i < text.size() ? (Bit8u)text[i] : 0);
+}
+void quick_flags_off() {
+    mem_writed_checked(g_data[D_BRIEFING_FLAG], 0);
+    mem_writed_checked(g_data[D_CINEMA_FLAG], 0);
+    mem_writed_checked(g_data[D_DEMO_FLAG], 0);
+}
+// a call answered as the screen would be: its result eax, the call stepped over
+void quick_answer(Bit32u eip, Bit32u eax) {
+    reg_eax = eax;
+    reg_eip = eip + 5;
+}
+bool quick_hook(Bit32u eip) {
+    if (!eip || (eip != g_places[P_Q_MENU] && eip != g_places[P_Q_EPISODE] && eip != g_places[P_Q_DIFF] && eip != g_places[P_Q_NAMES])) return false;
+    if (eip == g_places[P_Q_MENU] && g_quick) {
+        g_quick = false;
+        g_quickNew = true;
+        quick_flags_off();
+        const Bit32u fn = g_data[D_NEW_GAME_FN];       // (the operand is the handler's address itself)
+        wclog(1, "Terminal Velocity: quick start: New Game (%08x)", fn);
+        quick_answer(eip, fn);
+    } else if (eip == g_places[P_Q_EPISODE] && g_quickNew) {
+        quick_string(g_data[D_EPISODE_FILE], "share.vox");
+        quick_answer(eip, 1);
+    } else if (eip == g_places[P_Q_DIFF] && g_quickNew) {
+        const char *d = getenv("WCQUICKDIFF");
+        mem_writed_checked(g_data[D_DIFFICULTY], d && d[0] >= '0' && d[0] <= '3' ? (Bit32u)(d[0] - '0') : 1);
+        quick_answer(eip, 1);
+    } else if (eip == g_places[P_Q_NAMES] && g_quickNew) {
+        g_quickNew = false;
+        const std::string name = quick_callsign();
+        quick_string(g_data[D_PILOT_NAME], name);
+        quick_string(g_data[D_PILOT_CALLSIGN], name);
+        quick_flags_off();
+        wclog(1, "Terminal Velocity: quick start: pilot %s, episode one's first level", name.c_str());
+        quick_answer(eip, 1);
+    }
+    return true;
+}
+
+}  // namespace
+
+// (at a frame's top: the page's Low detail, if it changed; a launch with it off leaves the game's own settings alone)
+static void detail_frame() {
+    if (g_lowApplied == g_lowWanted) return;
+    const Bit32u sh = g_data[D_SHADOWS], deb = g_data[D_DEBRIS];
+    if (!sh || !deb) return;
+    if (g_lowWanted) {
+        if (tv_r32(sh) > 1) tv_w32(sh, 1);
+        tv_w32(deb, 0);
+    } else if (g_lowApplied == 1) {
+        tv_w32(sh, 2);
+        tv_w32(deb, 1);
+    }
+    if (g_lowApplied >= 0 || g_lowWanted)
+        wclog(1, "Terminal Velocity: %s: shadows %u, debris %u", g_lowWanted ? "low detail" : "the page's detail again",
+              (unsigned)tv_r32(sh), (unsigned)tv_r32(deb));
+    g_lowApplied = g_lowWanted;
+}
+
+void tv_set_low_detail(bool on) { g_lowWanted = on ? 1 : 0; }
+
+// The next weapon with ammunition (the page's split screen: the right pilot's R key and middle button; the game has
+// only its number keys, 1-7 the slots 1-7, each taken by the weapons' frame only when its slot has ammunition): the
+// number key of the next such slot after the one chosen, pressed in the game's key table at the next frame's top (the
+// game lets it go itself as it takes it).
+static bool g_nextWeaponWanted = false;
+void tv_next_weapon() { g_nextWeaponWanted = true; }
+static void next_weapon_frame() {
+    if (!g_nextWeaponWanted) return;
+    g_nextWeaponWanted = false;
+    const Bit32u d = g_data[D_PLAYER_POS] - 0x7CA78;      // (the data object's place: the shareware's image address + d)
+    const int cur = (int)tv_r32(d + 0xAD8E4);
+    for (int k = 1; k <= 7; k++) {
+        const int slot = (cur >= 1 && cur <= 7 ? cur - 1 + k : k - 1) % 7 + 1;
+        if (slot != cur && (Bit32s)tv_r32(d + 0xA7984 + 8 * (Bit32u)slot) != 0) {
+            mem_writeb_checked(g_data[D_KEY_TABLE] + 1 + (Bit32u)slot, 1);
+            wclog(1, "Terminal Velocity: the next weapon: slot %d (from %d)", slot, cur);
+            return;
+        }
+    }
+}
+
 void tv_check_hooks(Bit32u eip) {
     if (!g_found) {
         return;
     }
     if (tv_fast_hook(eip)) {
+        return;
+    }
+    if (quick_hook(eip)) {
+        return;
+    }
+    if (tv_split_hook(eip)) {
         return;
     }
     tv_span_returned(eip);          // (the check: the game's own code back where the twin's ended)
@@ -534,8 +693,12 @@ void tv_check_hooks(Bit32u eip) {
         g_frames++;
         g_lastFrameMs = PIC_FullIndex();
         g_counts[0]++;
+        tv_split_frame();
+        next_weapon_frame();
         tv_pilot_frame();
         tv_session_frame();
+        tv_span_map_frame();
+        detail_frame();
         if (!call_next(TV_AT_FRAME, eip)) pace_frame();
     } else if (eip == g_places[P_DRAW]) {
         if (call_returned(eip)) {
@@ -545,6 +708,7 @@ void tv_check_hooks(Bit32u eip) {
         if (g_saved.active) return;
         g_counts[1]++;
         tv_session_draw();
+        tv_split_draw();
         call_next(TV_AT_DRAW, eip);
     } else if (eip == g_places[P_UPDATE]) {
         // (the call of an object's update: the object pushed already, at [esp])
@@ -554,7 +718,7 @@ void tv_check_hooks(Bit32u eip) {
         if (obj >= table && (obj - table) % kTvObjSize == 0) {
             const int i = (int)((obj - table) / kTvObjSize);
             if (i < 1024) g_updatedAt[i] = PIC_FullIndex();
-            if (tv_session_puppet(i)) {
+            if (tv_session_puppet(i) || tv_split_update(i)) {     // (another machine's first: a split screen's own given the pilot's time)
                 g_counts[3]++;
                 reg_eip = eip + 5;          // (its update not made: the call skipped, its argument popped by the caller)
             } else {
@@ -574,7 +738,11 @@ void tv_check_hooks(Bit32u eip) {
         // Reinforcements for a group of pilots flying together (one game reinforces them all): its cap on the awake
         // hostiles and its clock both times the pilots -- the hostiles counted shared among them, the clock wound for
         // each of them.
-        const int n = g_saved.active ? 1 : tv_session_reinforce_pilots();
+        int n = g_saved.active ? 1 : tv_session_reinforce_pilots();
+        // (the reinforcing game on Low detail -- the group's lowest seat -- makes fewer: as for half its pilots, rounded
+        // up; two pilots then as one.  The user, 2026-12-07: "ideally the spawn count cap goes down if the host is low
+        // res mode")
+        if (g_lowWanted && n > 1) n = (n + 1) / 2;
         if (n > 1 && eip == g_places[P_REINFORCE_CAP]) {
             const Bit32u awake = tv_r32(g_data[D_AWAKE_HOSTILES]);
             tv_w32(g_data[D_AWAKE_HOSTILES], (awake + (Bit32u)n - 1) / (Bit32u)n);
@@ -639,6 +807,7 @@ void tv_check_hooks(Bit32u eip) {
             mem_writed(SegPhys(ss) + reg_esp + 4, g_data[D_LEVEL_NAMES] + (Bit32u)index * 0x28);
         }
         g_counts[6]++;
+        tv_split_level();
         g_level = (int)tv_r32(g_data[D_LEVEL_INDEX]);
         g_levelName = tv_level_name();
         wclog(1, "Terminal Velocity: level %d (%s) about to be flown, difficulty %d", g_level, g_levelName.c_str(),
@@ -663,6 +832,7 @@ bool tv_player(TvShip *out) {
         out->spin[i] = (Bit32s)tv_r32(g_data[D_PLAYER_SPIN] + 4 * i);
     }
     out->shield = (Bit32s)tv_r32(g_data[D_PLAYER_SHIELD]);
+    out->fuel = (Bit32s)tv_r32(g_data[D_BURN_FUEL]);
     return tv_in_flight();
 }
 
@@ -813,6 +983,33 @@ bool tv_script_item(const std::string &item, double t) {
     if (tv_pilot_item(item, t)) {
         return true;
     }
+    if (item.compare(0, 13, "!tvsplitfuel=") == 0) {
+        tv_split_fuel(atoi(item.c_str() + 13));
+        return true;
+    }
+    if (item.compare(0, 12, "!tvsplitdie=") == 0) {
+        tv_split_kill(atoi(item.c_str() + 12));
+        wclog(1, "key script %.1fs: Terminal Velocity split: pilot %d's shield gone", t, atoi(item.c_str() + 12));
+        return true;
+    }
+    if (item.compare(0, 9, "!tvp2key=") == 0) {
+        // !tvp2key=<scan code, hex>:<1|0>: split screen's pilot 2 presses or lets go of a key
+        const int scan = (int)strtol(item.c_str() + 9, NULL, 16);
+        const char *c = strchr(item.c_str() + 9, ':');
+        tv_split_key(scan, c && atoi(c + 1) != 0);
+        wclog(1, "key script %.1fs: Terminal Velocity split: pilot 2's key %02x %s", t, scan, c && atoi(c + 1) ? "down" : "up");
+        return true;
+    }
+    if (item.compare(0, 7, "!tvlow=") == 0) {
+        // !tvlow=1|0: the page's Low detail button (wc_web_tv_low_detail), for the rigs
+        tv_set_low_detail(atoi(item.c_str() + 7) != 0);
+        wclog(1, "key script %.1fs: Terminal Velocity: low detail %s asked", t, atoi(item.c_str() + 7) ? "on" : "off");
+        return true;
+    }
+    if (item.compare(0, 11, "!tvspanmap=") == 0) {
+        tv_span_map_arm(item.substr(11));
+        return true;
+    }
     if (item == "!tvpos") {
         TvShip s;
         tv_player(&s);
@@ -845,6 +1042,39 @@ bool tv_script_item(const std::string &item, double t) {
               "level %d, launchers %d, generators %d", t, all, alive, awake, puppets, list.c_str(), tv_space(), tv_level(), launchers, generators);
         return true;
     }
+    if (item.compare(0, 6, "!tvhp=") == 0) {
+        // !tvhp=<object>:<hit points>: written in this game only (a test's shortcut; 0 = gone, as the objects' loop sees it)
+        int i = -1, hp = 0;
+        sscanf(item.c_str() + 6, "%d:%d", &i, &hp);
+        const Bit32u o = i >= 0 && i < tv_object_count() ? tv_object_addr(i) : 0;
+        if (o) tv_w32(o + 0x1c, (Bit32u)hp);
+        wclog(1, "key script %.1fs: Terminal Velocity: object %d's hit points set to %d here", t, i, hp);
+        return true;
+    }
+    if (item.compare(0, 6, "!tvnav") == 0) {
+        // !tvnav[=n]: the nav point flown to (set to n first: its type's per-frame test takes it from there), its type,
+        // and for a boss (type 5) the boss's hit points and its hit zones'
+        const Bit32u at = g_data[D_NAV_INDEX];
+        if (item.size() > 7) tv_w32(at, (Bit32u)atoi(item.c_str() + 7));
+        const int nav = (int)tv_r32(at);
+        const Bit32u e = g_data[D_NAV_TYPES] + (Bit32u)nav * 0xA4;
+        const int type = (int)tv_r32(e);
+        std::string more;
+        if (type == 5) {
+            const int boss = (int)tv_r32(e + 0x54), zones = std::min(8, (int)tv_r32(e + 0x68));
+            char b[96];
+            snprintf(b, sizeof(b), ": boss %d hp %d of %d state %d, zones", boss, (Bit32s)tv_r32(tv_object_addr(boss) + 0x1c),
+                     (Bit32s)tv_r32(tv_object_addr(boss) + 0x24), (Bit32s)tv_r32(tv_object_addr(boss) + 0x64));
+            more = b;
+            for (int k = 0; k < zones; k++) {
+                const int z = (int)tv_r32(e + 0x6C + 4 * (Bit32u)k);
+                snprintf(b, sizeof(b), " %d (hp %d of %d)", z, (Bit32s)tv_r32(tv_object_addr(z) + 0x1c), (Bit32s)tv_r32(tv_object_addr(z) + 0x24));
+                more += b;
+            }
+        }
+        wclog(1, "key script %.1fs: Terminal Velocity: nav %d, type %d%s", t, nav, type, more.c_str());
+        return true;
+    }
     if (item.compare(0, 7, "!tvobjs") == 0) {
         // !tvobjs[=km]: the objects within that far of the player (default 3 km... in the game's units / 65536)
         TvShip s;
@@ -856,7 +1086,8 @@ bool tv_script_item(const std::string &item, double t) {
             const Bit32u o = tv_object_addr(i);
             double d2 = 0;
             for (int k = 0; k < 3; k++) {
-                const double d = ((double)(Bit32s)tv_r32(o + 4 * k) - s.pos[k]) / 65536.0;
+                double d = ((double)(Bit32s)tv_r32(o + 4 * k) - s.pos[k]) / 65536.0;
+                if (k != 1) d -= 4096.0 * floor(d / 4096.0 + 0.5);     // (the world wraps every 4096 units across)
                 d2 += d * d;
             }
             if (sqrt(d2) > range) continue;

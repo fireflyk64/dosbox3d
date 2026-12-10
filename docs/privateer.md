@@ -27,7 +27,8 @@ The user's brief (2026-11-07):
 This document is the reference for what is built, what was found in the program, and the plan.  Status: the page
 takes GOG's installer and runs Privateer and Righteous Fire, the arrow keys ramped (section 4), in rooms of up to 8
 that say where everybody is (section 7), the pilots near each other seeing each other's ships (section 8); the nav
-points' owners and the rest are the plan of section 6.
+points' owners and the rest are the plan of section 6.  (Since 2026-11-27 rooms are open, of up to 32, pilots coming
+and going: section 37; a computer put to sleep flies on in its room when woken: section 40.)
 
 ## 1. The game as installed
 
@@ -37,12 +38,14 @@ CD (157 MB: `PRIV.TRE` 89 MB and `RF.TRE` 73 MB, the two campaigns' data, plus f
 (`__support/app/dosboxPRIV.conf`: machine svga_s3, memsize 16, cycles max, a Sound Blaster 16 on IRQ 5, EMS, XMS
 and UMBs on).  `PRIV.CFG` names the archives (`=D:priv.tre`, `=D:rf.tre`); `SOUND.CFG` the sound card.
 
-The programs: `PRIV.EXE` (8 KB) is Origin's loader: it installs JEMM, Origin's own EMS manager, when the machine has
-none (DOSBox has: it uses DOSBox's), and runs `PRCD.EXE` through DOS.  `PRCD.EXE` (937,760 bytes) is the game: a
+The programs: `PRIV.EXE` (8 KB) is Origin's loader: it always installs JEMM (`JEMM.OVL`, "ORIGIN EMS Driver" 4.31),
+Origin's own EMS manager, as a VCPI client of DOSBox's EMS when there is one, and runs `PRCD.EXE` through DOS (this
+said before that it used DOSBox's EMS: JEMM's protected-mode code at selector 18h is what runs; section 34).  `PRCD.EXE` (937,760 bytes) is the game: a
 real-mode Borland C++ 1991 overlay program, as the Wing Commanders are (454 segments, 183 overlays, DGROUP at
 paragraph 0x6E4D of the image), so `scripts/wcexe.py -e <game>/PRCD.EXE ...` disassembles it (`segs`, `dis`,
-`refs`, `xref`, `str`).  It runs in Mode X (unchained 320x200: the key script's `!shot=` reads mode 13h only; use
-`!frame=`).  Saved games are files named by the player: `<name>.SAV` (Privateer) and `<name>.PRS` (Righteous Fire).
+`refs`, `xref`, `str`).  It runs paged, in chained mode 13h (320x200, double-scanned to 400 lines, pixels 1.2 times as tall
+as they are wide on the 4:3 monitors of its day; measured 2026-11-22, this said Mode X before; the key script's
+`!frame=` is what the window showed).  Saved games are files named by the player: `<name>.SAV` (Privateer) and `<name>.PRS` (Righteous Fire).
 
 The archives (`TRE`: a count, then entries of 74 bytes: a flag byte, a 65-byte path, offset, length) hold EA IFF
 files: `DATA/SECTORS/QUADRANT.IFF` (the four quadrants, each system's name, position and bases),
@@ -112,6 +115,43 @@ the stop at once, the opposite key or letting go puts it to nothing.  Measured (
 gives -28, -28, -56, -85, ... -256 from the tenth frame on, where the game gave -256 from the first; a tap of 150 ms
 -28, -28, -56, -85 (the game: four frames of -256).  Only the keyboard mode is touched (the mouse and joystick are
 analog already).  `WCNET_PRIV_RAMP=0` leaves the game's own.
+
+**A controller (2026-11-21).**  The user: "I tried using the joystick but I was given 3 bad options... if I selected
+keyboard in the options menu the joystick was inert. If I select mouse, the joystick drove around the blue dot and so I
+could press right for a bit and my ship would be truning right...but then to start turning left I would have to push my
+joystick all the way past center to left...which was way too slow to steer. And if I selected "joystick" as the option
+my ship was spinning around like absolute crazy--I think the joystick option is actually the right one but it wouldn't
+let me control at all".  Why: the page never counted Privateer's flight as a flight (`wc_web_in_flight`), so a pad moved
+the mouse as in a menu (the pointer keeps its place: the mouse mode turned until it was pushed back past the middle),
+the keyboard mode reads no mouse, and the joystick mode read an empty game port: every reading timed out, the stick
+read hard over (the record +131064 / -131064) and the ship spun.  The options' three buttons (seg037:0004, 0018,
+002C) write the mode's three flags (ds:13EF joystick, 13F0 mouse, 13F1 keyboard) and nothing else.  Now the layer also
+watches seg088:0BBD, where the modes' readings meet (not when ds:1142 or ds:23B6 is set: the frame then reads no
+controls), and:
+- a pad that is not built in (and a phone's touch stick) is a flight's stick (`wc_web_stick`, said every 16 ms, let go
+  after 250 ms unsaid): it writes pitch and yaw, the stop being the stick at its end, in any mode; an axis an arrow is
+  held on stays the arrow's (the keyboard's mode); its roll is the keypad's 7 (left) and 9 (right), ramped here in the
+  mouse's mode, which reads no keys;
+- the joystick mode with no stick on the port steers by the arrows, ramped (the spin gone);
+- each pad is offered "Built in" too (the registry's `joystick`): the launch then puts stick A on the port
+  (`joysticktype=none`, `timed=false`, as for Wing Commander), and when it comes onto the port the layer picks the
+  options' JOYSTICK, as its button would; a mode picked later stays the pilot's.  The game reads it its own way: GOG's
+  JOYA.DAT has it calibrated 0 / 64 / 128, the untimed port's readings, but with a dead band of 45..83 around the 64:
+  measured (`!joy=x:0`, the record's yaw), nothing until 32% of the stick, then a jump, the stop at 80%.  So with a pad
+  built in the page writes its own JOYA.DAT (`PRIV_JOYA` in web/gamefiles.js, `JOY=1 COPY=1 scripts/privrun.sh`): the
+  band 64..64, 2 reads a step, and the emulator moves a stick off the centre by a read at least (`port_off_centre`,
+  wcnet_hooks.cpp): the page's dead zone (4%) is the only one (the user, 2026-11-23: "we need to reduce the default
+  deadzone in wing commander privateer and this to 4% --- I think 5% is too much dead air").  Measured: 5% of the
+  stick turns 16 of the stop's 256, 10% 24, 20% 48, 40% 104, 60% 152, 80% 208, 100% 256.  Measured: button 1 the guns, both buttons a
+  missile, button 2 with the stick sideways rolls and forward / back sets the speed (SET 150 -> 300); at a base the stick
+  moves the game's pointer.
+Measured natively (`!privstick=x:y`, the page's stick; `JOY=1 scripts/privrun.sh` and `!joy=`, the built-in pad; the
+ship's matrix each second): half stick turns 40-47 degrees a second in the keyboard's, the mouse's and the empty
+joystick's modes, built in 0.6 of the stick 46-52; at the middle each stops within the second; the arrows still steer
+in the keyboard's and the empty joystick's.  The Pointer choice is now in the Controller list (the user: "the "Shown a
+ring in flight" should just be Kbd + mouse (shown) (which is the default) and Keyboard + mouse instead of a whole
+sepratae menu"): "Kbd + mouse (shown)" and "Keyboard + mouse" (the game's own: none), also changed while flying
+(`wc_web_priv_pointer`).
 
 ## 5. The rigs
 
@@ -634,3 +674,1747 @@ cast only when no ship of the scene points at it (a ship reads its cast's name a
 gave it another cast's), else the puppet is not made.  The drayman the user met with a man's face and a woman's voice:
 not one of our puppets with a chat line (those have no voice) nor a pilot's (those fly the four player ships); a ship
 of the game's own, or another's encounter ship given another cast's name by the old slots.
+
+## 18. A play test's batch (2026-11-20)
+
+The user, after flying a room of two on the page: "the mouse cursor was black when I selected mouse play from the
+alt-o options menu...it still steered the ship but was not available"; the guest's view of the host's fight (shields,
+gunfire, missiles), ramming, enemies ignoring the guest, hits landing on the wrong ship, and friendly fire.  One commit
+an item.
+
+**The mouse's pointer.**  The game draws its own pointer (its shape blitter, seg191; DOSBox's mouse driver never draws
+one): a cross with serifs in palette index 0x0F on an outline of 0.  0x0F is white on the bases' screens (58, 58, 59)
+but nearly black on the options screen over a flight (Alt+O: 7, 6, 6), and in flight the game shows no pointer at all,
+though the mouse flies the ship by where it is (seg088:02E5: the game's mouse x, ds:6A7E, 640 across, less the middle's
+ds:3C5B = 320, over 10 is the turn; its y, ds:6A80, less ds:3C5D = 100, over 3 the pitch).  Measured by the video
+memory and palette dumped on each screen (`!privvga=<name>`: DOSBox's chained 320 x 200, a pixel at
+`linear[((a & ~3) << 2) + (a & 3)]`).  Now, by the page's Pointer choice (Privateer only, remembered by the browser,
+`WCPRIVPOINTER=ring|game`; since 2026-11-21 the Controller list's "Kbd + mouse (shown)" and "Keyboard + mouse", section
+4): "shown" (the default) draws TIE Fighter's amber ring where the mouse is while the flight
+runs with the mouse flying (not over the options screen or the nav map: the frame stops there), and on a screen over a
+flight where 0x0F is dark redraws the game's pointer white (its 0x0F pixels in the 7 x 7 round the cross's middle at
+the mouse; the options screen's own 46 pixels of 0x0F, in its buttons' lettering, stay); "as the game has it" leaves
+both as the game has them (the user: "if that's how the original has it then many purists may want it that way").
+Measured, one machine each way: the options screen's pointer white over the grid, the MOUSE button and INVULNERABILITY
+with "shown", black with "game"; in flight the ring at the mouse's place at (0.7, 0.3) and (0.3, 0.7) of the picture,
+none with "game".
+
+**Shields on the others' screens.**  A ship's damage model holds a quadrant's shield as an int32 at +0x31 + 6q, its
+armour's int16 just after it (seg101:0CF0 takes a hit off the shield: the damage times the model's +0xA; 25,600 full on
+a Talon and a Tarsus).  Only the armour went in the reports, and a pilot's ship sent neither, so a puppet's shields
+stood full in every other game whatever its owner's game said (and a pilot's armour too): the target display showed the
+guest a pirate untouched while the host's game had its rear shield down.  Now `PrivNpc.shield` and `PrivState.armor`,
+`.shield` carry them, written on the puppet every frame (a report without them, an older build's, leaves the puppet's
+own).  Measured, two machines, the host's pirate shot by the guest (scripts in the scratchpad: !privdmg, every live ship's
+shields and armour at the next frame): the host's 25600 2734 25600 516 / armour 80 63 100 23, the guest's view of it
+25600 2734 25600 962 / 80 63 100 23 (a report later); at the start 25600 x 4 / 80 80 100 90 on both.
+
+**Explosions from nowhere** (the user: "sometimes I'd arrive at a nav point and get random explosions--I'm worried the
+multiplayer somehow deleted craft that were overloading the system and treated them as explosions"; "one time when I
+heard it though my pursuant was still following me").  The game's dead-ship handler, seg053:0A0B(this, scene, ship),
+runs only for a ship whose alive byte is 0: its death begun (an explosion, the kill's credit at 0B6F when the pilot was
+angry at us, its comm line stopped, the cargo) and, when its time is out, the explosion's sound -- 0x1B by seg246:089D
+with no place given (0A5D) -- and its removal from the scene; a dead ship stays in the scene about a second (alive 0).
+Measured with the sound recorded (WCLAB): a ship killed 50 km off is as loud as one 2 km off.  And the layer killed
+ships far off: every puppet it gives back (the memory governor's, which also takes encounter ships near us when it
+must; one with no word for 20 s; one whose AI cannot be held) is moved far off and killed so that the game frees it.
+So when another pilot left (an autopilot, a jump, out of reach), 20 s later each of its ships we showed exploded
+loudly in our game; and a ship left behind in its owner's game (its scene made anew at a jump) was reported dead and
+exploded where we showed it.  Now:
+- a puppet given back (`release_obj`: its object in the session's `quiet` list) dies without the sound (0A5D skipped
+  to 0A73) and without a kill credited to us (0B6F to 0B9C);
+- the owner's game notes its own ships' deaths (the dead-ship handler's entry, and a report of one not alive); a ship
+  sent in the last 2 s and gone from its scene without one is reported `gone` (`PrivNpc.gone`), and the others give it
+  back quietly; a dead one, as before, dies in place where it is shown (sound and all), or quietly where it was parked
+  far off.
+Measured, two machines (the guest's sound recorded): the guest's give-back of a puppet (!privrelease) silent; the
+host out of reach (`!privgonav`), its two merchants given back on the guest 20 s later, silent (each a boom before);
+one of the host's merchants taken out of its scene without a death (the test aid `!privunscene`, the dead-ship handler's
+own removal) -- "gone from its owner's game: given back quietly" on the guest, silent; the host's pirate killed ten
+seconds later -- "destroyed, as its owner says", the explosion heard.
+
+**The shooter's game decides a hit; a copy's shot is harmless** (the user: the guest "didn't seem to take damage or
+maybe took little"; "sometimes I got a very good attack on the enemy as the guest but the full whallop went to my
+ally, almost as if the numbers were mixed up").  A ship of another machine's fires in our game when its owner says so
+(`PrivShot`, section 10), so that we see its shots -- and those copies hit for real: in the host's game the guest's own
+merchant's copied bolts struck the host's pirates on top of the hits the guest's game sent (measured, 32 a bolt
+applied twice), and a copy can strike the host's own ship; in the guest's game the copies of the pirate's shots struck
+the guest while the host's game sent its own hits on the guest's puppet.  The hit routine's hitter ([bp+0xE]) now gives
+the ship behind each hit -- a ship itself in a bump, else its shooter by the game's own "who fired" (the vtable's
++0x14): a laser bolt's (vtable 0x2DE8) +0x25, the other bolt's (0x2F22) and a missile's (0x3160) +0x4C, the program's
+only three projectile classes (a scan of its vtables) -- and `priv_session_hit` decides what our game keeps: a shot by
+a puppet (a copy) nothing, and nothing is sent; a shot by our own ship or one of our game's ships on a puppet nothing
+here, sent to its owner (`PrivHit.by_pilot` says whether our own ship fired it); anything else as the game has it.
+Measured, two machines, the guest stalking the host's pirate (level 3 logs every hit with its shooter): the guest's
+three missiles sent and applied in the host's game (the pirate destroyed by them), the host's militia's crossfire on
+the guest's puppet (a missile and three bolts) sent to the guest and taken there once.
+
+**Rams** (the user: "if the guest crashed into the ship it would take damage but the guest didn't seem to take damage
+or maybe took little.  Moreover if the guest crashed into the host both would take damage but I thought the option was
+that friend collisions were ignored or much reduced").  A bump with any puppet was nothing anywhere, so a guest ramming
+the host's pirate came off free.  Now a ram is decided by the game whose pilot's ship it is (its own place is the true
+one there): our ship and another machine's encounter ship -- ours takes its share here, the other's share goes to its
+owner (the same pair in the owner's game, its ship and our puppet: nothing); two pilots' ships: nothing anywhere (the
+pad they all launch from); our game's ships and another's encounter ships: nothing.  Measured, two machines (the test
+aid `!privturn=ram`: our ship put 40 m ahead of the nearest hostile, nose to nose, every 2 s): three rams of the host's
+pirate by the guest -- the guest's ship took 43+14, 46+17, 44+13 there, the pirate's 57+18, 61+23, 57+17 went to the
+host's game and were applied (its rear shield 25,600 to 392, armour 100 to 63) and shown on the guest; then the guest
+put 12 m from the host three times (`!privgopilot`): every bump between the two ships kept 0 on both machines, their
+shields and armour full.  (No ram between pilots hurt before either; what the user saw was likely the copies' shots of
+the previous item or the pirate's.)
+
+**Enemies turn on the pilot who provokes them** (the user: "the enemy wouldn't really react to fire or comms from the
+guest, so the guest was basically just pummeling the enemy without any risk to thsmelves").  The game angers a ship at
+the player -- its pilot (the plan's +0x23) gets +0x19 bit 1 and +0x1A one more -- at a hit of the player's (seg053:1157)
+and at a hostile line of the player's comm (measured: "Live or die.  Your choice." to a pirate, +0x19 FC to FE, +0x1A 0
+to 1), in the guest's game on the guest's copy of the host's ship as on any ship; in the host's game, where the ship
+flies, nothing of it happened.  Now every game watches the pilots of the ships it shows for others: a rise is told to
+the ship's owner (`PrivHit.provoke`, damage 0, once in 2 s a ship), as is every hit of our own ship's
+(`PrivHit.by_pilot`); the owner's game turns the ship on that pilot's ship (its AI's target replaced in its plan, as the
+drone's is re-aimed: `turn_on_pilot`, once in 3 s a ship), and only from a target it has -- caught between maneuvers
+with none, it is tried again each frame for 6 s; a ship after nobody (a merchant at peace) stays as it is, and its AI
+may turn back later as it likes.  Measured, two machines (the guest a Confed officer's ship, so the host's pirate
+starts on the host; `!privretargetpirates=1` makes sure): the guest's missile hit, "our PIR_DA turns on pilot 2's ship
+(it was after ds:B924, the host): its pilot's shot", its AI's target word replaced; the pirate hit the guest's ship 0
+times between the host's retarget (30 s) and the turn (39 s), 21 times after, each sent to the guest and taken there.
+A taunt by the guest (comm, the pirate, "Live or die"): its anger 0 -> 257 on the guest, told, the host's game had it
+("provoked by pilot 2") -- that pirate, spawned by a rig and without orders, held no target in its plan for the whole
+time and was left as it was; an encounter's pirates on an attack run have one.
+
+**Gunfire seen, within the game's memory** (the user: the guest "didn't see any gun fire at all in the arena from the
+other ship"; then "I am worried we will overload the free slots with gun slots"; "the bolts should only be duplicated
+when both players are in the same arena of sorts"; "a simpler rule could be that the weapons are only manifested on the
+guest's computer if the one firing the laser had a ship that is on the guest's computer targeted.  I suspect the AI
+always does that.  I suppose we should also fire for the actual player cannons"; "since players don't always target who
+they mean").  Found: no copy ever fired.  A ship's guns fire in the game's weapons update, seg125:0158(weapons far,
+scene, control record far): its AI branch (038A) makes the guns of the groups the record's +0x1E bits 3-6 name active
+(each gun's +0x35) and, with bit 2, fires them through seg120:0004 (per gun: active, its group, its refire time, its
+energy); an AI ship's think fills the record and calls the update, so a puppet (its think held) with the fire bit set
+fired nothing (measured: a held pirate, 3 s, no bolt), and seg120:0004 called alone fired nothing (no gun active).  Now
+a copy's shot is a call of the update for the puppet (its weapons record the ship's +0x4E, far; the scene ds:66C6; its
+record the controller's +2) with the record's bits set for it -- fire and the groups the original fired -- and let go
+after (measured: a held pirate, six calls, 36 bolts in the scene).  The shooter's game sends with each shot
+(`PrivShot`) the groups its AI's record had (pirates fire 0x1C: groups 0 and 1; a pilot's ship sends none, and its copy
+fires groups 0 and 1) and its target as the receivers know ships (`target_seat`, `target_id`: a pilot's ship, an
+encounter ship by its owner and id; an AI's by its plan, a pilot's by its targeting system); a pilot's own guns are
+sent too (id 0).  A receiver copies a shot when the shooter is within 3 km of its ship, and then: a pilot's always; an
+AI ship's when its target is a ship shown here (ours, or one we show) -- its target not known, when its nose is within
+20 degrees of a pilot's ship; and only while the copies' bolts alive in its scene are under 24 and its heap's last 2 s
+stayed over 9,000.  A bolt is some 82-116 bytes of the near heap and lives a second or two.  Measured, two machines (the
+host fighting its pirate, the guest 200 m off facing it): on the guest 71 copies fired, 9 left out; the copies' bolts
+in its scene 5, 14, 20 (the host's ship's), 15 (the pirate's), never past 24; its heap's low 14,128 at the most bolts
+(17,400 without); their hits on the pirate's puppet harmless there.
+
+**Friendly fire, the host's choice** (the user: "I wonder if friendly fire off unless the guest and host had targeted
+each other would be more friendly and easier to collaborate during a fight (could be an option similar to no damage from
+friend collisions)").  The page's Friendly fire (Privateer, a room only, the host's counts as Collide's does; remembered
+by the browser; `WCPRIVFF=targeted|always|never`, sent to the guests in the host's hello, `PrivHello.friendly_fire`):
+a shot of our own ship's on a pilot's ship is sent to it (and hurts) only always, or -- the default -- when the two
+pilots target each other.  The player's target is the targeting system's: a far object at the ship's +0x5A (its key
+handler seg109:0A60 takes T, L, I), the ship targeted at its +0xC (its cheat key kills [+0xC]; measured: the host's
+Tarsus there while the target display showed it); each pilot's state says whose ship it targets
+(`PrivState.target_seat`).  The game targets the nearest ship by itself -- measured: two pilots launched together had
+each other targeted at once, nobody pressing T -- so only a target taken with the T key counts (the one held within a
+second of a T press, for as long as it stays on it).  Rams between pilots never hurt (above).  Measured, two machines,
+the guest 350 m behind the host firing (the test aid `!privturn=stalkship`): before either pressed T, "our shot on pilot
+1's ship does nothing (... not targeting each other)", the host whole; both pressed T at 40 s, each "on pilot N's ship",
+the guest's missiles hit and were taken (the host's rear armour 250 to 202); with the host's "never", the guest's shots
+did nothing even with both targeting.
+
+**Found by the 8-pilot load test: the far heap broken by retargets (error 1407).**  With the batch above, the owner's
+game reported error 1407 (seg143:0602: Origin's far heap check, seg143:054E, finding a block whose back link is not
+the block before) and its flight ended, twice, seconds after its pirates were turned on pilots.  The retarget (the
+drone's since 2026-11-08, `turn_on_pilot` now) scanned 1 KB from the controller's +2 and wrote every word equal to the
+old target's ship or its model's segment -- but the controller's +2 is the control record, a 4-paragraph block (60
+bytes of data: the stick, the fire bits, the pilot at +0x23; measured, its header FFFC), often the last block of its
+heap region: the writes (measured at +740..+894) landed in the blocks after it and past the region's end marker,
+headers' links among them.  Now the blocks after the record are walked as the heap's own walker does (the size at
+seg:0000, negative in use; the next block's back link at +2 must be this one; free blocks stepped over; 1 KB at most),
+and the target is a ship whose pointer and whose model's far pointer stand in one such block's data, written there
+alone.  The controller and the pilot hold no pointer to the target, and the AI's data is not always after the record
+(measured: the record the region's last block), so a ship often has no target found and is not turned: the enemy's
+turn on a provoking pilot works only sometimes (the AI's own target field is still to be found in its think,
+seg042:0944).  Also put back: the dead-ship handler's 0B6F block for a given-back puppet (a pilot angry at the player
+taken out of the game's lists, seg026:0079 and seg013:0748; it was skipped as a kill's credit).  Measured after: the
+8-pilot load test (8 Tarsus at Achilles' nav point, 3 pirates added, everyone firing) -- no error, death or restart on
+any machine; the owner's lowest free 5,532 (as before), the guests' 7,738-8,660 (some 2-3 KB under before: the copied
+gunfire), no guest gave anything back.  Test aid `!privplan` (the last spawned ship's AI blocks and the ships in them).
+
+**No writes into the AI's memory** (the user, 2026-11-21: "This seems like a dangerous approach ... it's clearly caused
+several bugs and who knows how many others"; "can we go with a simpler more minimal design ... within the games rules";
+"I think we should still send it over the wire as proto"; "maybe rate limit it.  Perhaps only the first hit?").  Taken
+back: the turn of an enemy on a provoking pilot and the Steltek drone's re-aim at the lowest pilot, both by writing the
+AI's target (with the test aids that did it).  Every ship chooses its targets by the game's own rules, among all the
+ships of its game, the other pilots' ships among them (as a merchant's, by the default face, pirates go for them:
+measured, the host's pirate hit the guest's merchant-cast ship 25 times without any help).  What stays: a provocation
+(our pilot's first hit or taunt of another's ship: its copy's pilot's anger rose here, read only) is told to the owner
+(`PrivHit.provoke`), once a ship, and logged there ("pilot 2 angered our PIR_DA ... in its game").  The game's own
+reaction to a hit is the player's alone (the anger code compares the shooter with ds:66B4), so a safe turn needs the
+AI's own target field -- found in its think, seg042:0944, written only on a first provocation of a healthy ship by a
+pilot whose ship is shown and whole: the next step.  (An AI ship firing at another AI ship, to see whether the game makes
+it retaliate: not shown yet -- the trial's aim hit once in 22 s.)  Measured after: a two-machine fight, the guest's
+missiles applied on the host, the pirate's hits on the guest taken there, the provocation logged on the host, no error.
+
+**A provoked ship turned on the pilot, the game's own way** (the user: "lets do the safe target setting"; "only when a
+guest specifically does something to a target and the target is in good health"; "Perhaps only the first hit?").  The
+AI's think (seg042:0944) has its control record give it the pilot (near, the record's +0x23; the pilot's +0 its own
+ship) and runs it (seg013:00AE); the pilot's +0x13 is its brain, whose +0x12 is the ship it is after -- copied each
+think to ds:0E42 for the maneuvers (seg014:0B04) and chosen by the brain itself among the scene's ships (seg014:0538-
+0760: candidates by distance and by its relation, seg014:1C83 -- to the player the pilot's own attitude, brain+0x6, which
+the player's hits and taunts change; to any other ship the factions' table at ds:65B6 alone, 0 hostile, 2 neutral, 4 the
+same faction).  It is always written through the game's setter of kept pointers, seg083:01AF(field, ship): the old
+ship let go (seg083:0194), the new stored and the field registered in the game's list (ds:67FD: a count, a far array
+of 200; full is its error 6281), cleared by the game when that ship is destroyed -- the bolts' shooters, the missiles',
+the comm's speaker are kept the same way.  Measured: the player's hits on a merchant made its brain's +0x12 the
+player's ship, the list's count 21 -> 22, and back to 0 / 21 when it gave up.  So a provocation (`PrivHit.provoke`, the
+pilot's first hit or taunt of the ship there) is acted on at the owner's frame by calling that setter with the pilot's
+ship (`turns_frame`), once a ship and pilot a flight, and only when our ship is an AI ship whose brain we can vouch for
+(controller vtable 0x14A8, its pilot's +0 the ship), alive with every armour quadrant whole, the pilot's ship shown,
+alive and within 5 km, the kept pointers under 180.  Per-ship anger exists for the player alone, so the brain chooses
+again at its next think by the game's rules: a pirate stays on a pilot who is near and hostile to it by the factions,
+and goes back to a nearer or angrier one (the host) otherwise; a ship friendly to the pilot's faction (militia to a
+merchant's face) lets it go.  Measured, two machines: a guest's provocation from 2.5 km of the host's pirate (test aid
+`!privprovoke`) -- "our PIR_DA turns on pilot 2's ship (... it was after PLAYER ...)", the brain's target the guest's
+ship, then the host's again at its next look (the host beside it had shot it); the guest close, firing (copies of its
+shots hitting the pirate in the host's game, harmless): the pirate's brain on the guest's ship from 42 s to the end,
+its hits on the guest from 47 s (none before).  Test aid `!privbrains` (every AI ship's target and the kept pointers).
+
+**A review of the batch before a showing (2026-11-21;** the user: "I'm very concerned that the crash was just papered
+over and not fixed").  Read against the program: the scan that wrote the far heap is gone with every caller (no place
+of the layer writes a block it found by searching; the writers left are fields at fixed offsets of objects checked by
+their vtables), and the game's setter is what the commit says -- seg083:01AF(field, ship), near, the caller's stack
+(its retf plain, as our call place needs): the old pointer let go (0194 -> 0121, the field's entry taken out of the
+list), the new stored and the field's far address added (0073; the 201st is error 6281); a destroyed ship's fields
+cleared by 00AD from seg030:0022.  The pilot has one kind of brain (seg013:00AE: none is the game's error 6021), so the
+field is the same in every AI ship.  Three things of the copied gunfire put right:
+- the shot's target sent with it was still `plan_target`, the walk of the far heap's blocks after the control record
+  (read only, but up to a million reads for every gun an AI fired, and a target found only sometimes, so most AI shots
+  fell to the aim cone): now the brain's target, the field the game keeps -- the user's rule as said;
+- the weapons update launches a missile on the record's bit 1 (seg125:048C -> seg120:03E5, by lock state a held
+  puppet does not keep), and the copy's write left that bit as it stood (a puppet let think for a comm line may leave
+  it set): now cleared for the call, a copy fires guns alone;
+- two more limits a copy leaves room in: the game's kept pointers (every bolt keeps its shooter there: no copy from
+  140 of the 200) and our own queue of calls (16: no copy while 8 wait, so a hit to apply or a ship to make is never
+  dropped behind a burst).
+Measured after: the 8-pilot load test (3 pirates added) -- no error, death or restart on any machine, the owner's
+lowest free 5,688, the guests' 7,844-8,514, five provoked pirates turned by the setter, the kept pointers at most 96
+(the owner's), no call dropped for a full queue; two pilots and 5 pirates added -- no error, the kept pointers at most
+108 (the owner's, its own ships' bolts).
+
+**The bolt collector** (the user, 2026-11-21: "Could we have a garbage collector that cleared active gunshots randomly
+if the limit exceeded 190? ... if we're already at 190 problems abound"; "favor other-machine bolts to remove and then
+seconadrily non-player bolts ... but in the end the limit must be respected no matter whose bolt").  A bolt's update
+(the laser's seg090:02EC, the other's seg091:0C27: the vtable's +0x24) keeps it while its age is within its type's life
+and its alive byte (our pointer's +0x20) is set; the game clears that byte itself when a bolt hits (seg090:01D2) and
+then takes it out and destroys it, its shooter let go of the kept pointers (seg090:035A).  So the collector only clears
+the byte (`priv_bolts_retire`); nothing of ours frees or unlinks.  Each frame (`bolts_gc`), from 170 of the 200 kept
+pointers on, enough bolts to come down to 160: other machines' copies first, then our game's other ships', our own
+ship's last, at random within each; and the same when the near heap has under 4,000 free.  The marks are 170 and 4,000
+(not the 190 first asked): they are read once a frame, and a frame of many guns adds entries before the next look (below).  Test settings: `WCPRIVBOLTGC=<n>|off` (the mark),
+`WCPRIVCOPYSTRESS=1` (the copies' own caps lifted).  `scripts/privtests/bolts.sh`: PLAYERS (8) load the user's Oxford
+save (a Centurion each), launch, are kept together and hold their guns, the copies' caps lifted.  Measured:
+- the 8-pilot load test with the mark at 50: 3,700-5,900 bolts retired a machine, no error, the most kept 63;
+- 8 Centurions, the collector off: no error, the most kept 159 -- the list is not what gives first: the near heap is
+  (lows 4,300-5,300), and the memory governor then shows fewer pilots' ships (3 of 7), so fewer copies fire.  The
+  200 were not reached by any fight tried; with the copies' real caps (24 bolts, none under 9,000 free) far less;
+- 8 Centurions, the mark at 120: held at 126 at most on every machine, 445-667 bolts retired each (all copies);
+- 8 Centurions and the 8-pilot load test as shipped (180): no error; the collector never ran in the load test.
+- **the limit reached** (the user: "can you change refire rate and energy usage of laser for this test so we
+  artificially get there"; "only have 4 centurions with rapid fire lasers just to test"): `WCPRIVGUNSTRESS=<n>` (the
+  rig's GUNS=) divides every gun's refire delay (the gun's +0x2B; its guns a list at the weapons record's +0xE) and
+  zeroes its energy (+0x33), and under WCPRIVCOPYSTRESS the memory governor gives no ship back.  4 Centurions, guns 6
+  times as fast, the collector off: the host's game ended with error 6281 (the list 176 at the frame before, the heap
+  622).  The same with the collector at 180 / 2,500: no error, but the heap down to 58 bytes; at 170 / 4,000, as
+  shipped: no error, the list 175 at most, the heap's low 1,846, 1,623 bolts retired on the host (all copies).  None
+  of the test settings is on unless its variable is set.
+- **the soak** (the user: "The lowest free memory is kinda low.  Could our gc idea be leaving trash.  Should we run it
+  20x as long and see"): `scripts/privtests/boltsoak.sh`, the rapid-fire stress for 22 minutes, the guns held in 20
+  bursts of 40 s with 20 s of rest, the list and the heap read at each rest.  With the marks above and 8 bolts over the
+  shortfall a run: no trash (the host back to 14 kept pointers and 17,276 free at every rest), but one guest's game
+  ended at 10 minutes with error 1303 -- 800 bytes free, the largest block 134.  So the collector now reads the heap's
+  largest free block too (under 1,500 counts as low) and, when low, retires enough bolts to come back to 6,500 free.
+  Measured after, the same 22 minutes: no error on any of the 4 machines; the host at 14 kept pointers and 17,352
+  free at each of its 20 rests; 24,600-29,100 bolts retired a machine (all copies); the worst second's free 1,182-
+  1,910; the list 178 at most.  The 8-pilot load test as shipped: no error, the collector never ran (the owner's
+  largest block never under 7,070).
+
+## 19. The game's own frame rate (2026-11-22)
+
+The user, on the high-resolution picture's plan: "we need the full framerate"; "I think it's 20 or 30 fps back then";
+on what was found: "the joystick thing seems like a major waste--- probably setup incorrectly or something".
+
+**The cap.**  The flight's loop (seg075:062B) starts a frame when more than 20 ticks of the game's 600 Hz clock
+(ds:3636) have passed since the last: 21 ticks, 28.57 frames a second.  The frame's time (ds:277C ticks, ds:2768
+seconds, both 24.8, at most 140 ticks) scales what moves, a gun's refire (seg125:00DE) and a bolt's life
+(seg090:0300): a faster frame rate is no faster game.
+
+**What kept it under the cap.**  Not the drawing (an eighth of a fight's frame): the game port.  Once a frame
+seg108:0028 -> seg133:008E reads every input device, and the port's turn, seg133:0081, is the one reader that does
+not first ask whether a stick is there (seg235:035C).  Without one the timeout stays at its uncalibrated 16,383
+reads (seg235:037B; JOYA.DAT, which makes it 140, is loaded only for a stick found at the start: ovr397:0991): 704,000
+of the 1,051,000 cycles a frame has at 30,000 a millisecond, every frame, whatever the controls.  It is the game's
+and no setting's: GOG's own joystick section, joysticktype=none and a directory without JOYA.DAT all read 16,383
+times (GOG's cycles=max hides it); with a stick, 140 times and 28.6 frames a second.
+
+**The fix** (`empty_port_poll`): at seg133:0081, with no stick found at the start (ds:6A96 both 0), the call returns,
+having made the copy of the reading that it makes (ds:6ABC, 6AC0; the reading itself, ds:6A8A, is the start's: an
+empty port always reads the same).  With a stick nothing changes.  `WCPRIVEMPTYPORT=game` keeps the game's poll.
+
+Measured at 30,000 cycles, natively:
+
+| | the game's poll | fixed |
+|---|---|---|
+| one pilot, empty space | 28.6 | 28.6 |
+| one pilot, a fight | 21.7 | 28.57 |
+| eight pilots (load.sh) | 17.2-19.8 | 25.6-27.9 |
+| the port's state in DGROUP | | the same, byte for byte |
+
+Frame rate costs no near heap (the user: "it's just sleeping less-that should not consume additional memory"): one
+fight at 13.9, 17.6, 22.3 and 28.6 frames a second averaged 14,077-14,586 bytes free with no trend; what a frame
+allocates it frees.  load.sh both ways: no errors, the guests' lows 6,730-8,374 before and 8,210-8,694 after, the
+host's 6,530 and 5,454.
+
+## 20. The high-resolution picture (2026-11-22, off by default)
+
+The user: "our audience wants an uprezzed version of privateer, selectable from the play menu (will be on by default
+when it's ready but now a checkbox that's off by default) ... for things like 2d art this means drawing 2x2 pixels
+instead of 1x1, but for the in-flight screen it gives an opportunity to draw larger versions of the sprites"; "the
+ratio should be identical to what the original players of privateer saw"; "lets keep them blocky but use the highest
+res art available in the game"; "backtick would be very useful"; "lasers at very high resolution ... Target brackets
+and hud lines should also be uprezzed to only draw single pixel wide"; "the actual resolution of the cockpits can
+remain low", their edge smooth.
+
+**How the game draws a flight.**  Every pixel of the scene and the instruments goes into one buffer in memory through
+the graphics library's routines; seg205:0002 then copies a list of spans (x, y, count; FFFF ends), the cockpit's
+window and screens, to the screen; the cockpit was drawn to the screen once.  The game runs paged: linear A0000 is
+memory of its own (that buffer is there, BBBE:0004), and the screen is linear 100000 (FFFF:0010), physical A0000.
+
+| entry | what | arguments after the bitmap record |
+|---|---|---|
+| seg180:0008 | fill | x0, y0, x1, y1, colour |
+| seg181:000A | clear to the clip | colour |
+| seg182:0008 | copy (the source's record first) | the destination's record |
+| seg183:0004 | ellipse | x, y, rx, ry, colour |
+| seg184:0002 | line | x0, y0, x1, y1, colour |
+| seg185:000A | pixel | x, y, colour |
+| seg186:0000 | rectangle | x0, y0, x1, y1, colour |
+| seg187:0004 | shape in one colour | x, y, shapes far, index, colour |
+| seg188:0008 | shape | x, y, shapes far, index |
+| seg189:0008 | shape scaled, translucent | x, y, shapes far, index, sx, sy, tables far, first colour, count |
+| seg193:0006 | shape scaled | x, y, shapes far, index, sx, sy (8.8, negative mirrors) |
+| seg202:0ECE | shape turned and scaled | x, y, shapes far, index, degrees, scale 8.8, flags (10h mirror x, 20h y) |
+| seg116:000E | polygon through a table | corners, corners far (22 bytes each), table far |
+
+A bitmap record is segment, row table, clip x0 y0 x1 y1.  A shape is mirrored first, then turned clockwise, in the
+game's own pixels (no correction for their shape).
+
+**The picture** (src/cpu/wcnet_priv_hires.cpp).  Each of those calls on the flight's buffer is drawn again at its
+entry, from its arguments, at 640 x 480: the ships from their whole art sampled at the fine pixels (blocky close up),
+the lasers' triangles from the corners the game computes to 1/256 of a pixel and then rounds (seg091:05D7, 0621),
+lines, rectangles and the crosshair a fine pixel wide, the rest in blocks (a game pixel is 2 wide and 2 or 3 tall).
+At the span copy that picture is frozen; at the VGA's frame it shows wherever the screen still holds what was copied,
+with the spans' edge smoothed; everything else is the game's own pixel.  The game's memory is never written.  The
+hooks run inside the CPU's core (wc_net_hook_exit in the browser): they read only by checked reads and never wait.
+
+`WCPRIVHIRES=1` at the launch, `wc_web_priv_hires` while flying (the page's "High resolution (2x)"), the ` key flips.
+
+**Where the game puts a turned or scaled shape (2026-11-30).**  The user, after WC1's "double hull": "Does priv suffer
+from the double hull problem. I thought I caught it for a fraction of a sec".  Measured in flight (the buffer's change
+over each call against H's drawing of it): the library turns, mirrors and scales as the picture does, but an unturned
+mirrored shape comes out two game pixels further along each mirrored axis, and one at a right angle two and a half --
+the same as WC1's SUPERTM.DRV, the library's older build (docs/wc-hires.md).  The picture never shows the game's
+pixels beside its own, so no ship was drawn twice in a frame; but a ship whose view flipped between a mirrored one and
+not hopped two pixels, off its target box by as much.  Now each turned or scaled shape is drawn into a canvas and put
+into H once the game has drawn the call (its next call into the library, once returned: not one the routine makes
+itself, found by the stack), where the game's pixels changed, when that is a game pixel or more from where it was
+drawn (the middles, then the colours matched a fine pixel at a time; a haze's by the middles alone).  Nearer, it stays
+where it was drawn: matching then only trembled a ship's place from frame to frame.  `WCPRIVPLACE=1` logs each move
+and the time spent (natively 10-90 ms in 2,000 shapes).
+
+**A VGA frame in the middle of the game's copy (2026-11-30).**  The "fraction of a sec": the picture is frozen at the
+copy's start; a VGA frame that comes while the game is still copying (measured in WC1: 2-4 in 100 of a flight's) found
+the rows not reached yet holding the frame before, and showed them as the game's own pixels next to the new picture's
+-- the old ship blocky beside the new one, for a seventieth of a second.  The picture of the copy before is kept too
+(the two swapped at each copy): a pixel still holding that copy's shows that copy's picture.
+
+Still to do before it is the default: the landing and takeoff scenes' bases from the flight's larger art
+(LTOBASES.PAK's small copies have it 1.6-2.5 times as large in APPEARNC for six of ten), the radar's rings as lines,
+the other cockpits and views gone through by eye.
+
+## 21. Fights at the full frame rate: native twins, the wait idled (2026-11-22)
+
+The user: "we need the full framerate--this may require some routines that are hooked by dosbox just similarly to
+retrovega has it"; "lets use that oxford savegame as a good stress test for a fight--I'm worried that's where we get
+serious lag and need to optimize drawing routines".
+
+**The Oxford stress** (the user's save, a Centurion at Oxford; scratch rigs: launch, Oxford's own traffic, 0-8 more
+pirates, guns held, a missile every 3 s): at the page's 30,000 cycles a fight of five more fell to 19-21 frames a
+second.  The profile of it (the emulated cycles by routine, 18 s): drawing a sixth; over half the collision tests' and
+the AI's vector maths -- seg039:00D4 a pair's set-up, seg115:02DD a length (seg115:0133 / 0217 to bring a vector into
+range, seg095:0247 its root, seg128:02F6 a 20-step bit-by-bit square root: 13% alone), seg095:02DC an absolute value,
+seg128:0296 / 0390 / 0450, seg115:0962.  And in quiet space two thirds of the emulated CPU spun in the frame wait
+(seg075:062B).
+
+**The twins** (src/cpu/wcnet_priv_native.cpp): twelve routines -- those ten and the two plain copies, seg181:000A (a
+bitmap's clip filled) and seg205:0002 (the spans to the screen).  At a routine's entry the twin works out everything
+it would leave: what it writes, all its registers (the high halves too), and its own stack below the stack pointer --
+its pushes, locals, return addresses and its callees' frames, because the game reads such stack later (poisoning that
+stack after each call in a scratch build made a run diverge within 20 s; poisoning the flags did not: no caller reads
+them, and they are not made).  It writes all that and returns as the routine's retf.  A routine whose code is not the
+file's (DOS's relocations taken off), memory not mapped, operands overlapping, the game's own error, a loop that would
+not end, more than the twin's caps: the game's own code runs.  WCPRIVTWINS=0 the game's code, =check the game's code
+with the twin's answer compared at each return.  The wait: while its clock has not moved on, the slice's remaining
+cycles are skipped, as a hlt's are (WCPRIVIDLE=0: the spin).
+
+**How they were checked.**  Each twin against the executable's own bytes run by unicorn on random inputs and random
+stack (scratch twindiff.py, in design/privateer-hires/research): every register, every byte written, the 128 bytes of
+stack below the entry -- millions of calls, none differing; two bugs planted on purpose were each caught at once.  In
+the game, the check: 15 million calls in Oxford fights compared, none differing.
+
+**Measured**, natively at 30,000 cycles:
+
+| | the game's code | the twins |
+|---|---|---|
+| Oxford, 5 pirates more, solo | 26.5 (19 the worst second) | 28.6 (28) |
+| Oxford, 8 more, solo | 25.7 (18) | 28.6 (27) |
+| Oxford, 7 more, a room of two (the host) | 26.9 (13) | 28.6 (28) |
+| eight pilots, load.sh | 25.6-27.9 | 27.8-28.6, no errors |
+
+**The near heap at the full rate.**  The user doubted that frames could cost memory ("it's just sleeping less").  An
+ordinary fight's use does not change with the rate (section 19).  But with seven pirates more than the game itself
+puts there, solo, the game's own code at the full rate -- given 60,000 cycles, no twins -- ran out (error 1303 at 51 s;
+the same fight at 26 frames a second did not): the AI's shots are per frame, and a heap of 17 KB holds only so many
+bolts.  In a room the bolt collector (section 18) holds it: the room of two above, its host's heap never under 3,100.
+Solo is the game as it is (section on rooms of one): nothing more is done there, and the game alone never fields that
+many.
+
+## 22. Privateer as it was, and the picture's code unloaded (2026-11-22)
+
+The user: "is there a way on the website to run privateer without high res code loaded at all in case it causes an
+issue?"
+
+* Until the high-resolution picture is first wanted (the page's box, WCPRIVHIRES=1, or the ` key) none of its code
+  runs: its places are not watched at all.  The box ticked during a flight or the key pressed watches them from the
+  next instruction, and the picture follows a frame later.
+* `?privclassic=1` on the page (WCPRIVCLASSIC=1 natively): Privateer as it was before this day's work -- no
+  high-resolution picture (the box greyed out, the ` key inert), no native twins, the frame wait spun and the empty
+  game port polled as the game does.  The 4:3 shape stays (the page's).  Measured: an Oxford-type fight at 24 frames a
+  second (the twins' 28.6), the picture 640 x 400, none of the picture's places watched.
+
+## 23. The radar as line art, and every cockpit and view looked at (2026-11-22)
+
+The plan's step 5 and 6.  The radar's art is one shape a frame, drawn by segment 0x13AE (the radar's: it draws that
+shape, the blips as pixels and some lines, nothing else, in every probed frame).  In the high-resolution picture its
+most common colour (the screen's black) stays in blocks and each other colour is line art: a pixel joined to its
+same-coloured neighbours by one-pixel lines (the two-tone rings stay two rings; joining any colours made a mesh of
+them, thinning the bitmap made combs), and a pixel in no chain of its own colour (the side gauge's two-tone bar, a
+line's end) reaches halfway to each neighbour of another ink, so that bar is a line and not dots.
+
+Looked at with the picture on and off (scratch rig views.sh: a new pilot buys the ship, outfits it, launches, two
+pirates, guns fired, each view key, the nav map): the Tarsus, Orion, Centurion and Galaxy, F1-F4 (front, left, right,
+rear), F7 (the missile camera's notice), F8 and F9 (outside cameras), the nav map.  The radar is the same art in all
+four; the window's smoothed edge follows the Centurion's and Galaxy's curved canopies; the red flash of a hit (the
+palette's colour 0) shows in the picture as in the game's (paired !shot / !frame every quarter second).
+
+## 24. The landing and takeoff scenes' bases from the flight's art (2026-11-22)
+
+The plan's step 7.  The scenes (MIDGAMES\LANDINGS.IFF, TAKEOFFS.IFF) do not go through the flight's frame: they draw
+with the plain shape routine (seg188), unscaled, into a buffer of their own, and copy it to the screen with their own
+code (a trace of a takeoff: 98% of the time in a wait loop, the drawing in seg188, no seg205 copy).  So in the
+high-resolution picture they were the game's picture made twice as large.  Their base is one of LTOBASES.PAK's ten
+small pictures; six are small copies of a base's flight art (APPEARNC\*.IFF, its SHAP: four quarters laid over each
+other), 1.6 to 2.75 times as large there:
+
+| LTOBASES | small | flight art |
+|---|---|---|
+| 1 | 132 x 79 | REFINE 219 x 132 |
+| 2, 4 | 83 x 67 | ROIDBASE 209 x 184 (Achilles) |
+| 3 | 84 x 70 | AGRIC 182 x 170 (Helen) |
+| 6 | 89 x 72 | DETROIT 184 x 150 |
+| 7 | 141 x 81 | DERLCT 225 x 128 |
+
+(0 and 8 are other planets than the flight art's, 5 and 9 other stations: theirs stay the game's.  The pairs were
+matched by eye with design/privateer-hires/research/bases.py; each size is checked as the files are read, a pair not as
+known left out with a line saying so.)  The first time a scene draws a shape of a small base's size (the high-resolution
+picture wanted), PRIV.TRE is read through the drive that has it (the CD image, drive D: DOSBox's own file objects, not
+the game's handles): LTOBASES.PAK and the five APPEARNC files ("the landing and takeoff bases: 6 of 6 from the flight's
+art").  A shape the scene draws is matched by its decoded pixels; its place is noted, and at the compose, if 90 in 100
+of that small base's own pixels are on the screen where it was drawn, each of those pixels shows the flight's art over
+the same box (nearest, blocky: the user's ruling), and anything else (the ship passing in front, the screen's edge)
+stays the game's.  Measured: Achilles' takeoff and landing (ROIDBASE, also cut off by the screen's edge) and Helen's
+landing (AGRIC) show the flight's art in place, colours right, the Tarsus in front of it.
+
+shape_of's run-length decoding is now decode_rows, a template over the bytes it reads (the game's memory, or a file's).
+
+
+## 25. The mouse's pitch, and the page's "Invert mouse" (2026-11-22)
+
+The user: "The mouse is inverted.  Is there a way to change it back. An option or toggle".  The game's mouse flying
+(the options' MOUSE, Alt+O) turns toward the pointer left and right but pitches as a flight stick: seg088:02E5 writes
+the control record's yaw from -(x - ds:3C5B) / 10 (negated at 0327) and its pitch from (y - ds:3C5D) / 3, not negated
+(0373..03C7), and +0x100 pitch climbs (the keyboard's Down).  So the pointer above the middle, the mouse pushed up,
+dives.  The game has no setting for it (no "invert" among its strings).  With button 2 held the mouse's x rolls
+(03CF) and its y changes the speed (seg088:0909, pushed up faster): neither is touched.
+
+Now the page's "Invert mouse" box (Privateer only, beside High resolution, remembered by the browser, unticked by
+default; `WCPRIVMOUSEINVERT=1` at the launch, `wc_web_priv_mouse_invert` while flying): unticked, at seg088:0BBD (where
+the modes' readings meet, section 4) the mouse mode's pitch is turned the other way up, the record's +6 only, so the
+pointer above the middle climbs and the ship steers toward the pointer both ways (the ring, section 18, is where the
+nose goes); ticked, the game's own.  The page's stick (a pad, the touch stick) writes its own pitch over it as before.
+The first flight frame says the choice in the log ("the mouse pushed up raises the nose" or "the mouse inverted, as the
+game has it").  The rig aid `!privmode=keyboard|mouse|joystick` writes the options' three flags as its buttons do.
+
+Measured, a Tarsus out of Achilles, the options' MOUSE, the pointer at the middle then 40 of 200 above it for two
+seconds, then 40 below (the forward row's z from DGROUP each second): unticked the nose went -6 -> +10 degrees, then
+down to -51; ticked (the game's own) +0 -> -77.
+
+## 26. Even pixels, round rings, and the space alone (2026-11-22)
+
+The user, after the first evening of it: "the radar is very bumpy and not circular. Same with the targeting reticle.
+And the pixel art in the cockpit is not exactly 2:1 and there's some strange aliasing around"; then "it looks worse
+because of the 4:3 stretch. We should keep pixel ratios"; "Can we have a third toggle mode where reticle and cockpit
+are not high rez but sprites in space are?"; "Target boxes are but aiming and all other things are not in that third
+mode".
+
+**Square pixels, 2 x 2.**  Sections 20 to 25 drew H at 640 x 480: 200 rows over 480 made each game row 2 or 3 rows tall
+in turn, an uneven staircase on every edge, and the page's 4:3 (section 20's `stretch`) did the same to the game's own
+picture.  Now H is 640 x 400, every game pixel a block of 2 x 2 (`kSy` = 2 where 2.4 was: the sprites' scaling, the
+lasers, the bases' overlay, the window's edge; `fine_y` = 2y + 1), and the page shows Privateer at 16:10 as the other
+games, full screen contained.  The art was drawn for a 4:3 monitor's tall pixels (round bodies 1.22 times as wide as
+tall): it shows as in any DOSBox without aspect correction.  The registry's `stretch` stays for a game that wants it.
+
+**Round rings.**  The radar's rings and the crosshair's circle are fitted: each colour's pixels split into 8-connected
+pieces; in each, the upright ellipse about the piece's middle that most of its pixels lie on (height to width 0.6 to
+1.6, the band of 1.2 pixels holding the most), then fitted to the pixels near it by least squares (A du^2 + B dv^2 +
+C du + D dv = 1, four rounds, the pixels within a pixel and then 0.8 of the last); a ring when its radius is 2.5 pixels
+at least and points along it have its pixels within a pixel 80 times in 100.  (The ring's pixels' box was taken at
+first: the crosshair's ticks lie on its axes, and the box made its circle of 9 an ellipse of 9 by 10 that most of its
+pixels missed -- gaps and a wobble: the user, "The targeting reticle is still wobbly back and forth instead of a
+beautiful circle like the radar"; "we need a better reticle or it looks like a cheap uprez".  Fitted, it is a circle of
+8.95 about the art's middle.)  It is drawn one fine pixel wide along that ellipse, in order round it (an
+L's corner left out), only where the game's ring has a pixel within one: its gaps stay, and where two rings touch a
+shared pixel of the other's colour carries it over.  What is left of the piece is looked at again (the radar's inner
+ring, then its middle ring), and the rest is joined as before.  Worked out once a shape (its hash), 16 kept.
+
+**Three levels.**  0 off; 2 all of it; 1 the space alone: the scaled and turned shapes (the ships, bases, planets),
+the lasers and the target box (its lines come from one place, para 0x2903: found by logging each drawing routine's
+callers in a fight) at 640 x 400, and everything else the game's own pixels -- the crosshair and radar as blocks, every
+other line and ellipse the game's pixels stepped as blocks (line_blocks), the cockpit window's edge block for block (no
+smoothing).  The page: "High resolution (2x)" and beside it "Hi-res cockpit" (ticked by default, greyed while the first
+is unticked; remembered); `WCPRIVHIRES=1` (all) or `=space`, `wc_web_priv_hires(level)` while flying.  The ` key cycles
+all -> the space alone -> off -> all.  The nav map is drawn outside the flight's buffer: the game's own at every level.
+
+Looked at (scratch levels.sh: the Tarsus, two pirates, one targeted, guns firing; the picture at each level and the nav
+map): at the space alone the crosshair and radar are the game's blocks, the target box a fine pixel wide, the Talon
+from its art; at all, the rings round, the radar's middle and side rings too.
+
+## 27. A base's wait for a key idled (2026-11-22)
+
+The user: "the sound was kind scratchy in the base"; asked to choose, "less emulated CPU at bases only--- maybe we can
+do some optimizations if we need to for the base drawing"; "lets evaluate if animations can keep up"; "I remember they
+were fairly low framerate to begin with"; and of a bigger sound buffer, "delay isn't good for realtime fighting".
+
+**Measured first.**  `WCMIXERSTATS=1` (the mixer's callbacks: dropouts, stretched, overflows, clipped samples, the
+peak; a measuring aid) in a headless Chrome at Achilles' concourse: dropouts 0 to 2 a minute with the high-resolution
+picture on, off and `?privclassic=1` alike, nothing clipped (the base's music peaking near 5,000) -- but the page's main
+thread busy 96 to 100 in 100 of the time in all three (Chrome's TaskDuration over each 5 s), `?privclassic=1` falling
+behind (0.95 to 0.98 of real time): no room for a slower machine's hiccup, which starves the sound.  The screen there
+changes on the game's clock: 10 times a second in the concourse, 5 to 6 in the bar, the same at 30,000, 15,000, 10,000
+and 6,000 cycles (a scratch counter of changes of the VGA's 64,000 bytes).  A flat cut of the cycles outside flight
+made a launch 2 s longer (7.2 s from the click at 10,000 against 5.0 at 30,000: the flight's load), so not that.
+
+**The loop.**  Counted by vector (a scratch counter in CPU_Interrupt): at a base the game calls DOS's "flush the
+keyboard's buffer" (INT 21h AH=0Ch) 62,000 times a second, each one of its protected mode's trips to DOS through its
+memory manager (as many VCPI calls, INT 67h DE0x): the whole of the emulated CPU goes round that loop.  The menus wait
+the same way.  Now DOS's handler tells the layer of each call (src/dos/dos.cpp -> priv_dos_keyboard_poll, Privateer
+only, outside a flight): one within 0.1 ms of the last (the loop going round, not a key read in the middle of work)
+ends the millisecond's slice, as a hlt does.  The loop goes round about twice a millisecond; the drawing between its
+calls, a load and the timer's music keep all their cycles.  `WCPRIVIDLE=0` (as for the flight's wait) and the game as
+it was leave the loop as it is.
+
+Measured natively at the concourse and the bar: 25,400 of the 30,000 cycles a millisecond skipped, and the screen's
+changes the same with and without it, second by second (8, 2, 7.8, 3.4, ... 9.6, 10.2, 7.2, 5, 7.6, 5.6, 6.4).
+
+## 28. The user's font and the target's ship in straight lines (2026-11-22/23)
+
+The user: "Can you (with the highest res option) also uprez the font letters etc. the shapes should be the same but not
+as thick. Meaning a 5 should still trace like a led clock"; tries were rejected ("lets back these out: they do not meet
+the quality bar") -- the game's letters joined thin, the X11 6x10 and 5x8 and the Unbroken font in the game's boxes, a
+straight-line ship -- and then: "I hand made a font--can we try this with the uprezzed wireframes--but we need to
+ensure the wireframes are symmetric exactly".
+
+**The letters.**  The text in flight is one routine's (seg221, para 0x6108, fixed code): each letter a silhouette of
+the game's 3 x 4 font whose index is its character.  The user's font (scripts/privfont/: its metrics, atlas, README,
+REVISION; 70 characters, twice the game's, one-pixel strokes, each letter in the game's own box and advance) is written
+into src/cpu/wcnet_priv_font.h by scripts/privfont.py, each entry with the game's glyph it was drawn from (checked: all
+70 the game's, pixel for pixel).  With the cockpit in high resolution (level 2) a letter is drawn from it at twice the
+game's place (the capitals' top 2 (y - 3), y the silhouette's anchor, its baseline row), in the game's colour -- only
+when the game draws exactly that glyph; any other stays the game's blocks.
+
+**The ship.**  The target display draws the ship in parts, each a 52 x 52 shape in the same frame: the hull's left and
+right halves (one-sided, 112 pixels each), its middle (a mirror image of itself), each shield's arcs.  The routine is
+in an overlay whose segment the overlay manager chooses (E613 in one run, elsewhere in the next), so its calls are known
+by their place: the return's offset (039A, 043B, 04C2, 054A) and the code before it (`push word [bp-1Ch]; lea
+ax,[bp-68h]; push ax; call far 0008:`).  A part is drawn in straight lines: each colour's pixels a graph (a diagonal
+link only where no corner of the colour joins the pair), chains between ends and junctions simplified (Douglas and
+Peucker within 0.75 of a pixel: a staircase of any slope one segment, a corner kept), drawn one fine pixel wide between
+the pixels' middles; a pixel in a square of four of its colour a solid part, the game's block.  Symmetry, exactly: a
+part all on the right of the frame's middle is drawn as its mirror image's drawing, mirrored back pixel for pixel (so
+the hull's halves are mirrors whatever the lines' rounding did); a part that is a mirror image of itself has its left
+half copied onto its right wherever the art is the same as its mirror about a pixel, the copy taking the art's colour
+there.  Pictures (line_art: over 30 in 100 of the pixels in squares of four) and shapes over 64 x 64 stay the game's.
+
+Measured (scratch comm.sh, levels.sh: a targeted Talon): every pixel of the drawn diagram has a mirror partner of its
+colour about the frame's middle (1,084 with its shields down, 1,468 with them up; the hull's 628), in runs where the
+overlay sat at different segments.
+
+**Every ship, and straight lines through junctions (2026-11-23).**  The user: "the talon's leading edge wings are
+straight, but the system drew it as a subtle curve. Can they be straight. Can you render all the high rez wireframes
+from the game and see how they turn out and if others need fixing?"  The Talon's wing edge is a 45-degree staircase
+met half-way by an inner stroke: the chains broke at that junction and each half took its own slope (2:3, then 7:8).
+Now chains of a colour that meet at a pixel and together simplify to no corner there are joined, the straightest pair
+first, until none is left; a chain ending where a joined line passes through ends on that line (its nearest point
+within 1.5 pixels), and junction pixels are no longer dotted.  A scratch rig (ship1.sh: each type spawned ahead and
+targeted, the display at both levels; GLXYTYPE:MERCHANT, ORIOTYPE:TUG -- GALAXY1 and SCOUT, wrong appearances, made the
+game's own errors 6142 and 6482 with the high resolution off too) drew all sixteen.  Found and fixed: the Kilrathi
+ships' frames are 69 wide (the size limit is now 96); the halves are not each other's mirrors (the drone's left half
+carries the middle column, the Gothri's right), so the parts are now gathered into one picture as the game lays them
+(wire_gather) and drawn whole at the next other drawing (wire_flush), each part's pixels judged line art on its own
+(a part that is not -- a band of colours, a picture -- the game's blocks there); a line along a middle column is drawn
+in both its fine columns (the one way it mirrors itself).  Measured: every ship's drawing has each pixel's mirror of its
+colour, except where the game's own art has none (the Broadsword's one pixel, the Tarsus's offset cockpit).
+
+**The user's notes on every ship (2026-11-23).**  "Paradign should have every pod be rounded / Gothri outside wings
+should be rounded / Stilettos back engines should be flat and the front bright wing stabilizers should be at high res
+too / Tarsis front cockpit should connect through the 2 weapon pods. There shouldn't be gaps / ... dralthi outer hull
+should be smooth too and rounded".  Made, first in a scratch prototype on the dumped pictures (wire2.py), then here:
+- no part is judged a picture any more: the Stiletto's stabilisers, the Dralthi's, Gladius's and Kamekh's bands are
+  lines now;
+- a piece of four pixels or fewer touching a solid part (orthogonally) is solid too: the Stiletto's engines, a yellow
+  block with an orange row at its end, are flat blocks;
+- a pod is a ring: for each colour, a region of other pixels (4-connected) that touches no edge, of 200 pixels at
+  most; its loop the colour's pixels about it (a solid part's not counted); refused if two corners of the loop's
+  bounding box are its own (a box: the Tarsus's cells stay square) or if it runs along a part kept as blocks; an
+  upright ellipse fitted (least squares about the box's middle) with radii of 1.5 to 14 pixels and every loop pixel
+  within 0.8 of it is drawn instead, its pixels no chain's;
+- a line's end (a pixel with no more than one link of its colour) reaches half-way to each touching pixel of another
+  colour (a diagonal one only where no corner pixel of a third colour comes between): the Tarsus's cockpit bar meets
+  its weapon pods.
+Curves through the Gothri's and the Dralthi's hull corners were tried (a bulge test, Catmull-Rom through the points)
+and taken out: "the gothri and dralthi were acceptable before and this edit made it way worse, please revert".  The
+Talon's front (its canopy and engines, one part of 94 pixels) stays the game's blocks: "I rather liked the blocky front
+of the talon", "a special exemption for talon is fine--everything else is ok".  A part is known by its frame and its
+lit pixels, not their colours (those are its damage): kWireBlockParts holds that part's FNV-1a hash (C7EFE729, the
+same in both Talons).  Measured with ship1.sh, all sixteen: no game errors; every drawing's pixels have their mirror of
+the colour (but the Broadsword's 4 and the Tarsus's offset cockpit, as the game's art); the thirteen ships the user saw
+and passed are pixel for pixel as they saw them.  (The rig's lock sometimes takes another object -- a cargo pod at
+4.9 km -- instead of the spawned Paradigm: its own picture with the resolution off shows the same; it is retried.)
+
+**The letters a row higher, and the cockpits' lettering that is art (2026-11-23).**  The user: "A couple more displays
+in the cockpit need the new font like AUTO and E for fuel.... ideally KPS would be shifted up by one pixel so it doesn't
+get below the bevel / not sure hwo the other ship cockpits look--they may have their own quirks"; then "Can you shift
+the font I provided up by the equivalent pixels then. That way it's a data change", "It was an accident I made them
+lower".  The font's metrics say `"shift_up": 1` (scripts/privfont/font-replacement-metrics.json); privfont.py writes it
+as kPrivGlyphShiftUp and every letter is drawn that many 2x rows above the game's letter's top (in the Tarsus's KPS box
+a black row above the letters and one below, where the game's letters, and the user's at the game's place, met its
+bevel; SET one above and three below).
+
+AUTO and the gauges' letters are no text: each is part of a picture of its own, drawn by root code -- AUTO by 130E,
+the energy gauge (its E) by 131A, the Centurion's fuel gauge (its F) by 1356 -- and its letters are the art's own, each
+cockpit's different: the Tarsus's AUTO 16 x 4 (a round A and O), the Centurion's 20 x 4 (square letters), the Orion's
+21 x 5, the Galaxy's 25 x 5 between red dashes; the E 3 x 5 in the Tarsus, Orion and Galaxy, 4 x 5 in the Centurion,
+two blues (its corners the darker).  kArtWords lists them: the code, the letters' exact pattern ('#' the letters, of
+one or two colours; '.' the panel, one colour; no letter colour just round it), the text, and the user's glyph row for
+each fine row.  Found in a picture from that code, the pattern's pixels are drawn as the panel and the user's glyphs
+over them, side by side with the font's two-pixel gaps, centred on the art's letters, in the colour of the art's
+letter's stem; not found (another picture, a cockpit not seen), the game's blocks.  In a five-row letter the user's
+eight-row capitals are centred (the A's slant kept whole), but for the E, whose two stems are drawn a row longer each.
+AUTO, E and F are drawn in the space-alone level as the game's (hires_cockpit).  Measured with a scratch rig
+(cockpit.sh: the Tarsus of a new game, the user's Centurion from OXFORD01.SAV, an Orion and a Galaxy bought at
+Achilles as privtests/ships.sh buys them): every AUTO, E and F in the user's letters, the panel's red marks and dashes
+as they were, no game errors.  (The Orion's and Galaxy's own-ship display, overlay code, stays the game's blocks.)
+
+**Two floods cut short (2026-11-23).**  The ring finder grew each region of other pixels only to 201 and the small
+pieces only to five, leaving the rest of a big region (the background) or of a long line unmarked; later starts inside
+them made pieces of their own, so chance holes got rings (the Broadsword's side pods, a ring round the Centurion's
+canopy) and chance bits of a line became solid blocks (canopies of the Gothri, Stiletto, Centurion), and a change
+anywhere in a picture moved them: leaving the Centurion's nose pixels out took the ring off its canopy.  Both now grow
+the whole region or piece (at most the picture) before judging it.  Thirteen ships drew differently (thin lines where
+the chance blocks were); the user, shown them side by side with the live ones: "Take the fixes".  The Python prototype
+(scratch wire2.py) had the same cut.
+
+**The Centurion's nose (2026-11-23).**  The user: "centurion should have a smoother curve towards the front part of the
+cockpit not a harsh triangle", "centurion just needs to pull the nose triangle towards the center so it's more sloped",
+"so the slope starts at the wings I believe", "maybe as two slopes--one to the lower horizontal bar, then another one
+to the corner of the wing that touches the body".  kWireEdits: a part (by its mask hash, as kWireBlockParts) drawn with
+runs of its pixels left out (the left side's, mirrored about the art's middle) and the table's own straight lines in
+their place, each side's in the colour of its own pixel at a sample place (one left out: its damage shows), drawn
+before the mirror's copy.  The Centurion's middle part (92E829FB, 82 pixels: the nose and its tip) loses each side's
+column 25 from row 25 to 34 and the steps below it to the tip, and gets two slopes: from the wing's corner (25, 24) to
+the lower bar's end (27, 40), and from there to the tip (29, 46).  Shown with and without (scratch cent-nose2.png), the
+user: "Yes, ship it".  With the floods whole, the edit changes the nose and nothing else.
+
+**The Talon's front, hand-drawn (2026-11-23).**  The user: "Everyone sees the talon the [most]. Can you have custom
+drawing code for the front ... keyed off the actual sprite map edges?"; of the choices shown (Scale2x keyed off the
+sprite's edges, a hand-drawn 2x front, the blocks): a hand-drawn front, then "Thinner outline", "Make sure it is
+symmetrical".  scripts/privtalon.py writes src/cpu/wcnet_priv_talon.h (kPrivPartArt): per part, its mask hash, the
+game pixels it stands for ('x' drawn by the art, 'b' the game's block, '.' none of the part), three sample pixels for
+its inks and the art at 2x.  The Talon's front: the bulb's outline a smooth curve (Catmull-Rom through the game
+outline's middles: its flat top, out to the game's widest row, back into the engines; below them a U to the tip) and
+the canopy's, each one fine pixel wide, laid half a pixel outward of the game pixels' middles so the shapes keep their
+size, drawn on the left half and mirrored pixel for pixel; the canopy filled; the engines and exhausts the game's
+blocks.  In wire_make, after the solid parts' blocks: when the part's pixels are exactly the pattern, its 'x' blocks
+are cleared and the art drawn in the colours of the sprite's own pixels at (22, 29), (24, 32), (25, 34) (the bulb's
+outline, the canopy's, its fill: damage shows); otherwise the blocks stay.  Measured (scratch ship1.sh): both Talons
+drawn with every pixel mirrored, only the front differs from before, the Centurion and Gothri unchanged, no game
+errors.
+Then the user: "The top of the talon cockpit is one pixel too high which means the wings poke through ... Also the
+bottom two pixels I believe are one too low and should be moved up by one pixel so they are next to their neighbors".
+The wings' struts end at the middle of the bar's end pixel (fine row 59) and the bar had been laid half a pixel
+outward, on row 58: the struts' last pixel sat inside the bulb.  The bulb's upper curve now moves outward only across
+(and never rises above the top row's middles: the spline overshoots), so the bar is on row 59; the tip's lowest two
+pixels are moved up to their neighbours' row (a flat bottom of four).
+
+**The reticle and the radar exactly symmetric, the rings whole (2026-11-23; section 26's rings).**  The user: "The
+centurion aiming reticle is not symmetric. Prefer the left side to the right. Also the radar bright circle has dots
+instead of a line all round. Please make the circle connected at least with diagonals ... Make sure reticle are
+symmetric".  The game's reticle art (27 x 27, the same in all four cockpits) is a mirror image of itself both ways;
+the drawing was not, by a fine pixel: lines run between the game pixels' "middles", 2u + 1, the right and lower of each
+block's two fine pixels.  Now the crosshair's and the radar's drawings (shape_lines, shape_radar: their rings and lines,
+not the radar's ground blocks) are caught in a canvas of their own (plot() writes there while g_cap is on) and shown by
+capture_show: the art's axis found (u + u' = S near its middle, the most pixels agreeing, colours too: the radar's rings
+are centred at 30 of 56), a line on an axis through a column's middle drawn in both its fine columns (the ticks' stems,
+two pixels: the one symmetric way), then the right half's pixels the left's mirrored (fine x and 2S + 1 - x) wherever
+the art's 3 x 3 about the pixel is the same as about its mirror, then the bottom from the top likewise; a mark only on
+one side (the radar's gauges, its corner marks) keeps its own drawing.  The dots: rings_draw dropped the corner of each
+L of three judged against the ellipse's next point, so two corners in a row left a gap that the gap-filling did not
+see; now judged against the pixels kept.  Measured (scratch cockpit.sh, symbox.py): all four cockpits' reticles 0
+unmatched pixels across and up-down; the radars' rings whole, the pixels left unmatched only the art's one-sided marks.
+Then the user: "the middle reticle is way better as long as you can mirror the one side to the other...the right one
+is too thick ... The original reticle wasn't two pixels wide so we need to have it be 1 pixel wide (and that may mean
+it's offset by half a pixel)".  The mirror is now about the middles the lines are drawn through (fine x and 2S + 2 - x:
+2u + 1 and 2(S - u) + 1 are each other's), the axis column kept as drawn: every line one pixel wide, the drawing half a
+game pixel right of (and below) the blocks.  And of the Centurion's radar: "the radar exterior is too complex. we need
+those very simple quarter circles at different lengths--it drew a bunch of loops and unnecessary sketchy details that
+doesn't make sense. Instead it should be 4 quarter circle pie slices with different radii and stopping at the inner
+circle.  tarsus looks good".  Its art's exterior is two radii, 16 (top, bottom) and 19 (sides), meeting on the X's
+diagonals in pixel loops.  kRadarArt (by the art's hash): the exterior colour's pixels between 12.5 and 21 from the
+centre become the ground (the corner marks lie beyond 22), and four arcs between the diagonals (16, 19, 16, 19) and
+four spokes on the diagonals from the bright circle (11) out to 19 are drawn instead (arc_fine: one pixel, an L's
+corner dropped against the kept pixels), then mirrored with the rest.  Measured: all four cockpits' reticles 0
+unmatched both ways, one pixel wide (the top tick's bars 9, 5, 9 about a one-pixel stem); the Centurion's radar four
+slices; the others' radars as before.
+
+**The mirror's cost (2026-11-23).**  The user, after the reticle and radar mirror went live: "I get lots more damage on
+my hull when I upres than when I don't upres.... the game feels choppier too", "ya the damage is way higher with high
+res--- probably somehow proportional to frame time", "I suspect they're all related to the same thing: lower framerate".
+Measured with temporary per-part timers (native, a dogfight with five pirates in the user's Centurion): capture_show
+cost 20-49 ms a second of play, more than the frame's whole composition (15-21): every frame it searched both axes over
+17 candidates and compared the art's 3 x 3 with its mirror's for each of some 15,000 canvas pixels, for art that never
+changes.  Now worked out once a picture and kept by its hash (8 kept): its axes and, for each of its pixels and a
+margin of two, whether the art's 3 x 3 is the same as its mirror's; each frame only the copy with a lookup.  The same
+dogfight: the mirror 4-6 ms a second, all the hooks 31 (from 75); the reticles pixel for pixel as before, the radars
+too (the runs differ only where a blip is).
+Then the user: "can we render those displays (radar, reticle) to an offscreen buffer and just blit them on instead of
+drawing from scratch every time", "we won't need the mirror cache in that case right?".  So: the reticle's and the
+radar's drawing (their rings, lines, the Centurion's pie slices, the mirror) is made once a picture into its canvas
+and kept by the picture's hash (8 kept: the canvas's lit pixels, each (y << 16) | (x << 8) | colour); every frame
+copies them (blit_cached), clipped as it copies -- while the canvas is drawn plot() writes into it unclipped.  The
+drawing moves with the picture's place by whole fine pixels, so one canvas serves every place.  The mirror's own cache
+is gone again (the mirror runs once a picture now).  The same dogfight: all the hooks 15 ms a second (75 with the
+mirror every frame, 31 with its cache), the reticle and radar about nothing; the pictures pixel for pixel as before
+(the runs differ only where a blip is).
+
+**A damaged screen's static (2026-11-23).**  The user: "The black and white static when the vidscreen is broken also
+doesn't work", "the VDU static only worked at raw 320x200", "the static resolution should probably be at the 320x200
+level even with higher rez systems", "we don't want to up-rez the static"; then a save with the comm system damaged:
+"Just hit t and it flashes".  With it, T in flight shows the static on the left screen for a few frames; at both
+high-resolution levels it was missing.  A code trace with one screen pixel watched (scratch, dev only) found it: the
+span copy (seg205) carries it from the flight's buffer, where seg201+A writes it -- a routine of the graphics library
+none of the kPlaces was: (target, passes, colour), the target's clip filled with the colour or black by the bits of the
+BIOS's ROM from a random place (an LCG at ss:4242), so H never had it.  Now it is a place (OP_SNOW): its rectangle is
+noted (on the flight's buffer, 8 a frame) and at the span copy, the static in the buffer by then, those rectangles go
+into H as the game's own pixels, 2 x 2.  Measured with the user's save (scratch dmg13, dmg14): the static at both
+levels, 1,750-1,820 white pixels in its frames where the "NO TARGET" screen has 40-65, blocks of 2 x 2.
+
+## 29. A planet in the window: the turned shape's runs and the rows' unpacking made natively (2026-11-23)
+
+The user: "When I play privateer in the uprezzed way 640x400 in a browser I notice the framerate is not nearly as
+smooth as with the native 320x200 when flying, especially when there are both ships and a planet occupying the screen.
+Can you find the bottleneck and optimize it?"
+
+**The bottleneck was not the high resolution.**  The scene (the user's Oxford save: turned round to the planet, flown
+at it until it fills the window, five ships spawned round us) in headless Chrome, the three levels cycled with the `
+key in one flight: the page's main thread 87 to 96 in 100 busy and the game at 17 to 23 frames a second at every level,
+off too.  The high resolution's own work was 45 ms of each second (its hooks 25-35, the frame's composition 15-20);
+the rest was the emulated CPU.  Its instructions sampled by routine (one in a thousand, natively): 53 in 100 in seg197,
+the worker of seg202's turned and scaled shape -- the planet, turned by our roll, drawn by the game itself a pixel at a
+time in a loop of six instructions.  Nearer 100 in 100 busy, the high resolution's 4 or 5 more are what tips the
+emulator behind real time: hence worse with it than without.
+
+**The runs** (src/cpu/wcnet_priv_native.cpp, `shape_run`).  seg197 draws a source row's run through one of sixteen near
+routines (DGROUP:4222, by the turn's octant): ah pixels from ds:si to es:bx along a line stepped by two 8-bit
+fractions (dl by cl a pixel, dh by ch a row of DGROUP:47F5 bytes).  Eight have no clip's count (the other eight jump
+to them when the run cannot leave the clip): 0C15, 0D0D, 0E1B, 0F0E skip a source pixel that steps nowhere; 0C75,
+0D6D, 0E7B, 0F6E read every one and fill a diagonal step's corner with the pixel before (the corner before or after
+the pixel's step, by the octant).  Those eight are twins now: near routines (the table's `pop` 2), nothing on the
+stack, registers al, ah, bx, dx, si, di.
+
+**The rows' unpacking** (`row_decode`).  Every scaled or turned shape's packed row is first unpacked into DGROUP:47F8
+by the same 39 bytes of loop, 22 copies in seg197 to seg204.  One twin for all, entered at the loop's first
+instruction and left at the one after it (`pop` 0: no return).
+
+**Checked.**  Against the executable's bytes run by unicorn on random registers and memory (design/privateer-hires/
+research/twins: rundiff.py, 150,000 calls of each of the eight; rowdiff.py, 60,000 of each of the 22): none differing;
+a bug planted on purpose caught at once.  In the game (WCPRIVTWINS=check, the planet scene): 5.6 million calls of all
+the twins compared, none differing, none left to the game.
+
+**Measured**, the same scene in headless Chrome at the page's 30,000 cycles:
+
+| | before | now |
+|---|---|---|
+| frames a second, the scene's 55 s | 17 to 29 (24.6) | 28 to 29 (28.6) |
+| the main thread busy | 87 to 96 in 100 | 60 to 65 |
+| seg197's share of the emulated instructions | 53 in 100 | 11 (its row loop and set-up) |
+
+Natively the same flight with all the twins off falls to 12 frames a second, with them holds 28 to 29.
+
+**The frame's composition** went over the 256,000 fine pixels, each looking up its game pixel: now a game pixel at a
+time (four fine pixels each), then the smoothed edge's fine pixels alone (537 with the Centurion's window) -- a third
+of the time (7 ms a second natively where 17 to 22 were), the picture byte for byte the same over 800 frames compared.
+
+**The stars.**  The user: "also the stars are 2x2 and is there any way they could be drawn equivalently as single
+pixels?"  The star field's are shapes drawn from one place (caller para 0x47E5): one pixel each, and a few larger ones
+(3 x 3, 5 x 5 pictures of a glint).  A star of one pixel is now one fine pixel, the middle of the game's (as the lines'
+ends are), at both levels; the larger ones stay the game's pictures in blocks.
+
+How it was found (all temporary, not kept): timers round each hook and the composition logged each second; the
+emulated CPU's cs:ip noted at each periodic call (every 1,000 instructions under a key script) and totalled by
+segment; Chrome's own profiler through CDP (the page's wasm has its functions' names).  A rig's trap: runs of one
+scene differ by tens in 100 with where the planet ends up (the turn is a held key), so levels are compared within one
+flight (the ` key), never between flights.
+
+## 30. One ship, crewed: the guests in the host's turrets (2026-11-24)
+
+The user: "Wc2 has the ability for a secondary pilot to fly in a turret. I would love to launch privateer in a different
+mode where player two (for Orion) or three (for galaxy) flies in the turret of the associated ship. Since the turrets
+don't have ai adding the second player adds real value to the pilot. And it makes the idea of a team working on a
+galaxy palatable. In this mode the secondary player ideally visits the same planets as the main character. They can
+talk to bartenders etc and have money they can spend. But they are effectively inert. Then when the player launches
+they can also click launch to join as the turret. This clearly should have the same shared high Rez code but the net
+code may look different. It needs to work across jump and landing and auto."  And: "Ideally a game mode set in the
+lobby"; "if the turret has different gunnery (eg mass driver + tachyon) does the gunner get access and see that exact
+complement of bolts" (yes: below).
+
+**The room.**  A program of its own in the page's Game menu since 2026-11-30: "Wing Commander: Privateer - one ship,
+crewed" (`privcrew`, room codes PRC-) and the same for Righteous Fire (`privrfcrew`, RFC-), beside Privateer's own
+(sections 7-18, open rooms).  Before, it was the host's Ships menu in the lobby, remembered by the browser -- the user:
+"the option seems sticky somehow and the player who selected it caused all the guests to start with that option. THe
+game lobbies are so different I wonder if we can mkae it instead a different game Privateer and PrivateerCrew".  So:
+the registry's `crew` (web/gamefiles.js), `WCPRIVCREW=1` for the emulator, whose hello tells the guests
+(`PrivHello.crew`); the program's saved games are Privateer's (or Righteous Fire's: `savesOf`); a guest's page takes
+the host's program as for any game's (followHost) or from the room's code; a crew program is never the pick the page
+comes back to (wc.js keepsPick: neither `wc:game` nor `wc:program:priv` keeps it); its room is a host's with guests
+(no open room), 2 to 6 seats, 3 by default (`minSeats`, `maxSeats`, `defaultSeats`).  The host is the pilot;
+seat 1 mans turret 1 and seat 2 turret 2 (the game's F5 and F6: the Orion's and the Centurion's tail turret, the
+Galaxy's two), six seats at most (three until 2026-11-26, when the user asked for 6: seats 3-5 are passengers).  A guest whose turret the ship does not have rides as a passenger (any view, no
+guns).  Everybody keeps their own game: their own pilot, saved games, money, bases' screens.
+
+**What the game has** (found for this: the turrets were never looked at before).
+
+| place | what |
+|---|---|
+| ds:143C | the view: 0 forward, 1 and 2 the sides, 3 back, 4 and 5 turrets 1 and 2 (F1-F6; seg038) |
+| ds:143D, ds:143F | the player's ship's two turrets (near pointers, 0 none): +4 its attitude within the ship (3x3 int32), +0x28 its place, +0x34 / +0x38 its yaw and pitch (256 a degree, limits at +0x3C..+0x48: 60 degrees each way on the Centurion's), +0x4C its turn rate (90 degrees a second), +0x4E it is there |
+| ovr394:0295 | a turret turned from the control record's yaw and pitch while its view is on (the ship then does not answer the stick: measured, its attitude unchanged) |
+| weapons +0x3F | the seat the ship's guns are fired from (seg125:024B, from the view by the ship's vtable +0x4C): 0 the pilot's, 1 and 2 the turrets' |
+| a gun +0x20 / +0x22 / +0x35 | its group, its station (0, 1, 2), switched on (the G key, for the seat's guns): seg120:0004 fires a gun only when it is on and its station is the weapons' seat |
+| ds:655E | the hull the player owns: 0 Tarsus, 1 Orion, 2 Centurion, 3 Galaxy (beside the credits at ds:655A) |
+| ds:6556, ds:6557 | where the game is: the base and its system (QUADRANT.IFF's id), written by a landing, read by a launch |
+| PLAYTYPE.IFF | the player's ship (an IFF FORM REAL: guns with their mounts, launchers, missiles, shields, armour, the hold, the credits, the jump drive, `TRRT` the turrets): written by the game at every launch, read back at once by the flight (seg111, the type "PLAYTYPE") |
+| stub273:0020 -> ovr273:0000 | `(base ship near, hull, flight records far)`: the base's ship built -- from PLAYTYPE.IFF when the records are 0 (a new pilot, a loaded game: ovr269:4B05), from the ship just flown at a landing (ovr269:49F0: guns, shields, armour, hold and credits from the flight's objects; the file only opened) |
+
+**A gunner's launch** (src/cpu/wcnet_priv_crew.cpp; DOS's file calls are followed for it, `priv_file_*` from
+src/dos/dos_files.cpp).  The pilot's game tells its ship at every launch (`PrivCrewShip`: the file's bytes as the
+game wrote them, and the hull byte) and where it is (`PrivPresence`: `base`, `base_system`, and `path`, the systems
+flown through since the launch).  When a gunner clicks Launch while the pilot flies:
+- as the game begins to write its own PLAYTYPE.IFF the hull byte becomes the pilot's (later -- at the flight's read of
+  the file, or at the score's read before it -- is the game's error 6482) and the two bytes of where the game is
+  become the pilot's base's (a new pilot's game at Achilles in Troy launched over Oxford with Oxford's two: measured);
+- before the flight reads the file back, the gunner's own file is read and kept and the pilot's written over it.
+So the flight is flown in the pilot's ship exactly -- its hull and cockpit, every gun on its mount (a turret of a mass
+driver and a tachyon cannon: the gunner's game lists those two, fires both, and its hits arrive in the pilot's game as
+26 and 50, measured), its shields, its jump drive and fuel -- from the pilot's base.
+At the landing the game would make the base's ship from the ship just flown: the gunner would own a copy of the
+pilot's ship, hold and credits.  At stub273:0020 the call is turned into the other kind: the gunner's own file
+written back over PLAYTYPE.IFF, the hull argument and the hull byte its own, the records 0.  Measured: a new pilot's
+Tarsus game flew the Centurion twice and had its Tarsus and its credits after each landing (2,000, 1,950, 1,900: the
+landing fees), no error of the game's.  (Tried first and wrong: the hull byte or the file put back at the landing's
+read of the file, the game's error 7022; the file alone, and the base had the Centurion, the pilot's 189,137
+credits and its cargo.)
+
+**In flight** (`gunner_frame`, once a frame before the session's): the gunner's copy of the ship is put where the
+pilot's state says (`PrivState`, sent every frame while a gunner flies, carried on by its velocity for a quarter of a
+second at most), with its shields and armour; its view is kept its turret's (F5 or F6 pressed for it; the other view
+keys, the autopilot, the jump, the hold's ejection, the missiles and the afterburner are not a gunner's: its keys are
+filtered, its record's launcher bit cleared); its turret's guns are on and every other gun off.  The turret is turned
+and fired by the game itself, from the gunner's stick and trigger.  Nothing hits the copy (the pilot's game decides
+what hits the ship); a gunner's game spawns no wings (`priv_session_allow_wing`): the world is the pilot's, shown by
+the scene reports of section 9, and a gunner's hit on a ship of it goes to the pilot's game as any guest's (section
+10).  Measured: the two games' places of the ship within 2-7 m (a frame at 250 kps); a pirate kept 250 m behind the
+ship destroyed in the pilot's game by the gunner's neutron guns (62 a hit).
+- **Autopilot:** the pilot's alone; the copy follows the pilot's state to the new place (both at Nav 0 within 2 m).
+- **Jumps:** when the pilot's system is another, the gunner's ship is put at the jump point of its own system that
+  leads to the next system of the pilot's way and J is pressed: the game's own jump (Oxford, Saxtogue, New Detroit:
+  the gunner arrived some 4 s after the pilot each time).  The same way takes a gunner who launches late after a
+  pilot already systems away.  (A jump point's destination is its own: the sphere record's byte written made no
+  difference, which is why the launch begins at the pilot's base instead.)
+- **Landing:** the pilot at a base, the gunner's ship is put at the nearest base and the game lands it.  Not before:
+  a base's frame (seg106:030F, the base's vtable +0x24) lands the player's ship within 3,500 m of it at once
+  (`[bp-4] < 0xDAC00`, ovr372:015B, no clearance asked) and runs the approach within 5,000 m; a crew member's copy goes
+  where the pilot's state says, a link's delay ahead on its speed, so a pilot just outside the zone landed its gunner
+  (the user, 2026-11-27, at a pirate asteroid base after the autopilot).  So while the pilot flies, a crew member's
+  bases take the far branch (seg106:03B6 -> 0433: `priv_crew_hold_landing`).  Measured, two machines: the gunner's
+  copy put 3,009 m from Oxford's base (the pilot at 3,600 m) stayed in flight ("its landing held"); the pilot then
+  landed at 3,000 m and the gunner with it.  (The zone's edge, by the rig: 3,000 m landed, 4,000 m did not.)
+- **The pilot's ship destroyed:** the gunner's is too (its game's own death).
+- **The jump's moment (2026-11-30).**  The user: "the hero did a mission then flew to the jump point and hit j.... the
+  jump animation played ... The two other ships were forcibly landed ... If they launch again they were put into
+  turrets--and could fly the turrets with +/- to do speed but they couldn't steer the main ship".  A pilot out of
+  flight was told to the room at once as a landing (WHY_LAND, `flying` false) -- the crew land where they are -- and
+  the pilot's way since its launch was cleared whenever its game was out of flight, so the crew launching again had no
+  way after it ("no way yet").  A jump that takes the player's ship away for a moment (ds:66B4 0 while the scene is
+  made anew) would do both.  Now a landing is told once the ship has been gone `kFlightGapMs` (4 s; presences in the
+  gap say flying, `flying_for_room`), the ship back within it is the flight going on (a jump when the system changed),
+  and the way is cleared by the pilot's next launch.  (Measured natively, Oxford to Saxtogue and back, high resolution
+  on and off: no such moment, the crew following each jump; the browser's ND to New Constantinople was not reproduced.)
+- **A crew member's jump drive (2026-11-30).**  The user: "the 2 turrets keep getting put into the jump point and j
+  pushed but for some reason they had one less fuel than the main guy ... the turrets need to elide the fuel check".
+  The player's ship's jump drive is a far object of vtable 0x239D at the ship's +0x62 (made from PLAYTYPE.IFF's FORM
+  JDRV), its +0xC the jumps left: 6 at a base, one less a jump (measured, `!privjdrv`).  A crew member's copy had its
+  own count, and a jump fewer than the pilot's left it at the jump point, J pressed every 12 s.  Now the copy is given
+  a jump when it has none before the crew's J (`priv_ship_jump_fuel_atleast`): the pilot's game, whose ship it is,
+  decided the jump.  Measured: the gunner's drive emptied with `!privjdrv=0`, the pilot's jump to Saxtogue followed
+  ("our copy's jump drive was empty: given a jump").  The gunner's own ship is its own again at the landing.
+- **The crew's comm choices only (2026-11-30).**  A gunner's log: "our comm message 0 for the pilot's MIL_AA ... told
+  to the pilot's game" 33 times in a row, then the militia's "This is your last run!".  A copy of the pilot's ship
+  that has just said a line thinks for a while (`priv_let_think`), and its own AI writes its comm record too: it was
+  taken for the crew member's choice and handed to the pilot's real militia ship, frame after frame.  Now a choice is
+  told only within 3 s of a digit pressed by the crew member in flight (`priv_crew_comm_chosen`), the same one to the
+  same ship not again within 3 s; the others are logged ("not ours ... not told").
+- **Error 0404 after jumps (2026-11-30, not understood yet).**  The user, a crew's pilot jumping New Detroit <->
+  New Constantinople six times (variable waits, the gunners following a little behind): "the game reports error 0404",
+  then FFFE / FFFC and the program's end; 18 more jumps later without it, and none natively in 7 crew jumps and 12
+  alone from the user's TURRET_1 save (high resolution on).  0404 is the game's memory manager (seg134: seven handlers
+  at ds:687C, "handler %d attached with %ld bytes available"; seg134:0364 checks the one asked for: 0403 past 6, 0404
+  not attached) -- a block whose handler byte is garbage being freed or used (the destructor at seg003:1342 frees six
+  such blocks), so something had written over memory.  Not the turrets' pointers (ovr328 makes and frees them, ds:143D
+  and ds:143F zeroed with them), not the player's ship (a jump keeps its object, weapons record and damage model:
+  measured, "our ship's object made anew" never logged).  Done meanwhile: the game's errors are logged with their call
+  chain (the far returns, as paragraphs from the load), and a queued call of ours checks the far records its arguments
+  were read from before it runs (`guardArgs`: a gunner's volley and the tractor -- the ship's weapons record; an AI's new
+  target -- the brain's field and the target still a ship of the scene; with the damage model's pointer as the hits'
+  calls had), dropped when they changed.
+- **Launching before the pilot flies** (the user, 2026-11-30: "when a player launched 2 seconds after the main hero
+  hey "crashed into" the main hero and died which caused tons of damage--could we prevent launch until the system is
+  in a godo state").  The launch clicked during the pilot's take-off was the gunner's own ship (the pilot not yet
+  flying); its way back -- put at the base to be landed -- was held by the crew's landing hold while the pilot flew, so
+  it sat inside the base and died of the bump.  Now (`priv_crew_launch_waits`): a gunner at a base (the base's ship
+  built since its last flight: stub273) whose game creates PLAYTYPE.IFF -- a launch's first file call, no saved game
+  open -- while its pilot has not flown `kPilotSettledMs` (3 s) with its ship told is held there: DOS's create
+  (src/dos/dos.cpp, INT 21h AH=3Ch) made again, the callback's IP back 4, every register as it was, the slice given
+  back (idle), the game waiting at the pad with "Waiting for your pilot to launch (Esc: stay at the base)" over it every
+  5 s.  Once the pilot flies the launch goes on into its ship as before.  Esc (or 3 minutes) lets it go on as it is: the
+  gunner's own ship, put back at the pilot's base and landed at once ("Your pilot has not launched"; the landing hold is
+  not for a flight in our own ship any more).  So a gunner's Launch always takes it to its pilot: into the turret, or,
+  asked, to the pilot's base.
+
+**The gunner's fire in the pilot's game.**  The gunner tells its turret's angles and attitude and its volleys
+(`PrivTurret`, 15 a second: `shots` counted by its own bolts appearing); the pilot's game turns that turret of its own
+ship and, for every volley, calls the game's gun routine with the weapons' seat that turret's for the call, its guns
+on, ready and free (`priv_fire_station`: the gunner's game took the energy from its copy).  Those bolts are pictures
+(`priv_copy_bolt`: their hits do nothing); both turrets of the Galaxy in turn.  The bolts' way is the view's, not the
+seat's: the player's bolt (seg057:0318) asks the ship's controller for its seat (ship vtable +0x4C -> the controller's
++0x18, seg038:0000: view 4 seat 1, view 5 seat 2, else 0) and flies along the ship (0) or that turret's attitude
+(0x143D / 0x143F +4); so for the call the view (ds:143C) is the turret's too, put back after it (the user, 2026-11-27:
+"The guest sees it fire backwards host forward" -- the pilot's cockpit view had sent the tail turret's bolts along the
+nose).  Measured on two machines (a copied bolt's travel 3 frames on, less the ship's, on the ship's axes): before,
+(0.00, 1.00, 0.00) -- the nose; after, (0.00, -1.00, 0.00) with the turret at rest and (0.43, -0.24, -0.87) with it
+turned, as the gunner aimed.
+
+**The gunner's bolts themselves** (the user, 2026-11-27: "Can the firing command include xyz and facing from the guest
+otherwise the blasts might be lagged?").  The gunner's game decides what its shots hit, so the pilot's copies are put
+on its bolts: a new bolt of the gunner's (its shooter our ship: the laser's +0x25, the other kind's +0x4C) is a volley,
+told at once in `PrivTurret.volleys` (each bolt's place, +0x14, and velocity -- its motion record, the near pointer
+just before its vtable, +4: three int32, world units a second; a neutron bolt 181,760, 710 m/s), and again in the
+reports of the next 250 ms (a lost word's).  The pilot's game makes its copy as before (its sound, its flash) and then
+puts each bolt on the gunner's, flown on for the volley's age: the pilot stamps its states (`PrivState.ms`, its
+clock), a volley echoes the last stamp and how long the gunner had held it, and what is left of the pilot's clock
+since is the round trip, half of it the way back.  Measured, two machines, the pilot turning at speed while the gunner
+fired and turned the turret: the pilot's own bolts had been made 75 m on average from the gunner's (88-90 m at
+times), the volleys 40 ms old here (the link 18-27 ms).
+
+**The rig:** `scripts/privtests/crew.sh` (the host loads a saved game, the guests register new pilots in Troy and
+launch after it; `PLAYERS=3 SAVE=<a Galaxy's>` for two gunners; `GUNNER_AT=30 PILOT_AT=75` the early launch).  Aids:
+`!privguns` (every gun's station and state, the turrets), `!privtail=<m>:<s>` (the last spawned ship kept straight
+behind ours: a tail turret's target), `!privjump[=<system>]`, `!privjdrv[=<jumps>]` (the jump drive's jumps left, shown or set), `!privkillme`, `!privr8` / `!privw8` / `!privfar`,
+`PRIVFILELOG=1` (the game's files, with who opens PLAYTYPE.IFF), `PRIVCREWTYPE=<file>:<hull>` (one machine alone
+flown in a ship file).  Saved games for it were made from the user's OXFORD01.SAV by bytes (the first record's hull
+byte, the REAL form's GUNS and TRRT: a Galaxy with both turrets armed).
+
+**The soak** (the user, 2026-12-03: a harness of three browsers, the pilot jumping six times with random waits of 0 to
+90 s, the turrets spinning until they find a ship and shooting at it, friend or foe, over and over -- "the bug that has
+been dogging the player base ... is rare for me but common for users"; and "gunners shouldn't start firing until after
+the player autos to the jump area"): `scripts/web-priv-crewsoak.sh`, how to run it in PRIVTESTRIG.md.  Two aids carry
+it: `!privsoakpilot=<jumps>:<wait>:<seed>[:tough]` (the nav map's pick is the key script's; A, then in the jump area
+flown into the jump point by hand at 500 m/s, Backspace, J; ships near when A does nothing: Tab away from them for 15 s,
+twice, else ABORT) and `!privsoakgunner` (the page's stick turns the turret, 10 degrees off = full stick; fire only
+within 25 km of a jump point).  Measured: after a saved game's load the destination is NONE ("Select a destination")
+and A does nothing; the map's button 1 (0.117, 0.94) picks Nav 1 and A then flies (Oxford: 4.8 s, dropped 11.7 km from
+the jump to Saxtogue); a click on button 2 or 3, or a digit key, changed nothing on the map in the rig.  The stick's +x
+turns a turret's yaw down (some 21,700 a second at full stick: 85 degrees), and turret 2 of the Galaxy stops at pitch 2560 (its
+limit), so a ship above it cannot be reached.  Retros at Saxtogue's jump point took a quadrant's armour from 500 to
+122 within 2 s, and while they fought, J did nothing three times in 75 s (the pilot inside the point, 136 m from its
+middle): the loop leaves them to the gunners, J every 10 s, and gives the cycle up after two minutes.  `!privdsdump=<name>`: the data segment to WCNET_DUMP_DIR (the key script's `@name` dumps another
+game's).
+
+**In the browser** (`scripts/web-priv-crew.sh`: two pages of headless Chrome, a local lobby): the host's page keeps the
+saved game, picks the crew's program (its saved games listed, the pick not kept) and makes a room of 2 (code PRC-); the
+guest's page joins by the code and takes the crew's program; the host's Fly starts both; the guest's new pilot launches after the host from the
+pilot's base in the pilot's Centurion, sits in its turret and fires, and lands with the pilot at Oxford -- the pilot's
+Centurion and the guest's own Tarsus on the same pad (looked at on both screens).  A gunner who launched first was
+taken to the pilot's base and set down, as natively.
+
+**The Orion and Righteous Fire** (the user, 2026-11-25: "can you test the stock orion's tail turret and righteous fire
+by importing thecenturion from the Priv1 oxford save").
+- *The Orion* (`scripts/privtests/crewsave.py orion`: the ship file the game itself wrote for an Orion bought at the
+  dealer with its Tail Turret mounted, given lasers on the type's own four mounts -- 2 and 3 in front, 5 and 7 in the
+  turret -- and the type's shields; the dealer's own gun mounting needs a click on a hardpoint that no rig of ours
+  makes yet): `SAVE=privsaves/ORION01.SAV scripts/privtests/crew.sh`.  The gunner's game listed the two turret lasers
+  as its seat's (station 1, on) and the two in front off; a pirate kept 700 m behind was destroyed in the pilot's game
+  by 16 hits of 20, the laser's; the volleys shown in the pilot's game; landed with the pilot at Oxford, its own
+  Tarsus its own again.  (The rig's target at 250 m died of the Orion's own bumps before a shot: the two ships'
+  collision reaches that far.)
+- *Righteous Fire* (`RF=1 scripts/privtests/crew.sh`): the host's NEW answers "Load an old Privateer ship?" with y
+  and picks OXFORD01 -- the Centurion with its 189,187 credits on Jolson's pad -- and launches; the guest registers a
+  new Righteous Fire pilot (n) and launches after it: aboard in the tail turret, the pinned pirate destroyed in the
+  pilot's game (six hits of 62), the pilot's jump to Oxford followed 6 s behind.  No error of the game's on either.
+Seen on the way: a pilot sitting at the title screen tells a base of the title's own bytes (Righteous Fire's said base
+0 of system 58 before the import): a gunner launching then would be taken there.  Not met in play (the pilot is in a
+game by the time anybody launches); left.
+
+**No turret** (the user, 2026-11-25: "what about a ship without a turret or without a bought turret. What happens? can
+we give the user something meaningful to do like rebalancing shields in WC2"; "and what happens on the galaxy if there
+is no turret purchased or the orion").  Measured (`crewsave.py turrets <in> <out> [ids]` makes the saved games): a
+Tarsus, an Orion without its Tail Turret, a Galaxy with neither -- every guest rides as a passenger: in the pilot's
+cockpit, the ship's own copy put where the pilot's is, the views F1-F4 its own to look through, every gun off (a gun on
+a turret's mount stays off for everybody: no seat fires it), no missile, no error of the game's.  A Galaxy with one of
+its two turrets: the ship's turrets that are there go to the gunners in order -- the first gunner mans it (whichever
+of the two it is: the game makes it its first, F5), the second rides.
+**What a crew member does for the ship besides shooting.**
+- *The ship's power* (the user: the game's shield level from a crew seat, tried first, "is too destructive. Can we have
+  toggle like s to rebalance shields to be more even and enter to draw shield energy to guns if guns energy are not
+  full and tab can move gun energy back to shields if shields are not full.  Energy should be conserved").  From any
+  crew seat S makes the four shield quadrants even (their sum kept), Enter moves 10 points from the shields (each
+  quadrant its share) to the guns' energy as far as it has room, Tab 10 points from the guns' energy to the shields
+  (the emptiest quadrant first, as far as they have room): `PrivCrewKey`, done in the pilot's game at its frame
+  (`priv_ship_power`) and on the sender's copy.  Both are kept in the same units (256 to a point): the shields in the
+  damage model (+0x31 + 6q now, +0x10 + 2q each quadrant's size), the guns' pool in the ship's energy object (far at
+  the ship's +0x52, vtable 0x19FA: +0xC now, +0xA its size, 130 points on the Centurion against 300 a quadrant).
+  Measured in the pilot's game, the whole the same before and after every move: a quadrant at 159 of 300 evened to
+  264.8 each; four Enters while the pilot fired, 10 points each into the guns; Tab with the shields full, nothing;
+  Tab with a quadrant down, 10 points into it.  The game's own S, Enter and Tab (its shield level, the missiles, the
+  afterburner) stay the pilot's.
+- *The comms* (the user: "Comms would also be very useful so that either pilot or secondary can run the comms").  The
+  game's comm menu puts its choice, a number, in the target ship's comm record (its controller's +8: +6, 0xFFFF none)
+  and that ship's pilot takes it at its next think (seg096:03FF) and answers (seg013:0951).  A crew member's game
+  shows the pilot's ships as copies whose pilots are held, so the choice stays in the copy's record: taken out each
+  frame and told to the pilot's game (`PrivCrewComm`), which puts it in the real ship's record -- the real pilot
+  answers and acts on it there.  Every line on the pilot's comm, whoever asked, is told to the crew (`PrivCrewLine`),
+  whose copy of that ship says it (`priv_ship_say`: the face on the comm screen, the text on the message bar).  The
+  turret's cockpit has no comm screen: a gunner steps to the cockpit's forward view with F1 (its guns are off there,
+  the stick does nothing) and back with its turret's key.  Measured: the gunner's F1, C, the merchant, message 1 --
+  "a crew member's comm message 1 for ds:B338 (MER_DP): handed to it" in the pilot's game, the merchant's "Good to
+  see a friendly ship." on both, with its face on the gunner's screen; the pilot's own talk with a merchant shown to
+  the gunner the same way.  Not carried: a talk with the base (each game's base is its own object), and a line whose
+  speaker is not shown in the crew member's game (a militia ship far off).
+- *The tractor beam* (the user, 2026-11-27: "ensure in privateer turret mode that tractor works with cargo adding it to
+  main inventory and power use is linked if that's how it's supposed to be"; "It needs to work end to end on the
+  website so users can select turret mode").  The game's tractor is a launcher (kind 0x34, `BEAMTYPE` "TRACTOR")
+  worked from the station it is mounted at: the user's Centurion has it at mount 6, station 1 -- the tail turret.  The
+  launcher's button (Enter) runs seg120:03E5: from the pilot's seat the launcher picked with W, from a turret's seat
+  (seg120:05F5..0669) the tractor whose station is that seat; it fires on the ship's target (ovr393:024C: the
+  targeting system's +0xC -- in a turret's view the game keeps the turret's own choice, T picking among what that
+  view sees) a beam object every other frame while held.  Measured alone in the tail turret: the pod behind targeted
+  with T and Enter held, the 40-unit pod aboard within 2 s, 200 of the pool's 33,280 taken by the pull.
+  So in a crew the turret's gunner works it.  Enter is the crew's power key, so the crew's tractor key is **B** (or
+  a stick's launcher button), held in the turret's view with a pod targeted (T).  The gunner's game tells it in its
+  `PrivTurret` (`tractor`, and `tractor_id`: the pod's id in the pilot's game, its copy here being the target), and
+  the pilot's game runs seg120:03E5 for it each frame it is held (`priv_tractor_station`): the weapons' seat that
+  turret's and the target that pod for the call, both put back after.  The beam is the game's own on the real ship
+  and the real pod: the pod is drawn in where the pilot's game has it, its cargo goes into the pilot's hold by the
+  game's own capture (the hold's size, the pilot's to keep at the landing), and the pull is paid from the pilot's
+  energy.  The gunner's own game never pulls or claims a pod of the pilot's (its copies are pictures).  A pod of the
+  pilot's gone from its scene is told to the crew (`PrivPodTaken` with `units`, `hold`, `room`): their copy is put
+  away at once, and "Cargo aboard: 40 units into the hold (40 of 50)" shows on their screens.  B where it cannot work
+  says why ("The tractor beam is the pilot's on this ship", "... is in the other turret", "Target a cargo pod (T)").
+  Measured (`scripts/privtests/crew.sh` with `HOSTX`: X, `!privaim=150:1:b` -- the pod put behind -- and
+  `GUESTX`: `!privtargetpod`, `+b`): "turret 1's tractor beam on our cargo pod", the pilot's pool 33,280 -> 33,080,
+  "our cargo pod is gone (turret 1's beam on it): 40 units aboard (the hold 40 of 50)", the gunner's notice; the
+  pilot's own target left as it was.  In two browser pages (`scripts/web-priv-crew.sh`: the lobby's Ships menu set to
+  "one ship, crewed", the guest's B pressed on the page): "turret 1's tractor beam on our cargo pod", 10 units aboard
+  the pilot's hold, "Cargo aboard: 10 units into the hold (10 of 50)" on the gunner's screen, then the landing as
+  before -- CREW OK.  (The pod drifts off at some 40 m/s after X; the beam reaches some 350 m, the launcher's +0xB.)
+- *The ship's energy, one pool* (the same request).  The game's turret guns draw on the ship's one pool, as its forward
+  guns do.  Before, a gunner's volley was free in the pilot's game, and the gunner's copy had a pool of its own.  Now the
+  pilot's game takes each shown volley's energy from its pool, at the game's rate (each gun's +0x33 x 256), never below 0.
+  The call itself stays free, so the bolts always show.  The pilot's `PrivState` carries the pool (`energy`), and
+  the gunner's copy is set to it as each state arrives, so the gunner fires from what the ship has.  Measured: the
+  gunner's Space held 5 s, the pilot's pool 33,280 -> 28,172 -> 24,038 -> ..., the gunner's copy showing the same
+  values as each report came.
+Put to the user, not built: the missiles (select, lock and launch from the second seat), the targeting (T and L for
+the pilot).
+
+**Open:** the dealer's gun mounting by a rig (the hardpoint's click); the gunner's picture between the pilot's reports
+(the attitude is not carried on: fine at 28 reports a second on one machine, to be looked at over a real link); the
+gunner's copy of the pool is the pilot's as last told, a link's delay behind (a volley of the gunner's not yet paid
+there is given back by the next report: over a slow link a few more shots than the pool allows, the pilot's pool
+stopping at 0); the landing fee (50) of a gunner's bounce; Righteous Fire
+flown as a crew (the same program: not yet run).
+
+## 34. Slow frames: the per-frame probe, and what makes a fight's frames slow (2026-11-25)
+
+The user: in multiplayer in Chrome from the Oxford save, "usually pegged at 29.8 fps but sometimes it drops down to
+17 fps. On some of these the time is spent in JEMM, but other times is unclear ... can you log traces for any frame
+longer than 47 ms"; then "I'm less concerned about the frame of ship appearances for the first time than the more
+steady state fights that can last minutes and still have min frames".
+
+**The probe.** `WCPRIVSLOW=<ms>` (on the page `?env.WCPRIVSLOW=47`) measures every flight frame, from one controls
+entry (seg088:0B2E) to the next: wall and emulated time, the guest's instructions (its CS:IP sampled at every
+periodic call, one per 1000 instructions), the host's time by the main loop's parts (`include/wc_fprof.h`: the core,
+callbacks, timed events with the 640 x 400 retrace and the present, the ms ticks, the yields to the browser, the idle
+sleeps, the frame hook itself), the software interrupts by number, AH and caller (the first call's stack and BP chain),
+the DOS seeks and reads, DOSBox's TLB clears and refills.  A row a frame goes to `WCNET_DUMP_DIR/fprof.csv`; a frame
+longer than the threshold on the wall clock is logged in three or four lines ("slow frame N ... host: core ...", its
+interrupts, its reads, its code by segment).  `WCPRIVSLOW_HOOKS=1` also counts the core hooks by place and the TLB
+clears by the guest's CS:IP (logged every 500 frames), `=2` times every hook call.
+
+Measuring is not free in a browser: a clock read from wasm is about a microsecond, and the core leaves for the
+layer's periodic call every 1000 instructions, so the main loop's slices (some thousands a frame) are timed one in 16
+and counted 16 times; timing every slice took 3.5 ms a frame, timing every hook call 5 ms more.  Chrome's tracing makes
+a third of the main thread "(program)", and starting or stopping its profiler holds a timer back 80 ms.
+
+**The page's log.**  `log()` (web/wc.js) rewrote the whole text of `#log` (up to 200,000 characters, wrapped) for every
+line and read the layout back for its scroll: about 15 ms a line, more with several, so every line the layer logged in
+flight ("a hit", the nav points, comms) was a missed frame.  Lines now go to the page at most four times a second, each
+batch a block of its own (only the new block laid out); "Copy log" takes what is pending first.
+
+**What was measured** (headless Chrome on the dev machine, two pilots in a loose room at Oxford, five pirates spawned,
+the two turning toward each other and firing for 60 s): 28 to 29 frames in every wall second, about 11 ms of a frame
+to spare; with Chrome's CPU slowed down twice, 16 frames a second at the median and nearly every frame late on the
+host (the guest's work fits its 35 emulated ms; the browser cannot run it in 35 real ones).  So a slower computer's
+low frames are the frames with the most guest work.  What makes that work vary from frame to frame (share of the
+variance of the instructions a frame): seg198, the magnified ship's columns (the loops round the column fills: 24% for
+the host, 59% for the guest with the other pilot close and large), seg039 (collision tests and the AI's vector maths,
+8-16%), JEMM (5-10%, some 44,000 instructions in every frame), seg000 (3-7%).
+
+**JEMM's maps.**  seg145:05B3 turns an EMS address into a far pointer through a window of six of the large frame's
+pages (physical pages 12h-17h, slot = logical page mod (7 - pages wanted)); when a slot's page changes it maps all
+24 entries of its table at DS:68A4 at once (INT 67h AX=5000h CX=18h).  JEMM's map routine (live 0018:5C4C, JEMM.OVL
+offset 394Dh: live = file + 22FFh) writes four page-table entries a pair, about 45 instructions, then reloads CR3: some
+1,100 instructions a call, 70 or more calls a frame, 98% of JEMM's time in a fight.  JEMM's real-mode part (01A2)
+also switches to protected mode through DOSBox's VCPI (INT 67h DE0Ch) some 60 times a frame: with CR3 and CR0 that is
+some 420 clears of DOSBox's TLB and 2,300 pages looked up again a frame, but only 1 to 1.5% of the browser's time.
+
+**First appearances.**  The first ship or weapon of a type in a flight is read from PRIV.TRE (`TYPES\TALNWIMP.IFF`,
+`APPEARNC\GLADIUS.IFF`, `HEATSEEK.IFF` ...) and parsed through the EMS window: 1,300 to 3,000 maps, 100 to 190 ms in
+one frame.
+
+## 35. JEMM's map made natively (2026-11-26)
+
+The routine of section 34 (live 0018:5C4C, JEMM.OVL 394Dh, FNV-1a 138440BF over its 112h bytes) is a twin now
+(src/cpu/wcnet_priv_native.cpp, `jemm_*`): entered at its loop's top (5C83, `dec word [bp+0Ah]`), it does the pairs
+in JEMM's order -- the pair's words from the caller's array through FS, the handle's record at EBX (+2 its pages,
++0Ch its entries), DS:0DAh and DS:0EEh (or 280h in the large frame), four entries copied (or 000A0007h four times for
+a page unmapped) -- every read and write as JEMM's own, one after the other (a page-table write can change what a
+later read finds, as in JEMM's own run), and leaves at 5D44 (`mov eax,cr3`: JEMM reloads CR3 and returns itself) with
+JEMM's EAX, ECX, ESI, EDI and the flags of its last `dec` (the CF kept from the last `add`).  Every place a pair reads
+or writes is tried before the pair is begun; a place that would fault, or a pair for JEMM's error path (a physical
+page out of range: 8Bh; a logical page past the handle's: 8Ah), goes back to JEMM's own code at the loop's top with
+nothing of that pair done.  The user: "we need some way to validate it and make sure we didn't cause other bugs.
+JEMM is notoriously complex".
+
+`WCPRIVJEMM`: unset or 1 the twin, 0 JEMM's own code, `check` JEMM's own code with the twin's result worked out at
+the top (its writes kept aside, read back from there) and compared at 5D44: every byte written, EAX ECX ESI EDI and
+the six condition flags; a count of the paths taken (pairs mapped and unmapped, the large frame or the 64 KB one).
+Measured (natively, `check`): the Oxford fight in a room of two (40,000 maps a machine), the jump test (three pilots,
+shops, a jump drive bought, Troy and Pyrenees, 95,000), the load test (four pilots, eight pirates, missiles, 75,000),
+the crew test (a turret's launch and landing, 40,000) and Righteous Fire's crew (55,000): no map differed, none was
+left to JEMM; 26,000 pairs unmapped among them (all at the start), every one in the large frame (the 64 KB frame's
+and the "how" flag's paths were never taken: the twin does them as JEMM's code says, unchecked in a game).  With the
+twin the same runs end the same way (no error, no death, the program never restarted, the same jumps).
+
+Two runs of one script cannot be compared byte for byte: two runs with JEMM's own code already differ at the first
+flight frame (DOSBox sets the BIOS clock from the host's), and a twin takes fewer emulated cycles, so everything
+after it happens earlier.  JEMM's instructions in the solo Oxford fight: 33,700 a frame on average (546,000 at most)
+with its own code, 9,200 (57,000) with the twin -- its entry and VCPI trips are left.
+
+## 36. The twins' copies and fills written a page at a time (2026-11-26)
+
+The browser's profile of a two-pilot fight (section 34) had a fifth of its busy time in the core hooks, half of it
+in their own code: the twins' results applied a byte at a time.  A copy's or a fill's bytes are kept as (place,
+value) pairs and were each written through `mem_writeb_checked`: some 117 KB a frame in a fight, seg181:000A clearing
+the view (13 calls, 79 KB) and seg205:0002 showing the cockpit's window (37 KB).  Now a run of consecutive places in
+one 4 KB page has its first byte written as before (the TLB filled as that write fills it, the page's dirty bit set
+as it sets it) and, where the TLB then writes that page directly (memory), the rest of the run is copied at once --
+what each byte's write would have done; a page with a handler (the VGA's: two thirds of the bytes are memory, a third
+the VGA's) still gets every byte through its handler.  `WCPRIVTWINS_VERIFY=1` reads every run back through DOSBox's
+own reads: 160 million bytes in a solo fight at Oxford, none differed; the crew test as before.
+
+## 37. Open rooms: pilots come and go, up to 32 (2026-11-27)
+
+The user's brief (2026-11-27):
+
+> Privateer is a hit but right now the player list is too fixed. Since the multiplayer is decoupled we need people to
+> be able to join a room code after it launches and leave, etc. This means we might have a large number of players
+> (eg maybe even up to 32 or whatever lobbylink supports) come and go and able to use the loose multiplayer to deal
+> with being in a similar system etc. For now we can assume that no more than 8 players will coordinate to be in the
+> single nav at once, if that's a necessary requirement. But ideally it's just come and go--you know the room code
+> then you can join in...later you can leave and come back--and it's all free play and the room limit is very high.
+> This should be the default room limit (32). Of course players can reduce it to 1 (single player) or 2 or 3 or 4 if
+> they need to ensure no one crowds in, but generally best is to just check that private button, so the default
+> should be this kind of loose multiplayer where people come and go at will. Hopefully the ones that go time out
+> eventually to leave room for others...but clearly they won't be saying "I'm at nav 3" if they've timed out--so it
+> shouldn't affect scalability as long as we don't have universal sync points.
+
+**What was fixed about the old room.**  The session was a star (section 7): the host (seat 0) the only link of every
+guest, relaying every message to every other guest, deciding the nav points' owners, and its departure closed the
+room for everybody ("(the host) is gone: the room is closed").  Seats were 8 at most (`kMaxSeats`, the page's
+`maxSeats`), a guest's Fly waited for the host's, and the page made rooms whose seats only their own tab could take
+back (`token-only`): a closed tab held its seat until the room died.
+
+**An open room** (`wcnet_priv_session.cpp`, `PrivNet::mesh`; every lobby room but a crew's -- a crew's and TCP are the
+star as before).  lobbylink already links every pair of a room's browsers (each client offers to every higher seat,
+the browser's TypeScript client and the native Rust one alike), so:
+
+- A pilot's seat is its room seat (`LobbyHub::self_id`, the stream's `room_seat`), up to 32 (`kMaxSeats`: the masks
+  of seats are 32 bits).
+- Every pilot links with every other: a link opened to each seat whose channel is up (`link_mesh`, every 250 ms,
+  `peer_up` first so nothing waits), and one taken from the listener for each that speaks first; each side says its
+  hello once on its link (`send_hello`: callsign, face, friendly fire, `mesh`, and `player` = the seat it is said to,
+  which an older page's guest takes as its own).  A hello is answered with our presence and the owners' table.
+- Nobody relays.  Presence and chat go to everybody (a few lines a minute each); a pilot's ship (15 a second), the
+  ships it runs (10 a second) and its gunfire's copies go only to the pilots in its system within 60 km by their
+  presence or their latest report (`wants_our_space`): the traffic is the pilots near each other's, not the room's.
+- What the host decided, the lowest seat present decides (`decider_seat`, `deciding`): the nav points' owners
+  (section 9).  A newcomer of a lower seat takes over once it has heard the table (who had each point this round),
+  which every pilot sends it with the hello's answer, or after 4 s with nobody's.  The friendly fire rule is the
+  lowest seat's heard (`ffSeat`).  The decisions are the only thing any one machine does for the room, and nobody
+  waits for them: a wing's spawn with no word yet is decided by the same rule on the spot (section 9).
+- A pilot leaving (its link closed: its page closed, crashed, or gone) is said in the log, its ship given back at the
+  next frame (`Puppet::release`: its seat may be another's next), its encounter ships go stale as before; the room
+  goes on, whoever left -- its maker too.  A pilot whose reports name another ship than ours of it (bought at a base,
+  or another pilot in the seat) is made again (`Puppet::made`).
+- A hub's answer (a hello from seat 0 with `player` and no `mesh`: a crew's room, or a host on an older page) makes us
+  its guest as before (`become_hubs_guest`).
+
+**The page** (`web/wc.js`, the registry's `openRooms: true, maxSeats: 32` for Privateer and Righteous Fire):
+
+- The Players box starts at 32 for Privateer (no "beta" tag; a phone still starts at 1; a number the pilot typed is
+  kept whatever the game), down to 1 (alone, as before) or anything between.  Private keeps the room out of the lobby.
+- Nobody waits for anybody to fly (`guestWaits` is off in an open room); the host's Fly still starts the pages in the
+  room that have not started (as before).
+- An open room is made with `allowReplacement`, `token-or-claim-after-timeout`, `claimAfterMs` 120,000: a page says a
+  line every 25 s (`roomBeat`, in flight too), so a seat silent two minutes is a pilot gone without leaving (a tab
+  that crashed, a computer asleep), and a newcomer to a full room takes such a seat (`connectRoom`: claims four at a
+  time).  A page closing (or reloading, or going elsewhere) in an open room leaves it (`pagehide`: the seat back at
+  once, the others' links closed at once).
+- A page coming into a room with pilots in it did not make it: its Ships choice is the room's ("own" until the
+  maker's hello says "crew"), the box greyed even in seat 1 (a newcomer in the maker's seat).  Leaving gives the
+  browser's own choice back.
+- The roster of a big room lists who is in it and "N seats free", not every empty seat.
+
+**Limits kept.**  At one nav point the game's near heap is the limit (section 15): the memory governor makes puppets
+only while there is room and gives back the farthest first, and the co-op extras stop at +3 (6 pilots and more): the
+user's "no more than 8 at a nav" is what was measured.  Every browser of a room holds a link to every other (31 in a
+full room; STUN first, TURN only after a failure).
+
+**Tests.**  `scripts/privtests/openroom.sh` (native, a build with lobbylink: configure's default, `build-lobby`): HOST
+and GUEST1 fly, GUEST2 comes while they fly, HOST is killed (a crashed tab), HOST comes back as BACK2; checked: the
+late comer sees both, GUEST1 hears HOST leave and decides, BACK2 and GUEST1 see each other ("OPEN ROOM OK").
+`scripts/web-priv-open.sh` (three browser pages): ALPHA hosts with the page's 32, BRAVO comes while ALPHA flies, ALPHA's
+page closed, CHARLIE comes in ALPHA's seat; pictures of both screens at each stage ("OPEN OK").  `web-priv.sh ROOM=1`
+(the gate's): a native pilot's open room of 32 and the page in it.
+
+## 38. The others' guns as they are: their own guns, at their own rate (2026-11-27)
+
+The user (2026-11-27): "when a player flies around a tarsus say with a laser and a tachyon or twin lasers, the other
+players see 2 mass drivers firing at rapid speed. I suspect the bolt type is not being sent with the fire command".
+
+**Measured** (`!privguns=all`, a new aid: every ship's guns in the scene with their bytes): a new pilot's own Tarsus
+(PLAYTYPE) has one LASER at mount 2; the others' copy of it -- made as the stock TARSTYPE (section 8) -- two MASS at
+mounts 2 and 3, and a copied shot fires the copy's own guns (section 18).  And the rate: the shot was told from the
+entry of the game's gun routine (seg120:0004), which runs every frame the fire bit is held, a gun ready or not; a
+pilot holding Space sent one every 120 ms, each a volley on the copy -- a pilot whose guns were all off (a new
+pilot's are until G) fired nothing while its copy fired 8 volleys a second.
+
+**A gun** (0x3C bytes in the far heap, the weapons record's list at +0xE): +0 its bolt's speed (int32, world units:
+a laser's 1,400 m/s), +4 870 in every gun, +8 its name, +0x11 its bolt's appearance ("Lasr"), +0x16 its bolt's type
+("LASRTYPE"), +0x1F the gun's type (GUNS.IFF's id: 3 mass, 5 laser), +0x20 group, +0x21 mount, +0x22 station, +0x25
+refire in ms, +0x29 damage, +0x2B refire delay, +0x2F the time since its shot, +0x33 a shot's energy, +0x35 on.
+Nothing in it points anywhere: a gun fires a bolt of the type its name says.
+
+**Now:** a pilot's game sends its guns (`PrivGuns`: each gun's first 0x36 bytes, the time since its shot zeroed) when
+they change and every 5 s while a pilot is near (`wants_our_space`); the others give their copy of its ship those
+guns at the frame (`priv_ship_set_guns`): the pilot's forward guns (station 0) onto the copy's forward guns in order,
+everything but the copy's mount (its own type's hardpoints) and the time since its shot; a copy's stock gun beyond the
+pilot's count goes to station 3, which no seat fires from; the guns switched on in group 0 (all of them when the
+pilot's say none), and the copy fires group 0.  A turret's guns are left as they are.  And a shot is told only when a
+gun of the ship fires now (switched on, of the station the ship is fired from, its refire done) -- for every ship, so
+the pirates' copies fire at their own rate too.  Measured: the copy fires the pilot's LASER (its red streak, one
+mount) at the laser's rate, 15 copies in the time the old build fired 36; the pilot's own scene 11 bolts in flight,
+the copy's 10.  Open: a pilot with more forward guns than its ship's stock type shows only as many.
+
+## 39. The others' afterburners lit (2026-11-27)
+
+The user (2026-11-27): "the ability to see other players afterburner engines. Right now they never shine even when
+players hit tab and buy the afterburners. The graphics are always zero".
+
+**Found** (`!privshipdump`, a new aid: the player's ship object, each far object it points at, its controller and the
+controller's control record, logged at the frame; OXFORD01.SAV's Centurion has an afterburner): with Tab held and let
+go twice, the only byte of all of them that follows Tab is the control record's +0x1E bit 0 (the byte whose bit 2 is
+the guns' fire, bit 1 the launcher, bits 3-6 the gun groups: section 18) -- the energy object's level aside, which the
+burn drains.  A copy's AI is held (section 8): nothing ever sets the bit on it, and its engines never shone.
+
+**Now:** `PrivState.afterburner` carries the pilot's bit (15 a second while near, `priv_ship_afterburner`), and the
+copy's record gets it every frame (`priv_ship_set_afterburner`), out when the reports stop for a second; the copies'
+own writes of that byte (a shot's fire bits) keep bit 0.  Measured, GUEST facing HOST's Centurion 640-850 m away while
+HOST burns: its four engines glow blue on GUEST's screen, dark before the change and dark again once Tab is let go.
+
+## 40. A computer asleep in an open room: the decider's handoff, the way back, and a move told at once (2026-11-27)
+
+The user (2026-11-27), on section 37's open rooms:
+
+> For the 2 minute: when they regain connectivity are they going to rejoin without returning to the menu.  Thats the
+> ideal experience.  So they can sleep the laptop and then wake it and continue playing.  The 15s where I am has to
+> also change if a player moves a bunch eg for pressing a.  Often there will be a group and someone autos in and
+> spawns a bunch.  What happens during the low player handoff during that two minute disconnect dance if it's lowest
+> player.  It's effectively single player until new just elected?  Then another 15 to establish who runs each nav?
+> That seems ok but it must be robust.  Ensure the flames work at high Rez too at 640 crosshairs
+
+**What it did before.**  A laptop put to sleep stops answering; its links fail at the others some 30 s later (ICE's
+consent checks), its page's lobby connection is lost.  While a game ran, the page never made that connection again
+(only a page in the room's menu did: section 37's `resumeRoom`), so the woken laptop flew alone until its pilot went
+back to the menu.  If it was the lowest seat, the others went on taking it for the decider until its link failed:
+no table for those 30 s, and a nav point it ran stayed its, so a pilot arriving there had its wing refused for a game
+that would not make it.  The 2 minutes were never part of it: they are only how long a full room's seat is kept for
+a pilot gone silent (`OPEN_CLAIM_MS`) before a newcomer may take it.
+
+**A move told at once.**  A presence went out on A (with the place before the autopilot flies), a jump, a launch, a
+landing, a nav point's sphere entered or left, and every 15 s.  Now also whenever we are more than 5 km
+(`kMovedMetres`) from where our last presence said, at most once a second (`WHY_MOVED`, sent as a period's presence:
+nothing for the others' comm lines): the autopilot's drop, an afterburner's run.  The pilots where a pilot arrives
+hear of it within a second and send it their ships at once (`wants_our_space`); the nav point's owner is decided on
+the spot as before (section 9: who is there by presences and the latest reports).
+
+**The decider's handoff.**  The decider says its table every 3 s (`kOwnersEveryMs`).  One silent 8 s (`kQuietMs`)
+since it became the decider or since its last table is passed over (`Peer::quiet`) until it speaks again: the next
+seat decides from the copy of the table it holds (every pilot holds the decider's), so nobody plays alone in the
+meantime -- each game runs its own ships and shows the others' as before; only the sleeper's ships go (20 s without
+word, then its link's failure).  A table is taken only from the decider as we have it or a lower seat (no longer
+anybody's: a seat passed over at one machine must not undo the next one's).  A pilot heard nothing from for 25 s
+(`kSilentMs`; a presence comes every 15 s whatever it does) runs no nav point (`responsive`): its nav points go to the
+pilots there at the next decision, a mission's nav point is no longer kept for it, and a wing call ignores a table
+whose owner is silent (decided by the rule on the spot instead).  Measured (`scripts/privtests/sleep.sh`, the lowest
+of three stopped 60 s): both others pass it over 8 s on, pilot 2 decides, pilot 3 takes pilot 2's word, the two see
+each other throughout; the sleeper's encounter ships go from their screens 20 s on, its link fails a little later.
+
+**The way back.**  The game knows it was away when the wall clock jumps more than 5 s between two of its polls
+(`kAwayMs`; the emulated clock stood still): it says where it is at once and, before deciding again, listens for the
+room's table (`listening`, up to 4 s) -- the others went on without it.  So does a pilot whose first link comes after
+being alone (come in, or all its links made again).  The table it listens for is the one sent by the decider or by a
+pilot that decided until a moment ago (`PrivOwners.decider`; the others' copies may be older): every pilot answers a
+hello with the table, the decider even with an empty one.
+
+The page (`web/wc.js`) of an open room joins the room again while its game flies (`rejoinsFlying`): when its
+connection is lost or ended (but not superseded: another tab with our seat), and when it comes back from a sleep -- a
+worker's clock ticks every 2 s, and a tick 10 s late (`WOKE_GAP_MS`) means the page was asleep or frozen, its links
+most likely gone.  `resumeRoom` closes the old connection without the leave (`close()` says one, which would free the
+seat), joins with the seat's token -- the same seat; if a newcomer to a full room took it (2 minutes of silence), the
+lowest free one; a full room is tried again every 20 s while the game flies on alone -- and the game's transport
+(`src/wclobby_web.js` `follow`, every 500 ms) takes the page's new connection: every link of the old one gone (a new
+generation each: the game's streams close), its seat the new one's.  The others hear `player-rejoined` and make their
+links to it again; the game makes its own as they come up (`link_mesh`), says its hello, listens, and decides again
+if it is the lowest seat.  A game that finds itself in another seat (`LobbyHub::self_id` is now asked each time)
+closes its links, takes the seat (the ship it showed for that seat's pilot before it given back) and goes on.  Never
+the menu: the game runs on throughout.  The transport waits 15 s for the page's new connection after its old one
+ended (`lobbyRejoins`), and only an open room's; other games are as before.
+
+**The flames at 640 x 400.**  Section 39's afterburner, looked at with the hi-res picture on (WCPRIVHIRES=1, and
+"space" -- the sprites alone): GUEST facing HOST's Centurion 640-650 m off, HOST on afterburner: its four engines glow
+blue at every level, the reticle drawn fine at level 2, as at 320 x 200 (the copy's control record is the game's; the
+hi-res picture draws what the game draws).
+
+**Tests.**  `scripts/privtests/sleep.sh` (native, a build with lobbylink): three pilots, the lowest stopped 60 s
+(SIGSTOP: a computer asleep), a pilot put 30 km off nav 0 (`!privgonav=0:30000`: in no sphere); checked: the move
+told at once and heard, both others pass the sleeper over, the next decides, the two see each other, the sleeper
+knows it was away and decides again once it has the room's table ("SLEEP OK").  A native machine has no page: its
+links come back by lobbylink's own rebuild.  `scripts/web-priv-sleep.sh` (two browsers): ALPHA's Chrome stopped whole
+for 60 s (every process of it); BRAVO passes ALPHA over and decides, ALPHA's ship goes from its space; ALPHA's page
+wakes, joins again in the same seat while its game flies, the links come back, each sees the other's ship, ALPHA
+decides again; pictures of both screens before, during and after ("SLEEP OK").
+
+## 41. An open room told to the lobby's late comers by its lowest seat present (2026-11-27)
+
+The user (2026-11-27): "the lowest player/ host if connected keeps answering open privateer games if it's public so
+people loading the page late after game start still see PRV-1212 open messages in the associated main lobby chat".
+
+**Before.**  A room is offered in the public lobby's chat (`hall.js`, WC-LOBBY) by its maker's line ("PRV-1212 ..., 31
+seats free": Fly says it when the room is public with a seat free); a pilot coming into the lobby later is shown each
+pilot's last line only while it is younger than 15 minutes (`REPLAY_AGE_MS`), and only from pilots still there.  So
+15 minutes into a flight, or once the maker had left (an open room goes on without it), a page loaded late saw no
+sign of the room in the chat (only "Join open game" found it).
+
+**Now.**  A newcomer's link to a page in the lobby gets that page's standing offer (`opts.standingOffer`, sent as a
+line said just now) before its last line: an open room's (`comeAndGo`), public, with a seat free, from the lowest seat
+present in the room (the server's roster: occupied and connected) -- the maker until it leaves or its computer sleeps,
+then the next.  One page of the room says it (a newcomer takes one replayed line a minute from a seat: the others'
+pages would each add one), and only to the newcomer: nobody already in the lobby hears it again.  A page a link to the
+room brought is not in the lobby (`hall.auto`: that pilot has somebody to fly with); when it is the one to answer it
+goes in (the page's 2 s clock), unless its pilot left the lobby.
+
+**Private stays private.**  A page knew a room was private only from seat 1's hello (lobby seat 0, `hostPrivate`); in
+an open room the maker may be gone and a newcomer in its seat says its own box.  The maker's choice is now carried in
+every page's hello with the time it was set (`roomPrivate`, `privAt`; the latest kept), so every page of the room keeps
+it whoever leaves, and neither "Join open game" (`openRoom`) nor the standing offer gives a private room away.
+
+**Test.**  `scripts/web-priv-open.sh`: after ALPHA's page is closed, BRAVO (its page brought by the room's link) goes
+into the lobby; CHARLIE, a visitor loaded then, is shown BRAVO's line with the room's code and its free seats in the
+lobby's chat, clicks the code and is in the room.
+
+**The relay's ports** (asked the same day: "How do we up the server 100 port limit").  lobbylink's TURN server is
+coturn with `min-port=49160`, `max-port=49260` (`deploy/turnserver.conf.template`; its setup scripts open that range):
+101 relay ports, one per relayed side of a link.  Raised on the server by editing `/etc/turnserver.conf` (49152-65535,
+coturn's own default), opening that UDP range in ufw and the provider's firewall, and `systemctl restart coturn`.
+
+## 42. Added ships: the Stiletto (2026-11-27, branch `stiletto`)
+
+The user: "I want it so you can purchase the stiletto in privateer after talking to admiral terrell after winning the
+original campaign ... To do this we would need a new cockpit. It would look like a very cramped version of the
+centurion cockpit with 2 VDUs instead of one, very much like the epee. I have the sample cockpit in ~/stiletto_cp but
+it was made by hand and the style doesn't much match. That' show I want the dials to be...can you manufature at
+runtime the actual cockpit from the centurion and orion pieces. It needs to be able to coexist with other players ...
+Lets start by just making it flyable and hack a version of the oxford savegame ... The stiletto should have 2
+configurable weapons. engine up to level 2 shield up to level 1 or 2. Cargo space should be about 10 or 20 or 30 ...
+no turret obviuosly. Think extensibly since we may want a place to insert the demon as well ... Make sure to have this
+on a branch in case it causes instability or people don't like it".
+
+**Done in this step:** a saved game's pilot flies a Stiletto, alone or in a room; its cockpit is made at run time.
+Nothing is merged or deployed.
+
+Code: `src/cpu/wcnet_priv_ships.cpp` (the table `kShips`, the TRE, the hooks), `src/cpu/wcnet_priv_cockpit.cpp` and
+`wcnet_priv_stiletto.h` (the cockpit), `scripts/privships/` (`privart.py` the art formats, `stilcock.py` the cockpit's
+recipe, `stilsave.py` the saved game).  `WCPRIVSHIPS=0` runs the game's files as they are.
+
+**An added ship is flown on one of the game's four hulls.**  The game knows hulls 0-3 (ds:655E) and answers by that
+number in its own code in some twenty places (switches of four cases: the hold's size, the dealer's screens, the
+sale).  A fifth number would be read as none of them.  So the Stiletto is hull 2, the Centurion's, and what makes it
+a Stiletto is what the game reads by name:
+
+| what | where the game takes it from | what the layer does |
+|---|---|---|
+| the ship in space, its gun mounts, speed, turning, afterburner | the appearance: `APPEARNC\STILETTO.IFF`, and by its SKEL number a record of `APPEARNC\SKELETON.IFF` (FORM GUNS / LNCH: a POSG per mount; FORM GUID SHIP: 500 kps, 1,400 on the afterburner) | nothing: the game's own data, as its Stilettos fly |
+| which appearance and cockpit | `OPTIONS\APPRCOCK.IFF`, a row per HULL (appearance, cockpit: "FIGHTER", "FIGHTCK"), sought by the flight's set-up (ovr262:07AF) through the IFF reader's table seek seg214:03DF | a row per added ship after the four; the seek that returns to ovr262:0941 is given that row |
+| the cockpit | `COCKPITS\<name>.IFF` and `.PAK` | new files STILCK.IFF / .PAK, made from the game's (below) |
+| the weapons display's picture of the ship | the appearance's FORM MFDS chunk WEAP: only the four player ships have one, and a second VDU shows the display at once (without it the game's error 150E) | made from the Stiletto's own target-display drawing (TARG's first four parts as one shape, nose up, in the colour the Centurion's picture uses most) |
+| the guns' marks on that display | SKELETON.IFF's POSG, its last two words | the Stiletto's two moved from +-20 to +-16 (the user: "pulled together too so they touch the stiletto wings") |
+| the ship in the landing and takeoff scenes | `MIDGAMES\SHIP2CHR.IFF` (appearance -> a number; not found is the game's error 61F3) | a row: STILETTO -> 2, the Centurion's pictures for now |
+| the hold's size | the game's code by the hull: ovr269:0AA5, 0B40, 0B89 set it, 173B writes it to the ship's file, 0BD2 tells the expansion from a file's size (the Centurion's 50 or 75, else its error 7024) | hooked by their code's bytes (they are in an overlay: no fixed segment): 20, and 30 with the expansion |
+| what the dealers sell | `OPTIONS\LIMITS.IFF`: per hull the item numbers NOT sold | the Stiletto's owner reads a list with the tail turret, shield generator 3 and engine upgrade 3 added |
+
+The user asked whether the game agrees with "2/2 Eng and shield": it does.  `TYPES\STILTYPE.IFF` carries the
+generators of engine upgrade 2 (LIMITS.IFF's FORM ENGN: two of generator 1, one each of 3, 4, 5) and shield 0x60, 200 a
+side, which is shield generator 2's strength (0x5B).  Measured at Achilles' Repair and Upgrade: a Stiletto's owner is
+offered Engine Upgrade 1-2 and Shield Generator 1-2 and no turret; a Centurion's list is as before.
+
+**The game's files are added to as it reads them, not on disk.**  The game finds a file by a binary search of
+PRIV.TRE's directory ON DISK at every open (measured: a seek to entry 416, 208, ...), the count read from the file's
+head each time, and the directory has room for 339 more entries before the first file's data (the head's second word:
+86,688).  So DOS's read and seek of the TRE's handle are answered by the layer (`priv_tre_read`, `priv_tre_seek`, from
+src/dos/dos_files.cpp): the directory with the added names in their sorted places, a replaced file's entry pointed
+past the real end, and the bytes there.  Nothing of the game's memory is touched and RF.TRE is treated alike.  One
+trap: the program's file buffer keeps what it read of the directory (a 65,472-byte read covers it all), so the
+directory cannot change while the game runs -- a file that differs for a ship's owner (LIMITS.IFF) has ONE entry and
+two contents of one length, chosen at the read.
+
+**Whose ship it is** rides in the saved game: a saved game's first record begins with the hull as a word, the game
+writes the high byte 0 (ovr262:0000) and reads only the low one (ovr262:0040); that byte is the added ship's id (1).
+Read at stub262:01CE, written at ovr262:003D.  A game without this layer loads such a saved game as a Centurion with
+two guns.  It is forgotten when the hull byte changes (the game writes it at a load and at the dealer's sale only).
+`scripts/privships/stilsave.py <Centurion's.SAV> <out.SAV>` makes one: two guns on mounts 2 and 3 (the Stiletto's
+only gun mounts: any other is the game's error 6482, a launcher's 6484), a launcher on mount 0, no turret, engine
+upgrade 2, shield generator 2, the hold 20.  `WCPRIVSHIP=stiletto` (a rig's) makes any Centurion a Stiletto.
+
+**The cockpit** (the user's rulings as they came, all on the first day): "cramped", two VDUs, the dials where the
+sample has them; "The hoop might need to be stretched a bit taller to match the example file"; "shove the cockpit
+down to obscure the keyboards to give us the better visibility", then "shift it up just a little bit actually. But
+only 1/2 as much as you moved it down. Otherwise it looks a bit \" close\""; "The gray box around the speed readouts
+looks a bit weird. Maybe let those readouts be floating directly against the background"; "The center needs a place
+to put your legs. Before it had the dark regions"; "flip the console upside down exactly from what's there right
+now.  After crop".  As it stands:
+- the Centurion's hoop, every column slid down (24 rows in the middle, up to 26 more at the sides: its band keeps its
+  thickness and its ends come down onto the VDUs' outer corners), the box under its top blank;
+- the Centurion's VDU frame twice (four columns between its buttons left out: a screen of 74 x 64), their outer rims
+  off the screen's sides;
+- between them the same frame once more, made 142 wide (corners as they are, sides repeated), as a housing of three
+  bays with a rib of its rim between: the fuel and energy bars upright (the Orion's fuel gauge, the Tarsus's energy
+  gauge), the scope (48 x 36, the Tarsus's size), the shields (the Centurion's);
+- over the housing, on the glass: the autopilot's light and the set and true speeds as the Centurion shows them;
+- under it black, where the legs go, with the top of the Orion's console upside down between;
+- the side and rear views are the Centurion's.
+None of the game's art is in the repository or the emulator: `stilcock.py` holds the recipe -- a list of cuts
+(which rectangle of which cockpit's forward view goes where: copied, put, a fill in a source pixel's colour, cleared)
+and the instruments' places -- draws it from a PRIV.TRE for looking at (`stilcock.py <PRIV.TRE> out.png`), and
+writes it as a table (`--header src/cpu/wcnet_priv_stiletto.h`); the emulator follows the table on the player's own
+files.  The two sides' files are compared byte for byte (`stilcock.py --files <TRE> <dir>`; `WCPRIVCKDUMP=<dir>`
+writes the emulator's): identical.  `WCPRIVCKDIR=<dir>` flies files from a directory (a recipe tried before it is
+built in).
+
+A cockpit file, as found (FORM COCK): a view (FRNT, RITE, BACK, LEFT; TUR1 and TUR2 a turret's) is SHAP, its picture,
+and TPLT, its template: the spans of every row where the picture has NO pixel -- there the flight's picture shows:
+space, and the instruments, which are drawn under the cockpit.  OFFS is the gunsight's rows above the screen's middle
+(without it the sight sits at 92).  FORM CMFD has a FORM AMFD per VDU (box, the view, number and letter: 0x1A 'l',
+0x1B 'r'); FORM CHUD the HUD (HINF a colour and a box per view; HSFT the speeds' texts, placed from the box's corner);
+FORM DIAL the instruments (RADR a box only: the scope is drawn to its size; SHLD a box, eight bars' places and their
+art; ENER and FUEL a FORM VIEW per view: box, the bar's direction and box, art; AUTO).  The PAK holds the damage
+sparks' pictures (CDMG's places).  A shape: four words of extents, then stretches of rows (a word of pixels * 2, + 1
+when packed; x; y; the pixels), packed as pieces of (count * 2 + 1, colour) or (count * 2, colours).
+
+**In a room.**  The state tells which added ship a pilot flies (`PrivState.added_ship`); `appearance` stays the
+hull's (FIGHTER), which is what a game without the added ships shows.  A game with them makes the pilot's ship as
+the game's own type of it (STILTYPE: with a Tarsus's type, the old fallback, the Stiletto's appearance was the game's
+error 6484).  Two Stilettos launched together from the saved game: each has the other on its target display,
+"Stiletto 712m", no error on either.
+
+**Tested** (native, the saved game at Oxford): launch, the takeoff scene, flight, 1,400 kps on the afterburner (the
+Stiletto's), both guns' bolts either side of the gunsight, the engines' flames from outside (the appearance's own),
+all four views, a landing at Oxford and the pad again, the hold 20 in the ship's file, both high-resolution levels
+(640 x 400 all, and space only), two in a room.
+
+**The sale** (the user, 2026-11-27: "He goes through his credits spiel and then I want an accept or reject where you
+can buy the Stiletto for 500,000 credits.  You can go back and get the same situation", and "get the buy script and
+story right clipping together Terrell and ship dealer words").
+
+- *The rooms' script.*  `OPTIONS\GAMEFLOW.IFF` holds, per base kind and room, every sprite's EFCT: pairs of a command
+  and a number, run by ovr281:11C3 (0x00 n plays conversation n of the file's own list -- FORM CONV, DATA: names of 8
+  bytes --, 0x29 the tune, 0x21 n "if the plot's mission is n", 0x06 / 0x07 / 0x09 / 0x0A a room flag set, cleared,
+  tested, 0x14 / 0x15 "if the last conversation was accepted / rejected", 0x1F else, 0x20 end, 0x1E n the dealer's
+  sale of hull n).  A sprite's REQU says when it is there (0x00 n: flag n clear; 0x01 n: set; 0x03 n: the plot is not
+  mission n).  Admiral Terrell's (Perry Naval Base, scene 0x20) plays "credint" and "credits" once the plot is at its
+  last entry (PLOTMSNS.IFF's 23, "FFFFFFFF"): the layer adds `1E 12` after it -- the sale of (ship 1) * 16 + (hull
+  2).  His office door (the concourse's region at 171-188, 110-125) opens with room flag 0x0B set, which his
+  congratulations set.
+- *The sale itself is the dealer's routine*, ovr286:0CC1(room, hull): "you fly one already" if the hull is owned;
+  the old ship's value (ovr286:0C4F: the hull's price) and its extras' against the price; the conversation
+  "buyfight" with its Accept / Reject -- or "toopoor", or "cargo" (ovr269:179F: what is aboard does not fit) -- and,
+  accepted, the hull byte, the extras sold, the credits, the new ship (stub273:0025).  For an added ship
+  (`priv_ships_hook`): the argument is made the hull; the four conversations' names in DGROUP (08F8, 0911, 0917,
+  091F) are written over with the ship's own until the routine ends ("buyshp1", "crgo1", "poorsh1", "samesh1");
+  the price is the table's; "the same" means the same SHIP, so a Centurion's owner is sold a Stiletto and a
+  Stiletto's owner a Centurion (an added ship's trade-in is its price, as the game values its own); the hold asked
+  about is the new ship's.  At the Accept the saved game's word becomes the ship's.  The new ship is as the game
+  makes any: no guns, no shields, no armour.
+- *The conversations* are made at run time (`wcnet_priv_convs.cpp`, the scripts in `wcnet_priv_convs.inc`).  A
+  conversation is `CONV\<name>.PFC` -- records: 0 a line (speaker, mood, backdrop of 9 bytes each, four bytes, the
+  text, a byte), 7 the Accept / Reject, 5 the end of what follows an Accept, 8 the end -- and `<name>.VPK`: per line
+  a Creative Voice File (8 bits, 11,111 a second) under the game's LZW.  With speech on the game shows no text, so
+  what is HEARD is the script: each line's speech is pieces (from-to in milliseconds) of the player's own files'
+  lines -- Terrell's from S7MBC1/3/4 and CREDITS, the player's from S7MBC1/3, the ship dealer's from BUYFIGHT,
+  BUYTUG, BUYMERCH, SAMEFGHT, CARGO, TOOPOOR.  The words and their times come from a speech recogniser over those
+  files (`scripts/privships/convwords.py`, faster-whisper); the dealer's spoken lines carry no numbers ("I'll use
+  your old ship as a trade-in, including any extras"), so they serve any price.  Nobody in the game says
+  "Stiletto": the name is in the text only.  The salesman's LINES are said by the face that makes the offer (a
+  talk's `dealerAs`: Terrell's, the bartender's): first they were the Merchants' Guild's clerk's ("merchguy" at
+  "mrchcu"; the dealer's own "rand_npc" is one of a dealer's room's people and the game's error 70C8 elsewhere), and
+  the user: "the face of terrell changes to the ship dealer during the conversation.  Can we keep the audio as is
+  but keep the face terrell the whole way? ... we can't have another guy's face in there".  At Tuck's the salesman's
+  lines are also filtered (`voice_rasp`: the lows thinned, an uneven 55-86 Hz growl, a soft clip) -- the user: "The
+  barman went from normal man to ship dealer ... make it sound more raspy or sharp than the rounded voice of the
+  ship dealer trying to make a sleazy deal"; a recogniser still reads every word of it.
+- *The story:* Terrell, after the credits: "And that's not all." -- "Then what exactly do you want from me?" --
+  "You're an insubordinate smart ass...and one of the best pilots I've ever seen." "...and the Confederation needs
+  your help." "And if you ever change your mind about serving..." "To sweeten the deal, we'll throw in..." -- the
+  salesman: "Hell of a ship." "Beautiful, eh?  Look at those hard edges, the aerodynamic sleekness..." "She has
+  racks for two guns, a weapon." "Did I mention she's a fast ship?" "And it's a steal." the trade-in, the credits
+  left -- Terrell: "So...what'll it be?"  Accept: "Deal me in." / the ship on the pad, the payment / "I wish you
+  good luck anyway."  Reject: "I'll take my chances on my own." / "As I said, I won't force you to do this." /
+  "Call me if you change your mind."
+- *Tested* (a saved game made for it: base 0x29, the plot "FFFFFFFF", room flag 0x0B, the hold's iron cut to fit):
+  the game's sound recorded (WCLAB) and read back by the recogniser, word for word the script; Accept: 189,187
+  credits and a Centurion with extras -> 127,712 and a Stiletto; the cargo and too-poor variants at a dealer with
+  `WCPRIVSALE=stiletto` (a rig's: every dealer's Centurion is that ship).
+
+**The upgrade bay** offers what is in hand every place of the HULL's bay (ovr287:13E1: a record a place, [BP+0E]
+the item, [BP-0B] whether the place will do; one chosen in ovr287:1133, mounted by stub273:0034).  For an added
+ship a place it has not will not do (ovr287:14BA), and when none is left the purchase returns the game's own "no
+room" (ovr287:1F8D -> 1FB6, 31E7 -> 31CD): a Stiletto takes two guns, on the inner mounts, and one launcher.  The
+launcher's mount is renumbered for that (the skeleton's and the type file's: the Stiletto's 0 -> 2, the Demon's 1
+and 4 -> 2 and 3), as the bay mounts launchers on 2 and 3 only.
+
+**The jump drive** is not the ship's: "NO ROOM ON SHIP" for it means one is fitted ([ship+0xCC], ovr287:3631), and
+the dealer's sale leaves it fitted through a trade-in (it is on no SELL list either).  A Stiletto bought by a pilot
+who had one jumped (a rig's `!privjump`: Troy to the next system); one bought without can buy it as any ship.  (The
+bay's place rule applies to guns and launchers only: for anything else the game never asks for a place.)
+
+**Other tables an added ship needs a row in:** `MIDGAMES\DEATHAPR.IFF` (the player's death by appearance: without
+it the game's error 6150 when the ship is destroyed).
+
+**The Demon** (id 2; `stilsave.py ... ship=2` makes privsaves/DEMON.SAV): DEMNTYPE / DEMON on hull 2, four guns
+(the game's own mounts 2, 3, 1, 4), two launchers, hold 25.  Its skeleton's gun POSGs are the short kind (9 bytes,
+no marks): the record is written again with the long kind (`skel_chunks`), the table of offsets moved.  It flies
+(225 kps set, its own weapons picture from its target drawing, the four marks).
+
+*Its cockpit* (the user: "lets make the demon's own cockpit"; the places from their sample ~/demon_cp: a tall
+hoop with a box at its top, the dashboard's line at the screen's middle, a big VDU in each lower corner, a round
+scope in the middle with a square display either side).  `scripts/privships/demcock.py` -> `wcnet_priv_demon.h`
+(`kDemonCuts`, `kDemonLayout`), followed by the same `recipe_cockpit` as the Stiletto's: the Centurion's hoop at
+its own height with its own energy gauge in the box at the top (a layout's energy box of no size means "the Centurion's, where it is").
+Then the user: "make an interesting cockpit that has a bit less visibility than the stiletto by moving the cockpit
+up a bit revealing more keyboard and adding some vertical hull blockers on the left and right edge of the screen
+for the two pylons to the left and right of the ship.  Similar to the z95 below fuselage" -- the dashboard 20 rows
+higher than the Centurion's (VDUs at y 93, the housing at 96: shields, scope, the Orion's upright fuel bar), under
+it the Orion's keyboards (its bottom 20 rows) and more of its console between the legs; the two pylons are the
+Tarsus's window post (its 24 x 72 corner), three lengths from the screen's top to the dashboard, the right one
+turned over (a cut's op 4: a copy turned left to right); the gunsight 36 rows above the middle.
+
+*Its sale* (the user, 2026-11-27: "Maybe you can get the demon from a Barman in Sherwood?  The price can be 350,000
+less than stiletto" -- read as 350,000 credits; the other reading is 150,000, a number in `kShips`).  The Sherwood
+system's base is Tuck's (BASES.IFF's 0x36, a pirate base); in GAMEFLOW.IFF its bar is scene 0x25 and the bartender
+one of three sprites (0xD7-0xD9, each "play the room's rumour"): the sale is added at the end of each one's EFCT
+(`soldBase`, `soldSprite`..`soldSpriteLast`), so it follows his rumour every time.  The script: the bartender (the
+pirate bars' rumours, PIRRUM4-6): "Hey mister, have a seat, the first one's on me." "There's a lot of loot just
+floating around out there waiting to be salvaged." -- the salesman: "Hell of a ship." "Note the racks for four
+guns, two weapons" (the dealer's Centurion line, cut before the turret: it fits a Demon as it is) "Did I mention
+she's a fast ship?" "And it's a steal." the trade-in, the credits left -- the bartender: "So, what'll it be?"
+Accept: "Deal me in." / the pad, the payment / "Just remember me when it's time to tip."  Reject: "I'll take my
+chances on my own." / "No big deal."  Tested with a saved game set at base 0x36 (the pad's concourse at 0.93,
+0.50; the bar 0.93, 0.67; the bartender 0.88, 0.50; the Accept taken once the prompt is up -- the rumour's length
+varies): heard as written, 189,187 credits and a Centurion -> 277,712 and a Demon.
+
+**The ships' pictures** (the user: "want size to fill the screen mostly", then "Both ships should be a tiny bit
+smaller and more centered at Perry").  The only art of these ships is their appearance's 37 flight views (VSHP: a
+pack a view, in the flight's palette; the Stiletto's 126 x 101 at most), so every picture is one of those, redrawn
+at run time (`wcnet_priv_cockpit.cpp`) in the nearest of the colours the hull's own picture uses there, by that
+scene's palette; each is a file the ship's owner reads in the place of the game's (one entry, a content per ship).
+- *The upgrade bay* (`priv_ship_bay`): `OPTIONS\SHIPART.IFF`, FORM <hull> / FORM APPR / SHAP.  View 10 turned left
+  to right (the Stiletto's 34 pixels right of the room's middle: the user, "Stiletto needs to be more to the right
+  in the upgrade bay"; its view 16 after "rotate to camera by one picture" -- 9 -- and "pitched up by one tick": the
+  views are a top one, five rings of seven turns from above to below, a bottom one), twice the size the pixel-art way (a corner takes its two neighbours' colour where they agree: edges stay
+  edges); the palette is OPTPALS.PAK's 18th (the bay scene's PALT).  The guns' pictures (drawn where the hull's ship
+  has its mounts) are emptied: a mounted gun is not drawn.
+- *The landing pads* (`priv_ship_pads`): `OPTIONS\OPTIONS.IFF` is a table of offsets and a record a scene (a length
+  and FORM SCEN: regions, FORM BACK with PALT -- the scene's palette's number in OPTPALS.PAK --, and on the ten pads
+  FORM SHIP: INFO a hull per picture, SHAP a pack of the ship standing there).  The same view, as wide as the hull's
+  ship and standing where it stands; at Perry (palette 0x1F) 0.86 of that and 16 left, 7 up, on the hatch.  The file
+  is written again whole (the records move, the table with them).
+- *The takeoff and landing scenes* (`priv_ship_scene`): `MIDGAMES\TAKEOFFS.PAK` / `LANDINGS.PAK`: the palette, a
+  small picture, and per scene ship (SHIP2CHR's number; entries 2-5) 30 frames of it flying past.  The ship turns
+  as the game's own do (the user, 2026-11-28: "The ship should rotate as it lands or launches like the others do"):
+  views 9-13 of the ring from above (front quarter, side, rear quarter) by the frame's place in the scene -- taking
+  off 10, 4, 5, 4 and 7 frames of them, landing (turned over) 9 of the side, 5 and 16 of the rear ones; as wide as
+  the hull's ship in each frame, but never more than a quarter larger than painted.  `WCPRIVCKDUMP=<dir>` writes
+  what was made (`<Ship>-TAKEOFFS.PAK`, `-LANDINGS.PAK`).
+
+**Changes of 2026-11-28** (the user's, after playing the deployed build).
+- *Terrell's offer is in his own voice, and a second click.*  "People don't like Terrell offering with the ship
+  dealer voice.  Most people esc through the credits then get an accept reject thing...that will be weird.  maybe
+  if you click on him again after the credits played once."  The room's script (`gameflow_chunks`): the run the
+  credits are in (`00 57 29 0a 00 58 29 06 24 17`, in both branches of the plot) becomes `09 41 <run> 06 41 1F 00
+  1E 12 20 00` -- with room flag 0x41 clear the credits play and set it; set, the click is the sale.  (0x09 n: what
+  follows runs if flag n is CLEAR; 0x0A n: if set; 0x06 n sets, 0x07 n clears; a byte each at the room's +0x8B, 256
+  of them, in the saved game's record 4 from +0x0C; the game's rooms use 0x00-0x0B.  An added ship's is 0x40 + its
+  id.)  A saved game from before plays the credits once more first.
+- *The script* is the user's: Burrows "What exactly do you want from me?"; Terrell "I have an armed ship for you.
+  It's the best ship in the fleet.  Three hundred thousand.  So... what'll it be?" -- the price is 300,000 now.
+  Words he never says are built of sounds of his (`wcnet_priv_convs.inc`: a piece's gap below 0 cross-fades it into
+  the next): "ship" = sh of "shot" + i of "kick" + p of "help" (the "keep" the user named ends unreleased before
+  "running": a recogniser heard "chick"); "three" = thr of "throw" + ee of "we"; "hundred" = h of "help" + un of
+  "Nav one" + dr of "drew" + ed of "suspected".  "armed" needs 90 ms of quiet before "ship" (else "arm chip").  The
+  cuts were found on spectrograms and tried through faster-whisper until each line was heard as written; then heard
+  the same from the game's own output (WCLAB): the offer, Accept ("Deal me in." / "Excellent."), Reject, and the
+  cargo's ("And...my cargo?" / "Then think fast." / "Now if you would leave me alone...").  Too poor ("You don't
+  have three hundred thousand") was heard from the cut alone: at this price any ship's trade-in but a Tarsus's
+  covers it.
+- *The lead-in* ("Can we lead in with the insubordinate but excellent pilot line.  It's a fun way to introduce a
+  ship"): the offer opens with his "You're an insubordinate smart ass...and one of the best pilots I've ever seen."
+- *Righteous Fire* (tested): its "Load an old Privateer ship?" takes a saved game with a Stiletto as a Stiletto (on
+  the pad, in flight, its cockpit) and one with flag 0x41 set as any other; no error of the game's.  No ship is
+  SOLD in Righteous Fire (RF.TRE has not the conversations the offers are cut from: "no ship is offered").
+- *The Stiletto's speeds* are two numbers in the box under the hoop's top ("just 2 numbers would be fine"): SSPD's
+  and ASPD's words ("SET ", "KPS ") made empty, the box open -- the HUD's texts and the DIAL's pictures are drawn
+  UNDER the cockpit's picture, so a readout shows only where the picture has no pixel.  The autopilot's light is
+  on the console between the legs, in an opening of its own size.
+- *The Stiletto's view behind* ("it shouldn't have a door... another arch only and just space", "shouldn't have
+  engines ... control panels below ... the illusion you're looking at high 6 o clock"): the Centurion's BACK with
+  everything inside its hoop and outside it cleared but the two side consoles, drawn 30 rows lower
+  (`kStilettoBack`, made by stilcock.py from a circle and two polygons).
+
+**Open.**
+- What the Demon's dealers sell it (the Stiletto's list for now: engine 2, shield 2, no turret).
+- A crew's room with an added ship as the pilot's ship (the gunner's game would fly it as a Centurion: unguarded).
+- The weapons picture sits a little low over the display's text.
+- The Demon costs 350,000, more than the Stiletto's new 300,000 (the user's earlier "350,000 less than stiletto"): theirs to rule.
+- The Demon's sale's conversation names nothing by voice; the new ship's lack of armour is the game's way but a surprise
+  at a base with pirates about.
+
+## 43. Waves: easy, medium, hard (2026-12-06)
+
+The user, 2026-12-06: "an option for privateer on the webpage that is easy mode whereupon the wave count is *not*
+incremented by the player count and the mission wave numbers are used as the source of truth"; then "can this be the
+default (medium) then we have have hard the way it was before where all ships spawn with the mission ship's owner as it
+was...and easy as it was with no extra ships...that way 3 options"; "maybe hard should double the number of ships in a
+wave instead of just adding one".
+
+The page's **Waves** menu (beside Friendly fire; Privateer in a room of more than one; remembered as `wc:privWaves`, a
+ticked Easy box of the first day's page, `wc:privEasy`, taken for easy) gives the game `WCPRIVWAVES=easy|medium|hard`.
+It is the room's rule as Friendly fire is: the host's in a star room (its hello's reply), the lowest seat's heard in an
+open room; `PrivHello.waves` (field 8, `easy` for a day with the same 0/1 meanings), an older page's none = medium.
+- **Easy:** `extras_for` gives 0: every wing -- an encounter's, a mission's -- with the count the game's data gives it.
+- **Medium** (the default): the co-op extras of section 16 (+1 for 2-3 pilots present or coming, +2 for 4-5, +3 for 6
+  or more, at most that many a nav point a flight), each made by the game of the pilot it goes after (section 44).
+- **Hard:** every hostile wing doubled -- at least the medium's extras, as many as the wing's own -- each wing its own
+  (no per-nav cap but the game's memory: the owner's heap over the create floor, 1,200 bytes a ship; 8 a wing), all of
+  it in the nav point owner's wing as the extras were before section 44.
+Measured (3 pilots, `WCPRIVEXTRASANY=1`): easy -- none added; hard -- Troy Nav 3's wing of 2 merchants got 2 more of
+its own in the owner's game.  A launch's encounter is never extended (the larger arrays are taken from the game's heap
+at a flight's frames, after it: "not extended: no array ready"), as before; its shares (medium) are made.
+
+## 44. The co-op extras made by the pilots they go after (2026-12-06)
+
+The user: "set extra ships to target the allies but the original mission ships behavior should be unchanged"; then "I
+wonder if it could assign ownership of those extras to the associated player so they get lag free experiences they
+can easily taunt for those extra wingmen"; an extra may go after the owner "if no other option exists in the sphere".
+
+**Re-aiming tried first, measured, dropped.**  The owner's extras' brains set on another pilot's ship by the game's
+setter (seg083:01AF, as a provoked ship's), again every 2 s: in 15 dumps over 90 s neither was ever found on the
+helper -- the brain picks anew at every think (merchants, militia, the owner).
+
+**Built: the shares.**  As a hostile wing is about to spawn in the nav owner's game (medium), its extras are dealt to
+the other pilots present or coming (`priv_session_wing_extras`: the lowest seat first, in turn) whose presence says
+`own_extras` (an older page's does not: its turn stays in the owner's wing, extended as before); none there: the
+owner's wing, as before.  The owner's wing is not extended for the shares.  Once the wing's first ship is made (the
+next frames, `shares_frame` in wcnet_priv.cpp), its type, appearance and cast names go to each pilot in `PrivExtras`
+(the hub relays it in a star room).  That pilot's game (`take_extras`: flying in that system, a hostile cast, 1-3, six
+waiting at most, within 20 s) makes them one at a time as its memory allows (`room_for_a_ship`, 1,200 bytes), 5 km
+ahead of its ship and 400 m apart, facing it, by the game's own place, and angers them at its player
+(`priv_ship_anger`).  They are that game's ships: its AI goes after its own player as the game's does (no re-aiming),
+its hits and the pilot's taunts are local, and every other game shows them as its encounter ships (section 16's
+sharing).  Kill and objectives: they are not in the owner's wing, so a mission's own ships are its objectives alone.
+Pilots coming are counted by their presence too (sent every 15 s and on a move): a pilot flying while we were at a
+base has sent us no states; and at a launch the spheres are not read yet, so our place stands for the base sphere's
+centre (17,000 m).
+Measured (3 pilots, open room and star room alike; the guests waiting 25 km out from Achilles, the host launching):
+"3 pilots at nav 1; the wing's (2 MER_DP) 1 more made by the others' games (pilot 2 1)"; pilot 2's game made the
+Drayman 5 km ahead, its brain after pilot 2's ship in every dump (`B14A(MER_DP)->B91C(PLAYER)`), pilot 2's shields
+hit; the host and pilot 3 showed it as pilot 2's ship.  Test knob (env only): `WCPRIVEXTRASANY=1` takes any wing for a
+hostile one (the rigs' launch encounters are a merchant's and the militia's).

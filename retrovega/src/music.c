@@ -28,7 +28,7 @@
  * playing song's pass or after so many more of its blocks.  When music_poll's
  * fill reaches that point it splices the next song in on the bar line, as
  * one piece: all notes off, the new song's channels chased, its events. */
-#include <stdio.h>
+#include "rvio.h"
 #include <stdlib.h>
 #include <string.h>
 #include <malloc.h>
@@ -56,7 +56,8 @@ typedef struct {
 #define EV_LAST 1                       /* the song's last event: it goes round again after it */
 #define EV_CHASE 2                      /* a chase's controller, not the song's own (not counted) */
 #define EV_SWITCH 4                     /* a follow-on begins: d1 the song, d2 its slot in g_switch_from */
-#define MAX_SECT 24
+#define MAX_SECT 12                     /* (a song's blocks at most: tools/midi.py refuses more; 12 was the most any had,
+                                           and each song's table keeps them in conventional memory) */
 
 typedef struct {
     XmsBlock x;                         /* the events, in XMS (resident) */
@@ -69,10 +70,15 @@ typedef struct {
 } Song;
 
 /* The interrupt plays from a ring in conventional memory, which music_poll
- * keeps topped up from XMS (a ring holds some 40 s of the busiest song, so a
- * long load costs nothing); the next song's ring is filled by music_cue,
- * before the interrupt switches to it. */
-#define RING 1024U
+ * keeps topped up from XMS (a ring holds some 10 s of the busiest song: the
+ * game polls every frame, and a long call into the card stops the emulated
+ * clock, so nothing drains meanwhile; 1024 until 2026-11-14, the user's pick
+ * from the memory plan: "let's make them 256 events then.  Power of two is
+ * best"); the next song's ring is filled by music_cue, before the interrupt
+ * switches to it.  A power of two: the ring's 16-bit counters wrap round it.
+ * (Note events, not sound: running short would hold a note back, never
+ * crackle) */
+#define RING 256U
 #define REFILL 128U
 typedef struct {
     Ev __far *ev;
@@ -92,7 +98,15 @@ static volatile int g_play, g_next_ring;
 static volatile unsigned long g_starved;
 
 static const char __far g_files[MAX_SONGS][13] = { RV_MUSIC_FILES };
+#ifdef RV_HEAP
+static Song __far * __far g_song;       /* (the test builds': taken by music_init, as RVP.EXE's play tests start no music
+                                           and their heap is short of the 1.7 KB; RV.EXE's stays fixed, as a MEM_ARRAY's
+                                           guard and ledger would cost it 288 bytes) */
+#define SONGS_IN (g_song != 0)
+#else
 static Song __far g_song[MAX_SONGS];    /* (far, all of it: DGROUP is full) */
+#define SONGS_IN 1
+#endif
 static volatile unsigned __far g_loops;         /* times the playing song came round (music_loops) */
 static volatile unsigned char __far g_sting_over;   /* a sting played to its end: music_poll goes back */
 static int __far g_back = -1;           /* the song a sting cut short, */
@@ -546,7 +560,8 @@ static unsigned long varlen(const unsigned char __far **pp)
  * first track's on a tie), timed through the tempo map in music ticks, and
  * written to XMS a chunk at a time.  Twice: once to count, once to write. */
 #define MAX_TRACKS 24
-#define CHUNK_EV 256U
+#define CHUNK_EV 256U                   /* (at most RING: the reading's chunk is a ring's room) */
+typedef char music_chunk_fits[CHUNK_EV <= RING ? 1 : -1];
 static Ev __far *g_chunk;               /* CHUNK_EV events, while music_init reads the songs */
 
 typedef struct {
@@ -807,8 +822,19 @@ int music_init(void)
             g_dev = DEV_NONE;
         }
     }
-    g_chunk = g_ring[1].ev;             /* only while reading: nothing plays yet, and it is 256 events of the ring's 1024 */
-    for (i = 0; g_chunk && i < MAX_SONGS; i++) {
+#ifdef RV_HEAP
+    g_song = (Song __far *)_fmalloc(MAX_SONGS * sizeof(Song));   /* (_fmalloc: the host builds count it, hle.c) */
+    if (g_song)
+        _fmemset(g_song, 0, MAX_SONGS * sizeof(Song));
+    else {
+        static const char __far s_songs[] = "music: no room for the songs' table: no music";
+        mem_short(s_songs);
+        g_dev = DEV_NONE;
+    }
+#endif
+    g_chunk = g_ring[1].ev;             /* only while reading: nothing plays yet, and it is CHUNK_EV events, the ring's
+                                           RING) */
+    for (i = 0; g_chunk && SONGS_IN && i < MAX_SONGS; i++) {
         char name[13];
         Song song;
         _fstrcpy(name, g_files[i]);
@@ -868,7 +894,7 @@ void music_shutdown(void)
 
 static int playable(int cue)
 {
-    return cue >= 0 && cue < MAX_SONGS && g_song[cue].n && g_dev != DEV_NONE ? cue : -1;
+    return SONGS_IN && cue >= 0 && cue < MAX_SONGS && g_song[cue].n && g_dev != DEV_NONE ? cue : -1;
 }
 
 /* the channels' programs, volumes, pans and expressions as they stood before event `upto` of the song, put in
@@ -947,29 +973,34 @@ static void cue_song(int song, int fade_ms, int at, unsigned from)
     _enable();
 }
 
-static void cue_from(int cue, int fade_ms, int at, int body)
+/* (body: from its loop's marker; else from the start of its block `sect`, -1 its own start) */
+static void cue_from(int cue, int fade_ms, int at, int body, int sect)
 {
     int song = playable(cue);
     char name[13];
+    unsigned from = 0;
     if (cue == g_last)
         return;
     g_last = cue;
-    if (song >= 0)
+    if (song >= 0) {
         _fstrcpy(name, g_files[cue]);
+        from = body ? g_song[song].loop : sect >= 0 && sect < g_song[song].nsect ? g_song[song].sect[sect] : 0;
+    }
     if (song >= 0 && song < RV_MUSIC_STINGS && g_cur >= RV_MUSIC_STINGS && g_next == -1) {
-        g_back = song;                  /* a sting playing: the new song after it, from its start */
-        g_back_at = 0;
-        RV_NOTE("music: cue %d (%s) after the sting @%lu", cue, name, g_clock);
+        g_back = song;                  /* a sting playing: the new song after it, from its place */
+        g_back_at = from;
+        RV_NOTE("music: cue %d (%s) after the sting, from event %u @%lu", cue, name, from, g_clock);
         return;
     }
     g_back = -1;
-    RV_NOTE("music: cue %d (%s)%s, fade %d ms%s @%lu", cue, song >= 0 ? name : "none", body ? " from its loop" : "", fade_ms,
+    RV_NOTE("music: cue %d (%s) from event %u, fade %d ms%s @%lu", cue, song >= 0 ? name : "none", from, fade_ms,
            at == MUSIC_BAR ? " on the bar" : at == MUSIC_BEAT ? " on the beat" : "", g_clock);
-    cue_song(song, fade_ms, at, body && song >= 0 ? g_song[song].loop : 0);
+    cue_song(song, fade_ms, at, from);
 }
 
-void music_cue_at(int cue, int fade_ms, int at) { cue_from(cue, fade_ms, at, 0); }
-void music_cue_body(int cue, int fade_ms, int at) { cue_from(cue, fade_ms, at, 1); }
+void music_cue_at(int cue, int fade_ms, int at) { cue_from(cue, fade_ms, at, 0, -1); }
+void music_cue_body(int cue, int fade_ms, int at) { cue_from(cue, fade_ms, at, 1, -1); }
+void music_cue_sect(int cue, int fade_ms, int sect) { cue_from(cue, fade_ms, MUSIC_NOW, 0, sect); }
 
 void music_sting(int cue)
 {
@@ -1036,12 +1067,29 @@ unsigned music_loops(void)
     return g_loops;
 }
 
+unsigned long music_waited(void)
+{
+    return g_starved;
+}
+
 int music_playing(void)
 {
     return g_cur;
 }
 
 void music_cue(int cue, int fade_ms) { music_cue_at(cue, fade_ms, MUSIC_NOW); }
+
+/* a pick among n (0..n-1) for the score's variants and starting places: a generator of its own stirred by the music
+ * clock (a caller paced by the frames reads the clock some 8 ticks apart, and its low bits alone repeat).  The clock
+ * goes in before the multiply: added after it, the first picks of a session (the clock a few thousand ticks, the
+ * state still 0) had nothing in the high bits read, and every first room, launch and splash took the first of its
+ * kind.  The music only watches the game: no machine's world depends on what it picks */
+int music_pick(int n)
+{
+    static unsigned long s;
+    s = (s + clock240()) * 1103515245UL + 12345UL;
+    return n > 1 ? (int)((s >> 16) % (unsigned)n) : 0;
+}
 
 unsigned long clock240(void)
 {

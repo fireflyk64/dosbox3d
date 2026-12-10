@@ -62,3 +62,8 @@ build-so3/
 /tools/wc2wing/target/
 tvgame/
 tvgame-reg/
+
+# The optional games' shareware (docs/optional-games.md): fetched by scripts/fetch-shareware.sh for a site that turns
+# them on, never part of this repository
+/web/demos/doom19s.zip
+/web/demos/1wolf14.zip

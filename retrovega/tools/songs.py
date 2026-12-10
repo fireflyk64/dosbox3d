@@ -77,11 +77,25 @@ class Comp(midi.Song):
         self.rng = random.Random(seed)
         self.swing = swing
         self.sounding = {}
+        self.in_time = False            # (orch.in_time: a note lets go only one of its pitch sounding as it starts)
+        self.notes_at = {}
 
     def note(self, ch, beat, dur, pitch, vel=90):
         """a note; one still sounding at that pitch on that channel is let go just before"""
         t0, t1 = int(beat * midi.PPQ), int((beat + dur) * midi.PPQ) - 1
         ev = self.tracks.setdefault(ch, [])
+        if self.in_time:
+            mine = self.notes_at.setdefault((ch, pitch), [])
+            for i_on, i_off in mine:
+                a, b = ev[i_on][0], ev[i_off][0]
+                if a <= t0 <= b:
+                    ev[i_off] = (max(t0 - 1, a + 1), ev[i_off][1])
+                elif t0 < a <= t1:
+                    t1 = max(t0 + 1, a - 1)
+            ev.append((t0, bytes((0x90 | ch, pitch, vel))))
+            ev.append((t1, bytes((0x80 | ch, pitch, 0))))
+            mine.append((len(ev) - 2, len(ev) - 1))
+            return
         last = self.sounding.get((ch, pitch))
         if last is not None and ev[last][0] >= t0:
             ev[last] = (max(t0 - 1, ev[last - 1][0] + 1), ev[last][1])
@@ -204,9 +218,15 @@ def quarters_song():
     s.tune(4, 24, Q_TUNE_A, 80)                     # the flute takes it, the vibraphone sparkles above
     s.tune(3, 24, Q_SPARKLE, 56)
     rng = random.Random(1968)
+    # (a "sect" marker at each later section's start: the places the room's song may begin, src/game.c room_music;
+    # the user, 2026-11-17, of the room songs: "we want them to hear different parts of the music")
+    s.marker(32 * s.beats, 'sect')
     bar = porthole(s, 32, rng)
+    s.marker(bar * s.beats, 'sect')
     bar = night_cycle(s, bar, rng)
+    s.marker(bar * s.beats, 'sect')
     bar = letters_home(s, bar, rng)
+    s.marker(bar * s.beats, 'sect')
     bunk_light_again(s, bar, rng)
     return s
 
@@ -261,6 +281,30 @@ def night_cycle(s, b0, rng):
     return b0 + 32
 
 
+# the call's fifth bar and its answer, written over (the user, 2026-11-17, at 5:56: "it gets a bit bumpy here"):
+# the tune had climbed C sharp, D, E, F sharp in even quarters, its D a half step on the chord's root, into its
+# loudest note, and come down the same stairs; now each glides long-short, chord tones on the beats, into the
+# same notes as before (the same number of notes: every other note keeps its velocity)
+LH_SMOOTH = {4: 'C#5:0:1.5 B4:1.5:.5 E5:2:1.5 G#5:3.5:.5', 6: 'F#5:0:1.5 D5:1.5:.5 C#5:2:1.5 D5:3.5:.5'}
+
+
+def written_over(notes, b0, bars):
+    """compose.Tune's notes with some bars (from b0) replaced, each by as many notes as it had, in their place"""
+    out, done = [], set()
+    for n in notes:
+        k = n[0] - b0
+        if k not in bars:
+            out.append(n)
+        elif k not in done:
+            done.add(k)
+            new = [(b0 + k, float(beat), float(dur), p(name))
+                   for name, beat, dur in (tok.split(':') for tok in bars[k].split())]
+            if len(new) != sum(1 for x in notes if x[0] == b0 + k):
+                raise ValueError('written_over: bar %d wants as many notes as it had' % k)
+            out += new
+    return out
+
+
 def letters_home(s, b0, rng):
     """IV, A major: the vibraphone and a second piano answer each other, two bars at a time"""
     a1 = bars_of('Amaj9 | F#m9 | Dmaj9 | E9sus4 | C#m7 | F#m9 | Bm9 | E9sus4')
@@ -278,7 +322,7 @@ def letters_home(s, b0, rng):
         r = bass.note(c)
         s.play(2, bar, 0, 1.9, r, 72)
         s.play(2, bar, 2, 1.9, r + 7 if r + 7 <= 47 else r - 5, 62)
-    notes = Tune(rng, 'A', 'major', 64, 81).period(b0, harmony, CALM, CALM_END, phrase=2)
+    notes = written_over(Tune(rng, 'A', 'major', 64, 81).period(b0, harmony, CALM, CALM_END, phrase=2), b0, LH_SMOOTH)
     put(s, 3, [n for n in notes if (n[0] - b0) // 2 % 2 == 0], 82)     # the call
     put(s, 5, [n for n in notes if (n[0] - b0) // 2 % 2 == 1], 72)     # the answer
     return b0 + 32
@@ -523,6 +567,7 @@ def later(s, b0, whole, rng):
     nxt = lambda bar: whole[(bar + 1) % len(whole)][0]
     # II, Second Shift (B flat): the vibraphone's tune, then a guitar chorus
     ss = b0
+    s.marker(ss * s.beats, 'sect')     # (each section's start a place the bar's song may begin: room_music)
     for i, syms in enumerate(SECOND_SHIFT):
         bar = ss + i
         comp(s, 0, bar, syms, keys, 60 if i >= 32 else 56)
@@ -536,6 +581,7 @@ def later(s, b0, whole, rng):
     put(s, 2, Tune(rng, 'Bb', 'major', 60, 79).period(ss + 32, SECOND_SHIFT[32:], SOLO, SOLO_END), 74)
     # III, Liberty Port (E flat): a bossa nova, straight eighths
     lp = ss + len(SECOND_SHIFT)
+    s.marker(lp * s.beats, 'sect')
     s.swing = 0.5
     for i, syms in enumerate(LIBERTY_PORT):
         bar = lp + i
@@ -552,6 +598,7 @@ def later(s, b0, whole, rng):
     s.swing = 0.64
     # IV, Cargo Blues (G minor): the head twice, three choruses, the head again
     cb = lp + len(LIBERTY_PORT)
+    s.marker(cb * s.beats, 'sect')
     for i, syms in enumerate(CARGO_BLUES):
         bar, chorus = cb + i, i // 12
         solo = chorus in (2, 3, 4)
@@ -571,6 +618,7 @@ def later(s, b0, whole, rng):
     # V, Off-Watch's changes again (F): the vibraphone over the organ, the old
     # bridge on the guitar; then guitar and vibraphone four bars each, into the top
     rp = cb + len(CARGO_BLUES)
+    s.marker(rp * s.beats, 'sect')
     for i, syms in enumerate(REPRISE):
         bar = rp + i
         comp(s, 0, bar, syms, keys, 58)
@@ -726,6 +774,8 @@ def lounge_song():
     b0 = 0
     for k, (name, chords, joy) in enumerate(OFF_DUTY):
         home = name == 'Home Port'
+        if k:
+            s.marker(b0 * s.beats, 'sect')   # (each later section's start a place the lounge's song may begin: room_music)
         for i, syms in enumerate(chords):
             bar = b0 + i
             bright = joy or (home and i >= 16)                # Home Port eases back into the joy

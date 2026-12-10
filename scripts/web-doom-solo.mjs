@@ -6,6 +6,7 @@
 //
 //   node web-doom-solo.mjs PAGE_URL LOBBY_URL ROOM ZIP
 import { createRequire } from "node:module";
+import { optionalGamesOn } from "./web-optional-on.mjs";
 import path from "node:path";
 import fs from "node:fs";
 
@@ -22,6 +23,7 @@ const check = (ok, what) => { console.log(`${stamp()} ${ok ? "OK  " : "FAIL"} ${
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const page = await browser.newPage({ viewport: { width: 1280, height: 1100 } });
+await optionalGamesOn(page, process.env.DEMO ? zip : null);   // (the games are off in a default build: docs/optional-games.md)
 const logs = [];
 page.on("console", (m) => {
   const t = m.text();

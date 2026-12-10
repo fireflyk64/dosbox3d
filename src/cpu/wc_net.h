@@ -27,6 +27,9 @@
 // speed, more than anything else the hooks do.
 extern bool wc_net_watch[0x10000];
 extern bool wc_net_watch32[0x10000];   // the same for a 32-bit program's EIPs, by their low word (wcnet_tie.h)
+// A watched IP's one code segment where the game gave it (wc::watch_at), 0 = any: other segments' code passing the
+// same offset is sent on at once (in the browser before the trip out of the core, which is the cost).
+extern Bit16u wc_net_watch_cs[0x10000];
 extern Bit32s wc_net_countdown;
 void wc_net_check_cpu_hooks();
 #if defined(EMSCRIPTEN) && defined(EM_ASYNCIFY)
@@ -97,12 +100,20 @@ void wcnetSendChatMessage(const std::string &msg);
 // Called by the keyboard before a key reaches the game: true takes the key
 // (a drone's copilot keys go to the server instead; wcnet_hooks.cpp).
 bool wc_net_key_filter(int kbdKey, bool pressed);
+// A key the keyboard sends the machine (its scan code, past the filter above): Terminal Velocity's split screen
+// tells the real keyboard's keys from the game's own writes to its key table.
+void wc_net_key_scan(int scan, bool pressed);
 // The host mouse's motion taken from the game (TIE Fighter's pointer mode: wcnet_tie_controls.cpp), and the pointer
 // the overlay draws for it (-1..1 from the middle of the picture).
 bool wc_net_mouse_divert(float xrel, float yrel);
 // A mouse button press or release: true when the layer takes it from the game (TIE Fighter's guest launch held).
 bool wc_net_mouse_button(int button, bool pressed);
+// The mouse's wheel (up > 0): true when the layer takes it (Armada's strategy map: wcnet_armada_hires.cpp).
+bool wc_net_mouse_wheel(int dy);
 bool wc_net_steer_marker(double *x, double *y);
+// A game's own pointer to redraw white (Privateer's options screen draws it nearly black): a 16 x 16 box of its
+// 320 x 200 picture from x0, y0, a bit a pixel (bit 15 the leftmost).
+bool wc_net_pointer_pixels(int *x0, int *y0, Bit16u rows[16]);
 // A drone riding behind the leader: its dashboard, from that line of the
 // game's 200 down, is to go dark (src/gui/sdlmain.cpp).
 bool wc_net_cockpit_dim(int *dashboardTop);

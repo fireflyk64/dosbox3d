@@ -15,6 +15,7 @@
  *  together: wcnet_rap_session.cpp).
  */
 #include <algorithm>
+#include <map>
 #include <string>
 #include <vector>
 #include <stdio.h>
@@ -56,7 +57,7 @@ Bit32u g_data[D_COUNT];
 Bit32u g_top = 0;
 
 enum Place { P_GAME, P_FRAME, P_DRAW, P_WAIT, P_GAME_END, P_ADD, P_ADD_AFTER, P_KILL, P_LAUNCH, P_IDLE, P_SHOTS, P_SHOTS_AFTER,
-             P_TILE_MONEY, P_COUNT };
+             P_TILE_MONEY, P_Q_CREDITS, P_Q_PLAYMAIN, P_Q_MENU, P_Q_HANGAR, P_Q_SHIPCOMP, P_DRAW_BEGIN, P_COUNT };
 Bit32u g_places[P_COUNT];
 Bit32u g_waitLoop = 0, g_killSkip = 0;
 Bit32s g_maxShadows = 0;        // MAX_SHADOWS, as SHADOW_Add's cmp has it
@@ -76,12 +77,34 @@ int g_pendingAdd = -1;
 Bit16s g_tileBefore[kMapSize];
 bool g_tileRemoteKill[kMapSize];
 // the others' damage not yet taken (the enemy not here yet: a frame or two behind), by index
-struct Pending { int index; Bit32s damage; double at; };
-std::vector<Pending> g_pending;
+// (kept for the wave, since the open rooms: a pilot behind the others meets, later, the enemies they have hit -- or a
+// newcomer the whole run's, its catch-up; at most kMaxPending, an enemy's or a spot's own total)
+enum { kMaxPending = 8192 };
+std::map<int, Bit32s> g_pending;
 unsigned g_frames = 0, g_damageSent = 0, g_damageTaken = 0, g_remoteKills = 0;
+unsigned g_catchFrames = 0;     // frames fast-forwarded (catching up with the run's farthest)
+Bit32s g_catchEnergy = -1;      // our energy as the catching up began (-1: not catching up)
 bool g_god = false;             // (the aid !rapgod=1: our energy kept full)
+// The quick start (WCQUICK=1: the site's one-game pages, web/quick.html; the user, 2026-12-05: "sidestep the menu screens
+// and go right into flight for the first level with the callsign set to whatever was typed in the webpage"): the
+// intro and the credits passed by, and at main's call of WIN_MainMenu a pilot made as WIN_Register makes one (its name
+// and call sign WCCALLSIGN, the difficulty WCQUICKDIFF, Veteran when not given), the game's own functions called for it
+// (OBJS_Init, RAP_SetPlayerDiff, OBJS_Add, OBJS_GetNext: each called from that call's place, returning to it); then the
+// hangar's choice is Fly Mission and the ship computer's Bravo's first wave, the launch (the others awaited there as
+// ever) next.  Again after a death (a new pilot, as the game would make the player do).  An Esc to the main menu out
+// of the hangar is the game's own.
+bool g_quickOn = false;         // WCQUICK=1
+bool g_quick = false;           // the next main menu makes the pilot
+bool g_quickFly = false;        // the next hangar and ship computer: Bravo's first wave
+int g_quickStep = 0;
+Bit32u g_fnObjsInit = 0, g_fnObjsAdd = 0, g_fnSetDiff = 0, g_fnGetNext = 0;
 // (the aid !rapshot=<frame>:<name>: the game's last frame at that frame of the wave, WCNET_DUMP_DIR/<name>.ppm)
 std::vector<std::pair<Bit32u, std::string> > g_shotsAt;
+// (the aid !raplayers=<first>:<last>:<prefix>: in each wave frame of that range, the game's frame just before the others'
+// ships and shots are drawn into it, and just after, WCNET_DUMP_DIR/<prefix><frame>-game.ppm and -ours.ppm: the
+// compositing, layer by layer)
+struct LayerShots { Bit32u first, last; std::string prefix; };
+std::vector<LayerShots> g_layersAt;
 
 // --- memory -------------------------------------------------------------------------------------------------------
 
@@ -176,6 +199,14 @@ bool scan() {
     g_places[P_SHOTS] = place_of(A_THINK) + (0x11642 - 0x11606);            // (call SHOTS_Think)
     g_places[P_SHOTS_AFTER] = g_places[P_SHOTS] + 5;
     g_places[P_TILE_MONEY] = place_of(A_TILE_KILL);                         // (add [plr.score], eax: 6 bytes)
+    // (Do_Game's loop: TILE_Display done -- the map drawn, and scrolled: its end moves tileyoff and tilepos, which the
+    // wave's enemies come by -- every Think () before it: a frame fast-forwarded goes from here, SHADOW_DisplayGround's
+    // call, to the wait's end, the rest of its drawing not done)
+    g_places[P_DRAW_BEGIN] = place_of(A_DRAW_PLAYER) + (0x11684 - 0x11651);
+    if (MemBase[g_places[P_DRAW_BEGIN]] != 0xE8) {
+        wclog(1, "Raptor: the frame's drawing is not where it was looked for: nobody fast-forwarded");
+        g_places[P_DRAW_BEGIN] = 0;
+    }
     // the holds' idle: in the code's first bytes (int 3; jmp $-1; then nops never run): jmp $; jmp <the launch>
     const Bit32u idle = place_of(A_BEGTEXT) + 3;
     MemBase[idle] = 0xEB;
@@ -184,6 +215,38 @@ bool scan() {
     host_writed(MemBase + idle + 3, g_places[P_LAUNCH] - (idle + 7));
     g_places[P_IDLE] = idle;
     g_maxShadows = MemBase[place_of(A_SHADOW_ADD) + (0x172EB - 0x172BF)];     // (cmp [num_shadows], MAX_SHADOWS: its byte)
+    // the quick start's places (main's calls, WIN_MainLoop's) and the game's functions it calls (their calls' targets)
+    const char *quick = getenv("WCQUICK");
+    g_quickOn = quick && quick[0] == '1';
+    if (g_quickOn) {
+        const Bit32u menu = place_of(A_MAIN_LOOP), hangar = place_of(A_HANGAR_CALL);
+        g_places[P_Q_CREDITS] = menu - (0x12645 - 0x125AC);
+        g_places[P_Q_PLAYMAIN] = menu - (0x12645 - 0x125CE);
+        g_places[P_Q_MENU] = menu;
+        g_places[P_Q_HANGAR] = hangar;
+        g_places[P_Q_SHIPCOMP] = hangar + (0x257D8 - 0x25794);
+        const Bit32u calls[] = { g_places[P_Q_CREDITS], g_places[P_Q_PLAYMAIN], menu, hangar, g_places[P_Q_SHIPCOMP],
+                                 place_of(A_FINTRAIN), place_of(A_FINTRAIN) + (0x25976 - 0x25951), place_of(A_SETDIFF),
+                                 place_of(A_GETNEXT) };
+        for (size_t i = 0; i < sizeof calls / sizeof calls[0]; i++) {
+            if (MemBase[calls[i]] != 0xE8) {
+                wclog(1, "Raptor: the quick start's call at %08x is not a call: the menus as the game has them", calls[i]);
+                g_quickOn = false;
+                for (int p = P_Q_CREDITS; p <= P_Q_SHIPCOMP; p++) g_places[p] = 0;
+                break;
+            }
+        }
+        if (g_quickOn) {
+            const auto target = [](Bit32u at) { return at + 5 + r32(at + 1); };
+            g_fnObjsInit = target(place_of(A_FINTRAIN));
+            g_fnObjsAdd = target(place_of(A_FINTRAIN) + (0x25976 - 0x25951));
+            g_fnSetDiff = target(place_of(A_SETDIFF));
+            g_fnGetNext = target(place_of(A_GETNEXT));
+            g_quick = true;
+            g_quickFly = false;
+            g_quickStep = 0;
+        }
+    }
     return true;
 }
 
@@ -193,10 +256,13 @@ void set_watch(bool on) {
     }
 }
 
+void own_forget();
+
 void forget(const char *why) {
     wclog(1, "Raptor: %s", why);
     if (g_places[P_IDLE] && reg_eip == g_places[P_IDLE]) reg_eip = g_places[P_IDLE] + 2;
     rap_session_shutdown();
+    own_forget();
     set_watch(false);
     memset(g_places, 0, sizeof(g_places));
     g_armed = g_found = false;
@@ -240,13 +306,10 @@ void enemies_frame() {
             }
             // the others' damage to it
             Bit32s theirs = 0;
-            for (size_t i = 0; i < g_pending.size();) {
-                if (g_pending[i].index == g_slotId[s]) {
-                    theirs += g_pending[i].damage;
-                    g_pending.erase(g_pending.begin() + i);
-                } else {
-                    i++;
-                }
+            std::map<int, Bit32s>::iterator pend = g_slotId[s] >= 0 ? g_pending.find(g_slotId[s]) : g_pending.end();
+            if (pend != g_pending.end()) {
+                theirs = pend->second;
+                g_pending.erase(pend);
             }
             if (theirs > 0 && hits > 0) {
                 hits -= theirs;
@@ -263,15 +326,11 @@ void enemies_frame() {
     }
     // the others' damage to the map's tiles
     const Bit32u th = D(D_TILE_HITS), td = D(D_TILE_DEAD);
-    for (size_t i = 0; i < g_pending.size() && ram(th, 2 * kMapSize);) {
-        if (!(g_pending[i].index & kTileFlag)) {
-            i++;
-            continue;
-        }
-        const int spot = g_pending[i].index & ~kTileFlag;
+    for (std::map<int, Bit32s>::iterator it = g_pending.lower_bound(kTileFlag); it != g_pending.end() && ram(th, 2 * kMapSize);) {
+        const int spot = it->first & ~kTileFlag;
         if (spot >= 0 && spot < kMapSize && !host_readw(MemBase + td + 2 * spot)) {
             const Bit16s h = (Bit16s)host_readw(MemBase + th + 2 * spot);
-            const Bit16s after = (Bit16s)(h - g_pending[i].damage);
+            const Bit16s after = (Bit16s)(h - it->second);
             host_writew(MemBase + th + 2 * spot, (Bit16u)after);
             if (h >= 0 && after < 0) {
                 g_tileRemoteKill[spot] = true;
@@ -279,13 +338,9 @@ void enemies_frame() {
             }
             g_damageTaken++;
         }
-        g_pending.erase(g_pending.begin() + i);
+        g_pending.erase(it++);
     }
-    // (the others' damage to an enemy that has not come, or has gone: kept 4 s)
-    for (size_t i = 0; i < g_pending.size();) {
-        if (now - g_pending[i].at > 4000) g_pending.erase(g_pending.begin() + i);
-        else i++;
-    }
+    (void)now;
 }
 
 // --- drawing (natively, into the game's frame: its sprites' format, GFX_PutSprite's clipped way) -----------------
@@ -303,25 +358,120 @@ Bit32u item_mem(Bit32u item, Bit32u *size) {
     return mem;
 }
 
+// Each pilot's ship by its seat (the user, 2026-11-15: "draw the second player as green stripes instead of red and the
+// next as blue stripes instead of red and the last as pruple stripes if possible").  The ship's stripes are the
+// palette's red ramp (32..47, light to dark; the hull its greys): seat 1's are the green ramp (96..), seat 2's the blue
+// (128..), each two shades lighter; the palette has no purple, so seat 3's are a checker of the red and that blue,
+// which the eye mixes at the game's 320 x 200, by the sprite's own columns and rows (it does not crawl as the ship moves).  Seat 0 keeps the game's red.
+enum { kTints = 4 };
+inline Bit32u hd(const Bit8u *p) { return host_readd((HostPt)p); }
+inline Bit8u tint_px(Bit8u c, int tint, int x, int y) {
+    if (c < 32 || c >= 48 || tint <= 0) return c;
+    const int i = c - 32;
+    if (tint == 1) return (Bit8u)(96 + std::max(0, i - 2));
+    if (tint == 2) return (Bit8u)(128 + std::max(0, i - 2));
+    return ((x + y) & 1) ? c : (Bit8u)(128 + std::max(0, i - 2));
+}
+
 // GFX_PutSprite's sprite: a GFX_PIC (type 0, ..., width, height), then segments {x, y, offset, length} each with its
-// length's pixels, the last offset -1; clipped to the map (16..304) and the screen's rows
-void put_sprite(Bit32u pic, Bit32u size, int x, int y) {
+// length's pixels, the last offset -1; clipped to the map (16..304) and the screen's rows.  `pic` is the sprite's bytes
+// (the game's memory, or a copy of ours).
+void put_sprite(const Bit8u *pic, Bit32u size, int x, int y, int tint = 0) {
     const Bit32u buf = r32(D(D_DISPLAYBUFFER));
-    if (!pic || size < 0x14 || !ram(pic, size) || !ram(buf, 64000) || r32(pic) != 0) return;
-    Bit32u p = pic + 0x14;
-    const Bit32u end = pic + size;
-    for (int guard = 0; p + 16 <= end && guard < 512; guard++) {
-        const Bit32s sx = (Bit32s)r32(p), sy = (Bit32s)r32(p + 4), off = (Bit32s)r32(p + 8), len = (Bit32s)r32(p + 12);
+    if (!pic || size < 0x14 || !ram(buf, 64000) || hd(pic) != 0) return;
+    Bit32u p = 0x14;
+    for (int guard = 0; p + 16 <= size && guard < 512; guard++) {
+        const Bit32s sx = (Bit32s)hd(pic + p), sy = (Bit32s)hd(pic + p + 4), off = (Bit32s)hd(pic + p + 8),
+                     len = (Bit32s)hd(pic + p + 12);
         if (off == -1) break;
         p += 16;
-        if (len <= 0 || p + (Bit32u)len > end) break;
+        if (len <= 0 || (Bit32u)len > size - p) break;
         const int ox = x + sx, oy = y + sy;
         if (oy >= 0 && oy < 200) {
             const int a = std::max(ox, (int)kMapLeft), b = std::min(ox + len, (int)kMapRight);
-            if (b > a) memcpy(MemBase + buf + (Bit32u)(oy * 320 + a), MemBase + p + (Bit32u)(a - ox), (size_t)(b - a));
+            Bit8u *to = MemBase + buf + (Bit32u)(oy * 320);
+            if (b > a && tint <= 0) memcpy(to + a, pic + p + (Bit32u)(a - ox), (size_t)(b - a));
+            else for (int i = a; i < b; i++) to[i] = tint_px(pic[p + (Bit32u)(i - ox)], tint, i - x, sy);
         }
         p += (Bit32u)len;
     }
+}
+
+// a sprite's bytes in the game's memory (NULL: not there, or not all in memory)
+const Bit8u *item_bytes(Bit32u item, Bit32u *size) {
+    const Bit32u mem = item_mem(item, size);
+    return mem && *size >= 0x14 && *size < 0x100000 && ram(mem, *size) ? MemBase + mem : NULL;
+}
+
+// Our own ship in our seat's colour: the game draws it itself (GFX_PutSprite of curship [playerpic + g_flash]), so its
+// 14 frames are tinted where the game keeps them, in its archive's memory, while a wave is flown together, and put
+// back as they were at the wave's end.  Each frame of the wave they are looked at again (an item the game let go and
+// loaded again is as it was: tinted again).  The others' ships are drawn from the copies kept of them as they were.
+struct OwnFrame {
+    Bit32u item;
+    std::vector<Bit8u> was, tinted;
+    OwnFrame() : item(0) {}
+};
+enum { kOwnFrames = 14 };
+OwnFrame g_own[kOwnFrames];
+
+void tint_sprite(Bit8u *pic, Bit32u size, int tint) {
+    if (size < 0x14 || hd(pic) != 0) return;
+    Bit32u p = 0x14;
+    for (int guard = 0; p + 16 <= size && guard < 512; guard++) {
+        const Bit32s sx = (Bit32s)hd(pic + p), sy = (Bit32s)hd(pic + p + 4), off = (Bit32s)hd(pic + p + 8),
+                     len = (Bit32s)hd(pic + p + 12);
+        if (off == -1) break;
+        p += 16;
+        if (len <= 0 || (Bit32u)len > size - p) break;
+        for (Bit32s i = 0; i < len; i++) pic[p + (Bit32u)i] = tint_px(pic[p + (Bit32u)i], tint, sx + i, sy);
+        p += (Bit32u)len;
+    }
+}
+
+void own_forget() {
+    for (int i = 0; i < kOwnFrames; i++) g_own[i] = OwnFrame();
+}
+
+void own_restore() {
+    for (int i = 0; i < kOwnFrames; i++) {
+        OwnFrame &o = g_own[i];
+        Bit32u size = 0;
+        Bit8u *mem = o.item ? (Bit8u *)item_bytes(o.item, &size) : NULL;
+        if (mem && size == o.tinted.size() && memcmp(mem, &o.tinted[0], size) == 0) memcpy(mem, &o.was[0], size);
+        o = OwnFrame();
+    }
+}
+
+void own_tint(int tint) {
+    if (tint <= 0 || tint >= kTints) return;
+    for (int i = 0; i < kOwnFrames; i++) {
+        const Bit32u item = r32(D(D_CURSHIP) + 4 * (Bit32u)i);
+        bool twice = false;         // (the flash frames can be the plain ones again)
+        for (int j = 0; j < i && !twice; j++) twice = g_own[j].item == item;
+        Bit32u size = 0;
+        Bit8u *mem = item && !twice ? (Bit8u *)item_bytes(item, &size) : NULL;
+        OwnFrame &o = g_own[i];
+        if (!mem || size > 16384) {
+            if (o.item != item) o = OwnFrame();
+            continue;
+        }
+        if (o.item == item && o.tinted.size() == size && memcmp(mem, &o.tinted[0], size) == 0) continue;
+        o.item = item;
+        o.was.assign(mem, mem + size);
+        tint_sprite(mem, size, tint);
+        o.tinted.assign(mem, mem + size);
+    }
+}
+
+// a ship's frame as the game has it (not as tinted for our own seat)
+const Bit8u *ship_bytes(Bit32u item, Bit32u *size) {
+    const Bit8u *mem = item_bytes(item, size);
+    for (int i = 0; mem && i < kOwnFrames; i++) {
+        const OwnFrame &o = g_own[i];
+        if (o.item == item && o.tinted.size() == *size && memcmp(mem, &o.tinted[0], *size) == 0) return &o.was[0];
+    }
+    return mem;
 }
 
 void put_line(int x0, int y0, int x1, int y1, Bit8u colour) {
@@ -418,10 +568,11 @@ void report(double now) {
     RapLocal l;
     rap_local(&l);
     wclog(2, "Raptor: %.1fs: %u frames, %s, sector %d wave %d, ship at %d %d, energy %d, money %u; damage told %u, taken %u, "
-             "kills by the others %u; run %u; tiles destroyed %d; the others' ships drawn %u",
+             "kills by the others %u; run %u; tiles destroyed %d; the others' ships drawn %u; fast-forwarded %u at frame %u",
           now / 1000.0, g_frames, l.inWave ? "in a wave" : "not in a wave", l.game, l.wave, l.x, l.y, l.shield,
-          r32(D(D_PLR_SCORE)), g_damageSent, g_damageTaken, g_remoteKills, rap_session_run(), l.inWave ? tiles_dead() : 0, rap_session_drawn());
-    g_frames = g_damageSent = g_damageTaken = g_remoteKills = 0;
+          r32(D(D_PLR_SCORE)), g_damageSent, g_damageTaken, g_remoteKills, rap_session_run(), l.inWave ? tiles_dead() : 0, rap_session_drawn(),
+          g_catchFrames, g_frame);
+    g_frames = g_damageSent = g_damageTaken = g_remoteKills = g_catchFrames = 0;
 }
 
 }  // namespace
@@ -530,14 +681,15 @@ void rap_set_wave(int game, int wave, Bit32u diff, int plrdiff) {
     w32(D(D_CUR_GAME), (Bit32u)game);
     w32(D(D_GAME_WAVE) + 4 * (Bit32u)game, (Bit32u)wave);
     w32(D(D_CUR_DIFF), diff);
-    w32(D(D_CURPLR_DIFF), (Bit32u)plrdiff);
+    // (the pilot's difficulty is 0 training .. 3 elite: another word is not a game's, and ours stays)
+    if (plrdiff >= 0 && plrdiff <= 3) w32(D(D_CURPLR_DIFF), (Bit32u)plrdiff);
 }
 
 void rap_take_hits(const std::vector<std::pair<int, int> > &hits) {
-    const double now = PIC_FullIndex();
-    for (size_t i = 0; i < hits.size() && g_pending.size() < 512; i++) {
-        Pending p = { hits[i].first, (Bit32s)hits[i].second, now };
-        g_pending.push_back(p);
+    for (size_t i = 0; i < hits.size(); i++) {
+        std::map<int, Bit32s>::iterator it = g_pending.find(hits[i].first);
+        if (it != g_pending.end()) it->second += (Bit32s)hits[i].second;
+        else if (g_pending.size() < kMaxPending) g_pending[hits[i].first] = (Bit32s)hits[i].second;
     }
 }
 
@@ -578,7 +730,11 @@ void rap_draw_flames(int bank, int x, int y) {
 // ship's current one (the game would load it from its archive in the middle of the frame).
 void rap_add_shadow(Bit32u item, int x, int y) {
     if (!g_found) return;
-    if (!item_mem(item, NULL)) item = r32(D(D_CURSHIP) + 4 * r32(D(D_PLAYERPIC)));
+    // (the game itself draws what its table holds: another pilot's frame is one of the ship's 16, curship's, as its game
+    // sends it -- any other item is not put there)
+    bool ships = false;
+    for (Bit32u k = 0; k < 16 && !ships; k++) ships = item != 0 && r32(D(D_CURSHIP) + 4 * k) == item;
+    if (!ships || !item_mem(item, NULL)) item = r32(D(D_CURSHIP) + 4 * r32(D(D_PLAYERPIC)));
     const Bit32s n = (Bit32s)r32(D(D_NUM_SHADOWS));
     if (n < 0 || n >= g_maxShadows) return;
     const Bit32u at = D(D_SHADS) + 12 * (Bit32u)n;
@@ -588,15 +744,16 @@ void rap_add_shadow(Bit32u item, int x, int y) {
     w32(D(D_NUM_SHADOWS), (Bit32u)(n + 1));
 }
 
-void rap_draw_ship(Bit32u item, int x, int y) {
+void rap_draw_ship(Bit32u item, int x, int y, int seat) {
+    if (!g_found) return;
     Bit32u size = 0;
-    Bit32u pic = item_mem(item, &size);
+    const Bit8u *pic = ship_bytes(item, &size);
     if (!pic) {
         // (a frame not in memory here: our own ship's current one, the same set)
         const Bit32u own = r32(D(D_CURSHIP) + 4 * r32(D(D_PLAYERPIC)));
-        pic = item_mem(own, &size);
+        pic = ship_bytes(own, &size);
     }
-    put_sprite(pic, size, x, y);
+    put_sprite(pic, size, x, y, seat > 0 && seat < kTints ? seat : 0);
 }
 
 void rap_draw_shots(const std::vector<Bit32u> &s, int shipX, int shipY) {
@@ -612,7 +769,7 @@ void rap_draw_shots(const std::vector<Bit32u> &s, int shipX, int shipY) {
             continue;
         }
         Bit32u size = 0;
-        const Bit32u pic = item_mem(s[i] & 0x0FFFFFFF, &size);
+        const Bit8u *pic = item_bytes(s[i] & 0x0FFFFFFF, &size);
         if (kind == 2) {
             if (i + 2 >= s.size()) break;
             const int top = (int)(Bit32s)s[i + 2];
@@ -637,6 +794,15 @@ bool rap_script_item(const std::string &item, double t) {
     if (item.compare(0, 9, "!rapshot=") == 0) {
         const size_t c = item.find(':');
         if (c != std::string::npos) g_shotsAt.push_back(std::make_pair((Bit32u)atoi(item.c_str() + 9), item.substr(c + 1)));
+        return true;
+    }
+    if (item.compare(0, 11, "!raplayers=") == 0) {
+        LayerShots l;
+        char prefix[64] = "";
+        if (sscanf(item.c_str() + 11, "%u:%u:%63s", &l.first, &l.last, prefix) == 3) {
+            l.prefix = prefix;
+            g_layersAt.push_back(l);
+        }
         return true;
     }
     if (item.compare(0, 8, "!rapgod=") == 0) {
@@ -672,9 +838,109 @@ bool rap_fast_hook(Bit32u eip) {
     return false;
 }
 
+namespace {
+
+// --- the quick start ---------------------------------------------------------------------------------------------
+
+// The pilot's name and call sign: WCCALLSIGN as the game's font has it (capitals, digits, a space, - and .), at most 11
+// characters (the callsign's 12 bytes with their end), "PILOT" when nothing is left.
+std::string quick_callsign() {
+    std::string out;
+    const char *env = getenv("WCCALLSIGN");
+    for (const char *c = env ? env : ""; *c && out.size() < 11; c++) {
+        const char u = (char)toupper((unsigned char)*c);
+        if ((u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || u == '-' || u == '.' || (u == ' ' && !out.empty())) out += u;
+    }
+    while (!out.empty() && out[out.size() - 1] == ' ') out.erase(out.size() - 1);
+    return out.empty() ? "PILOT" : out;
+}
+
+// A function of the game called from main's call of WIN_MainMenu: it returns there (the place watched again: the next
+// step).  The program is flat (DOS/4GW: SS's base 0), its calls Watcom's register calls (the first argument in eax).
+void quick_call(Bit32u fn, Bit32u eax) {
+    reg_esp -= 4;
+    w32(reg_esp, g_places[P_Q_MENU]);
+    reg_eax = eax;
+    reg_eip = fn;
+}
+
+// main's call of WIN_MainMenu, a quick start pending: the pilot made, step by step, as WIN_Register makes one
+void quick_menu() {
+    const Bit32u plr = D(D_PLR_SWEAPON) - 40;
+    switch (g_quickStep++) {
+    case 0: {
+        const std::string name = quick_callsign();
+        const char *d = getenv("WCQUICKDIFF");
+        const int diff = d && d[0] >= '0' && d[0] <= '3' ? d[0] - '0' : 2;     // (DIFF_2, Veteran, one above Rookie: the user, 2026-12-05)
+        if (!ram(plr, 88)) { g_quickStep = 99; return; }
+        memset(MemBase + plr, 0, 88);
+        memcpy(MemBase + plr, name.c_str(), name.size());          // name [20] (the game's own sets it to the call sign)
+        memcpy(MemBase + plr + 20, name.c_str(), name.size());     // callsign [12]
+        w32(plr + 40, 0xFFFFFFFFu);                                 // sweapon EMPTY
+        for (int i = 0; i < 4; i++) w32(D(D_PLR_DIFF) + 4 * (Bit32u)i, (Bit32u)diff);
+        w32(plr + 80, diff == 0 ? 1 : 0);                           // trainflag
+        w32(plr + 84, diff == 0 ? 0 : 1);                           // fintrain
+        w32(D(D_CUR_GAME), 0);
+        for (int i = 0; i < 4; i++) w32(D(D_GAME_WAVE) + 4 * (Bit32u)i, 0);
+        w32(D(D_INGAMEFLAG), 0);
+        wclog(1, "Raptor: quick start: pilot %s (difficulty %d), Bravo's first wave", name.c_str(), diff);
+        quick_call(g_fnObjsInit, 0);
+        return;
+    }
+    case 1: quick_call(g_fnSetDiff, 0); return;
+    case 2: quick_call(g_fnObjsAdd, 0); return;             // S_FORWARD_GUNS
+    case 3: case 4: case 5: quick_call(g_fnObjsAdd, kEnergy); return;
+    case 6:
+        w32(plr + 36, 10000);                               // plr.score: the new pilot's money
+        quick_call(g_fnGetNext, 0);
+        return;
+    default:
+        // (the menu not called: WIN_MainLoop next, the hangar and the ship computer passed by)
+        reg_eip = g_places[P_Q_MENU] + 5;
+        g_quick = false;
+        g_quickFly = g_quickStep == 8;
+        g_quickStep = 0;
+        return;
+    }
+}
+
+// a quick start's place: true when it was one
+bool quick_hook(Bit32u eip) {
+    if (!g_quickOn) return false;
+    if (eip == g_places[P_Q_CREDITS] || eip == g_places[P_Q_PLAYMAIN]) {
+        if (g_quick) reg_eip = eip + 5;                     // (the credits, the intro: not shown)
+        return true;
+    }
+    if (eip == g_places[P_Q_MENU]) {
+        if (g_quick) quick_menu();
+        return true;
+    }
+    if (eip == g_places[P_Q_HANGAR]) {
+        if (g_quickFly) {
+            reg_eax = 2;                                    // HANG_MISSION
+            reg_eip = eip + 5;
+        }
+        return true;
+    }
+    if (eip == g_places[P_Q_SHIPCOMP]) {
+        if (g_quickFly) {
+            w32(D(D_CUR_GAME), 0);                          // Bravo
+            w32(D(D_GAME_WAVE), 0);
+            reg_eax = 1;
+            reg_eip = eip + 5;
+            g_quickFly = false;
+        }
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
 void rap_check_hooks(Bit32u eip) {
     if (!g_found) return;
     if (rap_fast_hook(eip)) return;
+    if (quick_hook(eip)) return;
     if (eip == g_places[P_FRAME]) {
         g_frame++;
         g_frames++;
@@ -691,6 +957,7 @@ void rap_check_hooks(Bit32u eip) {
             if (energy && (Bit32s)r32(energy + 8) > 0) w32(energy + 8, 100);
         }
         if (rap_session_run()) {
+            own_tint(rap_session_seat());
             enemies_frame();
             RapLocal l;
             rap_local(&l);
@@ -699,6 +966,19 @@ void rap_check_hooks(Bit32u eip) {
                 deadSentRun = rap_session_run();
                 rap_session_dead();
             }
+        }
+    } else if (eip == g_places[P_DRAW_BEGIN]) {
+        // Behind the farthest pilot of our run (come in late, a slow machine): this frame not drawn and not waited for,
+        // our ship unhurt, until we are level (nobody waits for us: rap_session_catching)
+        const Bit32u energy = r32(D(D_P_OBJS) + 4 * kEnergy);
+        if (g_inWave && rap_session_run() && rap_session_catching(g_frame)) {
+            // (unhurt: the energy it had as the catching up began, whatever came at it unseen)
+            if (energy && g_catchEnergy < 0) g_catchEnergy = (Bit32s)r32(energy + 8);
+            if (energy && g_catchEnergy > 0 && (Bit32s)r32(energy + 8) < g_catchEnergy) w32(energy + 8, (Bit32u)g_catchEnergy);
+            reg_eip = g_places[P_WAIT];
+            g_catchFrames++;
+        } else {
+            g_catchEnergy = -1;
         }
     } else if (eip == g_places[P_SHOTS]) {
         const Bit32u th = D(D_TILE_HITS);
@@ -722,7 +1002,17 @@ void rap_check_hooks(Bit32u eip) {
             if (rap_session_run()) reg_eip = eip + 6;       // (the others' kill: no money here)
         }
     } else if (eip == g_places[P_DRAW]) {
+        std::string layers;
+        for (size_t i = 0; i < g_layersAt.size(); i++) {
+            if (g_inWave && g_frame >= g_layersAt[i].first && g_frame <= g_layersAt[i].last) {
+                char n[16];
+                snprintf(n, sizeof n, "%04u", g_frame);
+                layers = g_layersAt[i].prefix + n;
+            }
+        }
+        if (!layers.empty()) write_frame(layers + "-game");
         if (rap_session_run()) rap_session_draw();
+        if (!layers.empty()) write_frame(layers + "-ours");
     } else if (eip == g_places[P_ADD]) {
         const Bit32u cur = reg_eax, base = r32(D(D_CSPRITE));
         g_pendingAdd = cur >= base && (cur - base) % kCspriteSize == 0 ? (int)((cur - base) / kCspriteSize) : -1;
@@ -760,6 +1050,12 @@ void rap_check_hooks(Bit32u eip) {
         rap_session_wave_start();
     } else if (eip == g_places[P_GAME_END]) {
         g_inWave = false;
+        // (a quick start's pilot shot down: the next main menu makes another)
+        if (g_quickOn) {
+            const Bit32u energy = r32(D(D_P_OBJS) + 4 * kEnergy);
+            if (!energy || (Bit32s)r32(energy + 8) <= 0) g_quick = true;
+        }
+        own_restore();
         rap_session_wave_end();
     } else if (eip == g_places[P_LAUNCH]) {
         if (g_launchReleased) {

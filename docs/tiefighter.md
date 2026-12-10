@@ -40,10 +40,55 @@ pilots with the campaign done, for a start past the training.
 ## 2. The page
 
 `web/gamefiles.js` registers `tf`: detected by `TIE.EXE`, run as `tie`,
-`image: "game.gog"` (mounted as drive D by `imgmount ... -t iso` before the
-game: web/wc.js), `keep: ["IMUSE.INI"]` (the installer-junk rule drops
+`disc: tfDisc` (drive D before the game, web/wc.js: an image whose top
+holds `Z_TIE__.EXE`, any name -- GOG's `game.gog`, Steam's `game.fil` in its
+`collectors_cd` folder -- by `imgmount ... -t iso`; else the folder holding
+the disc's `VOICE\` by `mount d ... -t cdrom`, where the game also checks
+`ASTREAM\`.  Until 2026-12-06 the page mounted `game.gog` by name only: a
+Steam copy stopped at once, "ERROR #3: You must insert TIE-Fighter CD into
+your cd-rom drive", and players renamed game.fil to game.gog;
+scripts/web-tf-layouts.mjs checks the layouts), `keep: ["IMUSE.INI"]` (the installer-junk rule drops
 `.ini` files otherwise), the machine GOG's configuration asks for, 60,000
 cycles, `noFlight` and `multiplayer: false` until there is a session.
+
+The in-flight map's icons, `RESOURCE\ICONS640.ICO` and `MAPICONS.ICO`, are
+`.ico` files, which the same rule dropped (GOG's Windows icons are): the
+map (M in flight) found no ICONS640.ICO and asked for the CD (the user,
+2026-11-15: "hitting m immediately crashed the game on the missing file
+RESOURCE\icons640.ico and it asked me to insert the CD").  Both are kept
+now (`keep`), and a copy of the game kept in a browser before that gets
+them from the disc at the launch (`prepare`: `tfIconsFromDisc` reads them
+out of game.gog, ISO 9660 in raw 2,352-byte sectors, the same bytes as the
+installer's), so nobody has to drop the installer again.  The rule itself
+is now the other way round (the user: "can we ensure there aren't more gaps
+like this one? ... can we do a comparison and see which other files were left
+out accidentally"): everything under the game's folder is kept but the
+installer's folders, GOG's metadata (goggame-*, webcache.zip), PDFs,
+shortcuts and Windows DLLs.  The comparison, every archive the page takes
+listed by name and run through the page's own `identifyGame`: under the
+old rule TIE lost the two icons, Terminal Velocity (GOG's and the
+shareware) ULTRAMID.INI (the Gravis UltraSound's MIDI settings, read by
+ULTRAMID.EXE and its sound setup, not with the Sound Blaster), TRI.GIF,
+TVDWANGO.ZIP and DUKE3D2.ZIP (named by none of its programs); the Wing
+Commanders (1.01 and both Anniversary Editions), Privateer, Raptor (Steam's
+and the shareware) and the TIE demo lost nothing but manuals, GOG's files
+and DOSBox.  GOG's `__support/save` (TIE's TOPACE10.TFR, WC1's GAMEDAT
+saves) stays out: GOG's own DOSBox never mounts it either (C: is the
+install folder with a cloud_saves overlay).
+
+**The emulated CPU in the browser** (2026-11-15, the user: "the sound was
+very choppy at the base until I hit CNTRL-F11 three times. In flight things
+got a bit choppy for busy scenes").  A fixed 60,000 cycles is more than a
+browser keeps up with in TIE: measured in headless Chrome on this machine
+(the key script's `!cycles` every 2 s, emulated against real time), the
+concourse ran at 75% of real time and the flight at 86 to 88%, so the sound
+starved (the concourse's code is the heavier a cycle).  Now `cyclesAuto`:
+`cycles=max limit 60000`, DOSBox's own adjustment, which in the browser
+build aims at 60% of the main thread for the emulator (`CPU_USAGE_TARGET`),
+the rest for the browser's sound and picture.  Measured: 100% of real time
+at the concourse and in flight, the cycles between some 32,000 and 55,000
+(means 37,700 at the concourse, 37,000 to 43,000 in flight).  `?cycles=N`
+on the page still fixes N; Ctrl+F11 and Ctrl+F12 change the share.
 
 The browser's cache (IndexedDB) refused the game in one record: Chrome
 keeps a record under some 127 MB ("the serialized keys and/or value are too
@@ -548,6 +593,17 @@ move vector, the nine axis words, type).
   in its flight carried the two lines above (the line wraps at the picture's
   edge), the guest's own flight none; the host's carried the guest's
   launch.
+* **Cut down, 2026-11-15** (the user: "the whole "None - Select in mission
+  select" copy was very disconcerting. We need to minimize the added output
+  text using the overlay in the game except for "All pilots report to
+  briefing""): the room's notices (who joined, launched, landed, left, the
+  mission flown, the pairings, the Z-95 challenge, a flight's end for the
+  room) go to the log alone (`notice`).  Over the picture (`show`) only the
+  PA's call ("PA: All pilots, report to the briefing room.", while it
+  speaks, every 20 s; where the host is, in the log), the pilots' own chat
+  lines, a launch held for the host ("Waiting for HOST to launch", with
+  "(Esc: fly alone)" while the flight's start waits), and F12's answer, one or two words
+  ("Flight: point to aim").  The demo's the same (docs/tiedemo.md).
 
 ### Step 4: the mission everybody flies (2026-11-06)
 
@@ -696,6 +752,181 @@ move vector, the nine axis words, type).
   `laserxold..`, 0xEAB90 to 0xEABD8).  `collide_damagecraft`'s entry: this
   game damages only the craft it flies, and from a bolt only one whose
   shooter it flies (collisions included); its own calls go through.
+  Since 2026-11-15 a bolt made from another machine's report that hits a
+  craft this machine flies passes at `collide_laserhitcraft`'s entry (no
+  flash, no hit: the shooter's machine says whether it hit, and its word
+  brings the flash with the hit).  Before, each such bolt flashed on our
+  craft with its damage skipped, hits its machine never saw among them (the
+  user, of the demo: "I would get randomly blast animations on my ship here
+  and there--they weren't actually hurting me").
+* **Craft named by identity, not slot** (2026-11-15, the user: "I don't
+  understand why TIE Demo would drift but TIE CD would not. We should have
+  the same mechanisms for both").  Both sessions now share
+  src/cpu/wcnet_tie_ident.h: every message names a craft by its flight
+  group and the order of its arrival in it (`kIdent | fg << 8 | arrival`),
+  each machine finding its own slot; the owners' table carries the
+  identities (TieOwners.craft); kills check the identity at each call; a
+  craft the host's table has gone without for 4 s is flown here.  The
+  CD's slots part the same way as the demo's: measured, two machines
+  through HG3M (the Z-95 challenge) with both scripted pilots fighting,
+  `!tiecraft` on both every 15 s: at 255 s the host still had group 10's
+  explosions in slots 4 and 5, so group 12's second craft took slot 6
+  there and slot 4 on the guest; by slot, every message about it went to
+  the wrong craft.  A craft's exit (hyperspace, hangar) is now sent from the
+  scan that sees its slot change, by its identity.  Measured after (the
+  same run, 340 s, four launches): while both flew, every craft alive on
+  both was matched by identity, each within 0.27 km of its owner's place,
+  the slots apart as before; no message named a craft the other machine
+  lacked; the guest's 12 hits all applied on the host, 5 of the host's 6 on
+  the guest; kills credited across (1 and 4).  The demo again after the
+  move to the shared header (scripts/tdmnet-duo.sh, 300 s): every craft
+  matched, the slots apart at up to 3 places.
+* **A carrier's drop-off is made on every machine** (2026-11-16, the user:
+  "this sounds serious can you fix").  `paiman_dropoffmaneuver` (0x3CA94), a
+  carrier at its drop point, makes a craft of the group it drops off with
+  `create_startflightgroup` (0x1706C) and the drop's number, `fgcnt`
+  (0xD3576) the group and `leaderflag` (0xD3586) the group's leader it is
+  placed by, the AI context (0xEB104, 52 bytes; its first word the carrier)
+  and `craftptr` (0xEB28C) saved around it (OpenTIE's addresses, the same
+  build's).  That runs where the carrier's AI runs: its owner's machine
+  alone, so the others never had the craft.  The missions (each flight
+  group's three orders at +0x68, 18 bytes each; OpenTIE's names: 17 Pick
+  Up, 18 Drop Off): 20 drop-offs in 7 missions, mostly minelayers dropping
+  mines (static objects, which nothing else syncs: a field one pilot alone
+  could see and hit), and B9M4DW's transport dropping the TIE Defender
+  prototypes.  Now `create_startflightgroup`'s entry is watched: called from
+  the drop-off maneuver (its return address inside it) for a carrier this
+  machine flies, the drop goes to the others (TieEvent kind 5: the group,
+  the drop's number, the leader's identity, the new craft's identity); for a
+  carrier another machine flies (ours far off, flown by our AI) the call is
+  skipped, its owner's word coming.  The others make it with the same call
+  through the trampoline, `fgcnt` and `leaderflag` written and the AI
+  context and `craftptr` kept around it.  A dropped craft is no arrival in
+  its group's count (two carriers of two machines dropping into one group
+  at once would make them in two orders): its identity is its carrier's, its
+  group's and its number in the group (`TieIdents::drop`; the carrier and the
+  number alone collide: B9M4DW's transport drops craft 0 of group 1, then
+  craft 0 of group 2), given to the craft the scan next finds in that group.  Measured, B1M5GM (two minelayers, Modd and Leven, a
+  mine group each), two machines: the guest flew the minelayers, sent the
+  drops, and the host made them: the mines on both in the same static slots
+  at the same place (4.05, -4.65, -0.23 and +0.23 km) for the rest of the
+  flight; before, the host had none.  B9M4DW (the transport Mharsup drops
+  the two TIE Defender prototypes some 9 minutes in), two machines, 700 s:
+  the host flew the transport and sent both drops; the guest made both, each
+  prototype then on both machines with the same identity, in the same slot,
+  within 0.07 km of its owner's place.
+* **Dockings are made on every machine: boardings, pick-ups, a reload
+  craft's call** (2026-11-16, the user: "we must fix all these not synced
+  items--especially if the guest 'owns' those ships. Could we have it so that
+  only the host can ever own ships that are doing docking operations or
+  dropping or picking up craft").  The missions' docking orders (OpenTIE's
+  numbers): 12 to 16 Board to Deliver, Take, Exchange, Capture, Destroy, 17
+  Pick Up, 31 and 32: 98 Board to Deliver in 62 missions (most of them the
+  reload craft a pilot calls with Shift-B, "Board me to reload and repair"),
+  100 Board to Capture in 40, 39 Board to Take in 18, 60 Pick Up in 14,
+  and a few more.  All run in `paiman_boardmaneuver` (0x3B350; MODE_Board,
+  CraftData +0x61 = 18), its step at +0x62:
+  * 0, to the dock point; 1, aligning there and docked within 16 units
+    ("[*] has docked with [*]", the boarder's voice);
+  * 2, its delay (+0x64 counting down; a called reload craft rearms and
+    repairs the pilot who called it meanwhile, one round a pass, the delay
+    drawn out while it does: the target is `pending_radio_command`, +0x3C);
+  * at the delay's end the transfer: by the order (+0x24) the cargo moved
+    (0x1C to 0x1E), the target captured (0x1F: its side, its plan begun
+    again, the captured counts), set to blow (0x20), picked up (0x21: towed,
+    +0x3E `tow_slave_ref` and the target's +0xB7 |= 0xC0, pinned to its tug
+    by `move_moveobjects` and gone with it through hyperspace or into a
+    hangar), delivered (0x22) or repaired (0x44); then the inspected, boarded
+    and docked counts the goals read;
+  * 3, backing off.
+
+  It runs where the boarder's AI runs, its owner's machine, and a copy far off
+  that another machine's AI flies did the same at its own time.  Now:
+  * **The owner sends the dock and the transfer** (TieEvent kinds 6 and 7:
+    the boarder, its target, an identity, or a static object as 0x40000000 |
+    its index, and its order).  The boarding routine's entry is watched: a
+    craft of ours aligning (step 1) is looked at again at the next frame (at
+    step 2: docked, sent); one at step 2 with its timer out makes its
+    transfer in this call (sent).  A copy another machine flies is kept from
+    both (the call skipped, returning 0), its owner's word making them.
+  * **The others make the same call on their copy**: the game's
+    `pai_setupcraftaivars` (0x3591C) for the boarder, `craftptr` set and
+    both (with the 52-byte AI context) put back after; the copy's target,
+    order and step written first.  A transfer is one call (step 2, the timer
+    0).  A dock is two: the first (step 1) finds the dock point (the push it
+    leaves at +0x92, +0x96, +0x9A), the copy is put there, the second docks,
+    with its message and voice.
+  * **A towed craft leaving with its tug** is sent as exit 5 or 6 (with the
+    hyperspace, into a hangar): the others score it as the game does, carried
+    (kind 7: captured), then the count, with no message of its own.
+  * **A craft's boarded count** (+0x49, its own AI's: the boarded count and
+    "left unboarded" read it) goes with its owner's reports (TieCraft
+    `boarded`).
+  * **The host flies them** (the user's rule): a craft whose group has a
+    docking or drop-off order, one boarding or dropping off now, one captured
+    or towed (+0xB7), and the craft a craft of the host's is boarding; at
+    once, not after the second's hold the other changes wait.
+  * **But a reload craft serves the guest who called it from that guest's
+    machine**: the rearming is of the caller's own craft, its missiles and
+    systems kept on its machine alone.  Its Shift-B on a craft the host
+    flies (its copy's `pending_radio_command` our craft, its plan 28) is sent
+    (kind 8); the host gives it to that guest until 12 s after its transfer
+    (the guest gone, another craft in its slot, or 20 minutes: the service
+    over), unless it serves the host already.
+  * Aids: `!tiecraft` shows a boarding (`board<step>><target>`), `dock<flags>`,
+    `tows<slot>`, `boarded<n>`, our own craft's warheads (`ammo<n>`), each
+    craft's owner (`p<seat>`) and the groups' counts the goals read
+    (`counts: fg<n>:h/g/c/i/b/d`: hyperspaced, hangar, captured, inspected,
+    boarded, docked); `!tieammo=<n>` sets our warheads; `!tietarget=any:<ship>`
+    targets the nearest of a ship index on any side.
+
+  Measured, two native machines (`scripts/tfnet-duo.sh`, the pilots idle):
+  * B2M3IW: the host's Lambda (Board to Capture) docked with the Glas; the
+    guest made the dock, both copies then at the same dock point (-10.94,
+    0.03, 1.92 km and -10.95, 0.03, 1.91), step 2 on both.  It never
+    transferred: under fire, its systems out, the game called the boarding
+    off itself (`paiorder_abortboardorder`), and it was destroyed.
+  * HA1W (a training mission whose C.M. Cadiy waits to resupply): the guest,
+    its warheads set to 1 each, targeted the Cadiy and pressed Shift-B.  The
+    host gave the guest the Cadiy; the guest's AI flew it in (at the game's
+    own pace, some 4.5 m/s: the same as for the host's own call, measured),
+    docked (the host made the dock), rearmed the guest's craft on the guest's
+    machine (its warheads 2 -> 8), transferred (the host made it); both
+    machines then counted the same: the guest's group boarded 1, the Cadiy's
+    docked 1.  The service over, the host flew the Cadiy away on both
+    machines (within 0.03 km).  (The first try's 5-minute cap ended the
+    service before its transfer: the cap is 20 minutes now.)
+  * B6M3GW (440 s): the rebels' two Storms (Board to Capture) docked with the
+    Anterab and the Degathem and captured them 40 s later, sent and made on
+    the guest: on both machines both craft then carried the capture (+0xB7
+    0x8D: 0x80 | the Storms' group), and the counts were the same (each
+    captured 1 and boarded 1, the Storms' group docked 2).  A copy's own
+    approach (step 0) is its own business: a held copy's maneuver still runs
+    every tick (only the planner is held), so the guest's Storm reached its
+    step 1 on its own and was held there until the host's dock.
+  * B5M3GW (pilots kept alive, `!tiegod=1`, 600 s): the rebels' AAA Tow and
+    A1 Tow each picked up one of the Pi containers (0x21): on both machines
+    the tug then towed it (`tows5`, the container's `dockC5`), the two
+    within 0.03 km of each other, and carried it into a hangar; the counts
+    the same at the end (the containers' group hangar 2, captured 4, boarded
+    2; each tug's hangar 1, docked 1).  There the guest's copies, 11 km off,
+    were its AI's (the far craft), and its tug carried its container in by
+    itself (the tow made there too), before the host's exits came.  Again
+    with the guest's far AI off (`WCNET_TIE_FAR_AI=0`, 320 s): the host sent
+    the container's exit 6 and the tug's exit 4, and the guest made both
+    (the container scored as carried, no message); the counts the same
+    (the containers' group hangar 1, captured 2, boarded 1; the tug's hangar
+    1, docked 1).
+* **A hyperspace arrival's scene names nothing.**  A mission that opens
+  with an arrival (HG3M) or a jump between regions shows a world of this
+  machine's own pilot's craft alone (`create_createhyperin`), each
+  machine's in its own slot (measured: the host's in slot 0, the guest's in
+  slot 1), until the mission is made again: counted, both would have been
+  "the group's first".  A flight whose first look finds `hyperspaceflag`
+  (0xEB75D) at 2 or more is such a scene, and 3 or more (in hyperspace,
+  which always ends in the mission made again) forgets every identity; the
+  mission's making begins them anew.  A pilot's own jump out (1 and 2; `h`
+  again calls it off in 1) keeps them.
 * **Deaths.**  A craft whose death timer runs (+0x2C) is reported dying;
   the others kill their copy with the game's own damage (a collision's,
   called until its death is under way, at most 12 times), so its explosion
@@ -787,7 +1018,18 @@ move vector, the nine axis words, type).
     x_per_tick`): a turn held is a spiral; the clean turn is a roll (Ins and
     Del, or the right button held with the stick across) and a pull.
   * **The pointer** steers by the square of its way out past the dead zone
-    (a quarter of the turn half way, the whole at the edge), given as mickeys
+    (a quarter of the turn half way, the whole at the edge; the dead zone a
+    box of 8 x 8 pixels of the 640 x 480 picture round the gunsight's middle
+    since 2026-11-17, the user's "just a handful of pixels ... more fine
+    grained control": it had been 4% of the travel each way, 21.5 pixels
+    across and 11.5 down; and at the box's edge the turn begins at the
+    slowest the game turns for, 1.7 mickeys a frame across and 1.3 up and
+    down on average, not at nothing: from nothing the first 30 pixels of the
+    mouse's travel turned nothing at all, the least given too seldom being
+    lost in the game's easing of its stick.  Measured, a still Z-95: nothing
+    3 pixels of the mouse's travel across or 7 down, 0.2 degree a second 6
+    across, 0.37 at 11, 0.6 at 10 up or down, nothing again back in the
+    middle; before, nothing at any of these), given as mickeys
     from nothing: below the game's least (17 a frame across, 33 up and down)
     that least now and then, the game's own easing of its stick smoothing it.
     Measured, a Z-95: the pointer 40 pixels out turned 0.8 degree a second,
@@ -796,11 +1038,22 @@ move vector, the nine axis words, type).
     line 0xD4C04 and 0xD4C00, half the view's width and depth 0xD4C18 and
     0xD4C16, `transfm2_screenyoffset` 0xEC170): at 640x480, 320 and 162 (the
     ring had been put 37.5% down, line 180, the gunsight's bottom mark).
+    Not drawn in the middle's dead zone (4% of the pointer's reach each way,
+    where the stick is still: some 11 pixels across and 6 up and down at
+    640x480), where it only sat over the gunsight's own marks (2026-11-15,
+    the user: "the mouse cursor in both tie fighter and tie demo was ugly when
+    right in the middle of the reticle--can we simply make it disappear").
   * **Space fires**: the mouse's left button, the game's trigger, held while
     it is.  TIE's own Space confirms what waits for it
     (`pstate.space_confirm_action`, 0xEB17E: a warhead's target, the
     flight's end, the reinforcements after Shift+S): then it is the game's.
     Measured: Space held 1.5 s, five shots.
+  * **Q is not passed to the game in flight** (2026-11-15, the user: "Q as
+    eject is punishing--can we disable that key -- I don't see a good reason
+    to have it in this setup"): TIE's Q asks whether to end the flight and
+    Space confirms it, and Space is our trigger, so a Q pressed by mistake
+    (RetroVega's roll key) and the next shot ejected the pilot.  The demo
+    the same (docs/tiedemo.md section 9).
   * **The comms prompt** (0, Enter sends; a tap of Shift opened it too until
     2026-11-10, when the user had it taken out: "Shift is right above the
     keypad and people are losing control all the time") was the Wing
@@ -1032,11 +1285,45 @@ the Jedi (seen from outside) as the reference.
   once, by the game's own sums (collide_damagecraft: the bolt's radius as the
   damage, a quarter on a freighter, a sixteenth on a starship or platform; the
   struck side's shield first, then the hull), but never a death, a system or
-  an ion bolt's overflow (the owner's), nor a starship's part; the owner's
-  figures wait 600 ms after it, and the owner applies the hit for good as
-  before.  A craft near a guest's crosshairs is the guest's (step 5): its
-  place is never written from the network there, so aiming at it is the
-  game's own motion.
+  an ion bolt's overflow (the owner's), nor a starship's part; the owner
+  applies the hit for good as before.  A craft near a guest's crosshairs is
+  the guest's (step 5): its place is never written from the network there, so
+  aiming at it is the game's own motion.
+  * **0 is the comms key, never the game's in flight** (2026-11-19, the user:
+    "the 0 button to chat raises the view to "high" can we intercept 0 in
+    flight and not send to the TIE demo or TIE CD").  The game's own 0 turns
+    the pilot's head to "FWD HIGH" and back.  In a room in flight the
+    emulator's prompt took the key already; alone, or typed in the flight's
+    scene before its first frame (the hyperspace arrival), it was the game's.
+    `tie_controls_key` keeps it in flight and in the flight's scene
+    (`tie_scene() == 3`).  Measured (the key script's 0 at 73 s, during the
+    arrival): before, the flight began at "FWD HIGH"; now in the forward
+    cockpit.  The demo's the same (docs/tiedemo.md section 9).
+  * **A shown hit is kept until its owner has it** (2026-11-19, found in the
+    demo's session by its sync test, docs/tiedemo.md section 5: the same
+    code).  The owner's figures used to wait 600 ms after a hit of ours:
+    under fire from here (a hit every half second) the copy ran on this
+    machine's sums alone for as long as the fire lasted, and a machine that
+    took the craft over went on from them.  Now a report's figures are always
+    written and our hits the owner has not dealt with yet are summed over
+    them again (`reshow`): each hit has its sender's serial (TieHit.serial),
+    every frame says how far its sender has dealt with each seat's hits
+    (TieFrame.hit_acks), a hit kept 2 s at most (0.6 s for an owner that
+    sends no counts: a page of before).
+  * The reports also carry a craft's warheads (TieCraft.warheads: the count
+    of every weapon slot in use, CraftData +0x142, for a craft seen with any):
+    a shot made here from a report takes none off the copy's.  And a dying
+    craft stays its owner's in the host's table.
+  * Measured (HG3M, both pilots flown by the rig's pilot at the rebels and
+    never shot down, `!tiegod=1`; `!tiecraft` now shows every craft's hull,
+    shields and warheads; the tables paired by the wall clock,
+    `WCNET_LOG_WALL=1`), 200 s of flight: the old way
+    (`WCNET_TIE_OLD_FIGURES=1`, kept for the comparison) had a pilot's craft
+    at 2,499 of 2,500 hull damage on the other machine for 6 and 8 s on end
+    and 12 of 98 tables with a hull difference; the new 6 of 96, each hits on
+    their way (one craft in two tables running, at other figures).  80 and 38
+    hits applied across the machines.  No AI craft fired a warhead in that
+    flight: the counts are carried as the demo's are, measured there only.
 * **Measured.**  Far (battle 1 mission 2, `!tieface=9` facing the platform
   from 7.6 km, throttle cut): 305 far shots made on the guest while it
   watched (the picture: green bolts by the platform); up to 14 far craft
@@ -1254,7 +1541,7 @@ we have at least a few gunboat missions around."
   pairing gives the guests' group a craft for each seat after the host's
   (the third the same as the second), and the host relays each guest's
   frames to the other.  The page's Players box stops at 3 (beta) for every
-  game.  `scripts/tfnet-duo.sh` takes `PLAYERS=3` (a second guest, GUEST2).
+  game (TIE Fighter's at 4 since 2026-11-21, below).  `scripts/tfnet-duo.sh` takes `PLAYERS=3` (a second guest, GUEST2).
 * **Measured.**  The Combat Chamber's first mission: the host, the guest and
   the third pilot fly craft 1, 2 and 3 of the player's group (objects 0, 1,
   2), each seen as a T/F on the other two machines, a guest's craft on the
@@ -1262,6 +1549,24 @@ we have at least a few gunboat missions around."
   mission 3: the host a gunboat (object 0), the two guests shuttles 1 and 2 of
   the guests' group (objects 2 and 3), each seen in its craft on the others,
   reports 16 to 20 ms old.
+
+### Four pilots (2026-11-21)
+
+* The user: "make a mode for tie fighter cd that supports 4 players (also beta
+  like 3)".  A page change: the registry's `maxSeats: 4` for `tf` (the
+  Players box takes 4, its "beta" shown from 3 on, as for every game); the
+  session has kept 8 seats' tables since step 2 and needed nothing new.
+  `scripts/tfnet-duo.sh` takes `PLAYERS=4` (a third guest, GUEST3, and a fifth
+  argument: its extra key script).
+* **Measured** (four machines over TCP, 2026-11-21).  The Z-95 challenge's
+  HG1W: the player's group of 1 made 4, the host craft 1, the guests 2, 3 and
+  4 (objects 0 to 3), every machine's craft list the same, each machine flying
+  its own craft and owning its share of the rest.  HB1W (a pairing): the host
+  a T/B (object 0), the guests' group 19 three T/Fs (objects 4 to 6), the four
+  machines' places for them within 0.1 km of each other at full throttle;
+  each pilot turned to face another (`!tieface`): the host saw the guests'
+  T/Fs, the first guest the host's T/B, the second and third guests each
+  other.
 
 ### The music in the browser (2026-11-07)
 

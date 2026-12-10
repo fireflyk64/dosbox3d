@@ -25,6 +25,9 @@ use p2p_lobby_client::{
     ConnectOptions, CreateOptions, Event, MessageKind, P2PGame, PlayerLeftReason,
 };
 
+mod chatfilter;
+mod hall;
+
 const LOG_ERROR: c_int = 0;
 const LOG_INFO: c_int = 1;
 const LOG_EVENT: c_int = 2;
@@ -82,11 +85,25 @@ struct Peer {
     /// The C side holds a stream for the current generation.
     attached: bool,
     inbox: VecDeque<Bytes>,
+    /// The bytes `inbox` holds.
+    inbox_bytes: usize,
     /// Best-effort datagrams, the newest `BEST_EFFORT_KEPT` of them.
     be_inbox: VecDeque<Bytes>,
 }
 
 const BEST_EFFORT_KEPT: usize = 64;
+/// The page's lobby messages not yet read, the newest kept.
+const PAGE_MESSAGES_KEPT: usize = 256;
+/// A page's lobby message is a line of JSON: anything longer is not kept.
+const PAGE_MESSAGE_MOST: usize = 64 * 1024;
+/// What a peer has sent that the game has not read: so many messages and
+/// bytes at most while the game holds its link, and fewer of a peer whose
+/// link nobody has taken (another guest's, which no guest reads). A peer
+/// that sends more has its link dropped: reliable messages cannot lose one.
+const INBOX_MOST: usize = 65536;
+const INBOX_BYTES: usize = 64 << 20;
+const UNTAKEN_INBOX_MOST: usize = 4096;
+const UNTAKEN_INBOX_BYTES: usize = 16 << 20;
 
 impl Peer {
     fn new() -> Self {
@@ -96,6 +113,7 @@ impl Peer {
             gen: 0,
             attached: false,
             inbox: VecDeque::new(),
+            inbox_bytes: 0,
             be_inbox: VecDeque::new(),
         }
     }
@@ -118,6 +136,7 @@ impl Peer {
         self.gen = self.gen.wrapping_add(1);
         self.attached = false;
         self.inbox.clear();
+        self.inbox_bytes = 0;
         self.be_inbox.clear();
     }
 }
@@ -127,6 +146,9 @@ struct State {
     /// The signaling WebSocket is up (new players can still join).
     signaling: bool,
     peers: Vec<Peer>,
+    /// The browser page's lobby messages ("WCL\x01"), with their senders: for
+    /// a native lobby that shows the page's roster and chat (wc1-re's).
+    page_inbox: VecDeque<(u16, Bytes)>,
 }
 
 impl State {
@@ -191,6 +213,20 @@ impl State {
     }
 
     fn deliver(&mut self, from: u16, data: Bytes) {
+        if is_lobby_message(&data) {
+            // The page's own, kept apart (src/wclobby_web.js drops them): left
+            // in the game's inbox, a browser guest's hello made the host accept
+            // a peer whose game had not said a word.
+            self.link_up(from);
+            if data.len() > PAGE_MESSAGE_MOST {
+                return;
+            }
+            if self.page_inbox.len() >= PAGE_MESSAGES_KEPT {
+                self.page_inbox.pop_front();
+            }
+            self.page_inbox.push_back((from, data));
+            return;
+        }
         if data.is_empty() {
             // Hangup marker from the peer.
             if let Some(p) = self.peer(from) {
@@ -207,6 +243,14 @@ impl State {
         // "connected" yet, this is as good as that.
         self.link_up(from);
         if let Some(p) = self.peer(from) {
+            let (most, bytes) =
+                if p.attached { (INBOX_MOST, INBOX_BYTES) } else { (UNTAKEN_INBOX_MOST, UNTAKEN_INBOX_BYTES) };
+            if p.inbox.len() >= most || p.inbox_bytes + data.len() > bytes {
+                log(LOG_INFO, format!("player {from} sent more than is kept unread: its link dropped"));
+                p.new_generation();
+                return;
+            }
+            p.inbox_bytes += data.len();
             p.inbox.push_back(data);
         }
     }
@@ -230,6 +274,12 @@ impl State {
             self.link_gone(id as u16, "lobby closed");
         }
     }
+}
+
+// Reliable messages starting with "WCL\x01" belong to the browser page's lobby
+// (chat, presence); a protobuf message can never start with 0x57 (wire type 7).
+fn is_lobby_message(data: &[u8]) -> bool {
+    data.len() >= 4 && data[..4] == [0x57, 0x43, 0x4c, 0x01]
 }
 
 struct Shared {
@@ -440,7 +490,12 @@ fn net_thread(
 
 fn spawn_hub(opts: ConnectOptions) -> Result<Hub, String> {
     let shared = Arc::new(Shared {
-        state: Mutex::new(State { closed: false, signaling: true, peers: Vec::new() }),
+        state: Mutex::new(State {
+            closed: false,
+            signaling: true,
+            peers: Vec::new(),
+            page_inbox: VecDeque::new(),
+        }),
         cv: Condvar::new(),
     });
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Ready>();
@@ -734,6 +789,7 @@ pub unsafe extern "C" fn wclobby_recv(
             return Some(Err(()));
         }
         if let Some(data) = p.inbox.pop_front() {
+            p.inbox_bytes = p.inbox_bytes.saturating_sub(data.len());
             return Some(Ok(data));
         }
         if !p.live() {
@@ -746,6 +802,43 @@ pub unsafe extern "C" fn wclobby_recv(
             let boxed: Box<[u8]> = data.to_vec().into_boxed_slice();
             let len = boxed.len();
             let raw = Box::into_raw(boxed) as *mut u8;
+            (*out).data = raw;
+            (*out).len = len;
+            1
+        }
+        Some(Err(())) => -1,
+        None => 0,
+    }
+}
+
+/// The browser page's lobby messages ("WCL\x01" and JSON), from any player:
+/// 1 with one (`*from_out` its sender), 0 at the timeout, -1 once closed.
+///
+/// # Safety
+/// `h` must be a live handle; `from_out` and `out` must be writable.
+#[no_mangle]
+pub unsafe extern "C" fn wclobby_recv_page(
+    h: *mut Hub,
+    timeout_ms: i32,
+    from_out: *mut u16,
+    out: *mut wclobby_buf,
+) -> c_int {
+    let hub = &*h;
+    let result = hub.shared.wait_until(timeout_ms, |st| {
+        if let Some(message) = st.page_inbox.pop_front() {
+            return Some(Ok(message));
+        }
+        if st.closed {
+            return Some(Err(()));
+        }
+        None
+    });
+    match result {
+        Some(Ok((from, data))) => {
+            let boxed: Box<[u8]> = data.to_vec().into_boxed_slice();
+            let len = boxed.len();
+            let raw = Box::into_raw(boxed) as *mut u8;
+            *from_out = from;
             (*out).data = raw;
             (*out).len = len;
             1

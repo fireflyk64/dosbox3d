@@ -21,7 +21,7 @@ try {
       // Only replace the host application scripts; exercise the production DOM, CSS and touch module unchanged.
       await page.route(url, (route) => route.fulfill({ contentType: "text/html",
         body: readFileSync(file, "utf8").replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "") }));
-      await page.route("**/touch.css", (route) => route.fulfill({ contentType: "text/css", body: readFileSync("web/touch.css", "utf8") }));
+      await page.route("**/touch.css", (route) => route.fulfill({ contentType: "text/css", body: readFileSync("retrovega/web/touch.css", "utf8") }));
       await page.goto(url);
       await page.evaluate(async () => {
         const screen = document.getElementById("screen");
@@ -31,7 +31,7 @@ try {
         window.test = { flying: false, keys: [], steering: [], canvasEvents: 0 };
         for (const ev of ["touchstart", "pointerdown", "mousedown"])
           canvas.addEventListener(ev, () => window.test.canvasEvents++);
-        const { initTouch } = await import("/web/touch.js");
+        const { initTouch } = await import("/retrovega/web/touch.js");
         window.test.controls = initTouch({
           log: () => {}, inFlight: () => window.test.flying,
           send: (key, down) => { window.test.keys.push([key, down]); return true; },
@@ -42,8 +42,7 @@ try {
       await page.locator("#canvas").tap({ position: { x: 150, y: 90 } });
       const roomEvents = await page.evaluate(() => window.test.canvasEvents);
       assert(roomEvents > 0, "room taps still reach the game");
-      await page.evaluate(() => { window.test.flying = true; });
-      await page.waitForFunction(() => !document.getElementById("touchMovement").hidden);
+      // (full screen before flight: in flight on its side the game fills the window, the page's buttons under it)
       if (name === "fullscreen") {
         await page.evaluate(() => {
           const b = document.createElement("button"); b.id = "testFull"; b.textContent = "Fullscreen";
@@ -52,10 +51,13 @@ try {
         await page.locator("#testFull").tap();
         await page.waitForFunction(() => !!document.fullscreenElement);
       }
+      await page.evaluate(() => { window.test.flying = true; });
+      await page.waitForFunction(() => !document.getElementById("touchMovement").hidden);
       await page.locator("#canvas").tap({ position: { x: 150, y: 90 } });
       assert.equal(await page.evaluate(() => window.test.canvasEvents), roomEvents, "cockpit taps are consumed");
       await page.locator("#touchFire").scrollIntoViewIfNeeded();
-      const boxes = await page.locator("#touch button, #touchStick").evaluateAll((items) => items.map((b) => {
+      // (the buttons shown: a game's own, like Terminal Velocity's roll, stay hidden on a page with no game)
+      const boxes = await page.locator("#touch button, #touchStick").evaluateAll((items) => items.filter((b) => !b.hidden).map((b) => {
         const r = b.getBoundingClientRect(); return { id: b.id, x: r.x, y: r.y, w: r.width, h: r.height };
       }));
       for (const b of boxes) {

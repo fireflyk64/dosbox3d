@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MMO Wing Commander Privateer</title>
+<meta name="description" content="How Wing Commander: Privateer became a game you fly with friends in the browser: pilots come and go in rooms of up to 32, each nav point run by one machine, the game's own code called from the emulator, a 640x400 picture and a crewed ship.">
+<meta name="author" content="danielrh">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://fireflyk64.github.io/makingprivateer/">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://fireflyk64.github.io/makingprivateer/">
+<meta property="og:title" content="MMO Wing Commander Privateer">
+<meta property="og:description" content="How Wing Commander: Privateer became a game you fly with friends in the browser: pilots come and go in rooms of up to 32, each nav point run by one machine, the game's own code called from the emulator, a 640x400 picture and a crewed ship.">
+<meta property="og:image" content="https://fireflyk64.github.io/makingprivateer/img-share.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="720">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="MMO Wing Commander Privateer">
+<meta name="twitter:description" content="How Wing Commander: Privateer became a game you fly with friends in the browser: pilots come and go in rooms of up to 32, each nav point run by one machine, the game's own code called from the emulator, a 640x400 picture and a crewed ship.">
+<meta name="twitter:image" content="https://fireflyk64.github.io/makingprivateer/img-share.jpg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* The Terminal Velocity post's tokens and faces; one 76ch column of bullets, pictures, clips and diagrams wider. */
+:root {
+  --bg: #f5f3ec; --fg: #1c221e; --muted: #5d6862; --panel: #ebe8de; --line: #cdc8b9;
+  --accent: #1e7a4c; --amber: #b07d0a; --blue: #3b55a8; --red: #b2432f;
+  --mono-bg: #0f1612; --mono-fg: #c9e6d2; --mono-dim: #7fa58d; --mono-hot: #f0c04a;
+  --display: "Chakra Petch", "Trebuchet MS", sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #0f1411; --fg: #dde5df; --muted: #93a098; --panel: #161c18; --line: #2b352f;
+  --accent: #5fd38d; --amber: #f0c04a; --blue: #8fa3ff; --red: #ef8a76;
+  --mono-bg: #090d0b; --mono-fg: #bfe3c9; --mono-dim: #6f9a7f; color-scheme: dark } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 16px; line-height: 1.55; -webkit-text-size-adjust: 100%; }
+.wrap { max-width: 1100px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 80px; }
+header.top { border-bottom: 1px solid var(--line); padding-bottom: 20px; margin-bottom: 28px; }
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+h1 { font-family: var(--display); font-weight: 700; font-size: clamp(32px, 6vw, 54px); line-height: 1.02; margin: 6px 0 14px; text-wrap: balance; }
+h2 { font-family: var(--display); font-weight: 600; font-size: 27px; line-height: 1.15; margin: 56px 0 10px; text-wrap: balance; scroll-margin-top: 20px; }
+h2 .n { color: var(--accent); font-family: var(--mono); font-size: 15px; font-weight: 500; margin-right: 10px; vertical-align: 4px; }
+main > p { max-width: 76ch; margin: 14px 0 18px; }
+ul.facts { padding-left: 22px; margin: 10px 0 18px; }
+ul.facts li { margin: 6px 0; max-width: 76ch; }
+ul.facts ul { padding-left: 20px; margin: 4px 0; }
+ul.lede li { font-size: 17.5px; color: var(--muted); }
+ul.lede li b { color: var(--fg); font-weight: 600; }
+nav.toc { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 20px; font-size: 14px; margin-top: 18px; }
+nav.toc a { color: var(--fg); text-decoration: none; border-bottom: 1px dotted var(--line); }
+nav.toc a:hover, nav.toc a:focus-visible { color: var(--accent); }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
+p.playnow { font-family: var(--display); font-weight: 600; font-size: 18px; margin: 18px 0 8px; }
+figure { margin: 22px 0 30px; max-width: 980px; }
+figure.narrow { max-width: 660px; }
+#fig-wait { max-width: 640px; }
+figcaption { font-size: 13.5px; color: var(--muted); margin-top: 8px; max-width: 80ch; }
+figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); background: #000; }
+/* game pictures are 320 x 200 pixels: crisp, not blurred, when the page draws them larger */
+img.px { image-rendering: pixelated; image-rendering: crisp-edges; }
+.note { border-left: 3px solid var(--amber); background: var(--panel); padding: 10px 16px 10px 14px; margin: 18px 0; max-width: 80ch; font-size: 14.5px; }
+.note > b { font-family: var(--display); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; font-size: 12.5px; color: var(--amber); }
+.note ul { margin: 6px 0 0; padding-left: 20px; } .note li { margin: 4px 0; }
+pre.data { background: var(--mono-bg); color: var(--mono-fg); font-family: var(--mono); font-size: 12.5px; line-height: 1.6; padding: 14px 16px; border-radius: 4px; overflow-x: auto; margin: 14px 0; max-width: 820px; }
+pre.data .c { color: var(--mono-dim); }
+pre.data .h { color: var(--mono-hot); }
+.tablewrap { overflow-x: auto; margin: 14px 0 22px; max-width: 900px; -webkit-overflow-scrolling: touch; }
+table { border-collapse: collapse; font-size: 14px; min-width: 520px; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--display); font-weight: 600; font-size: 13px; letter-spacing: .02em; color: var(--muted); border-bottom: 2px solid var(--line); }
+td.m { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 980px; }
+.two figure { margin: 0; }
+.two.steps { margin: 22px 0 8px; row-gap: 16px; }
+@media (max-width: 640px) { .two { grid-template-columns: 1fr; } }
+a.related { display: flex; gap: 14px; align-items: center; margin: 12px 0 0; padding: 10px 14px 10px 10px; max-width: 76ch; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--fg); text-decoration: none; }
+a.related:hover, a.related:focus-visible { border-color: var(--accent); }
+a.related img { flex: none; width: 128px; height: 80px; border-radius: 3px; object-fit: cover; border: 0; }
+.related-kicker { display: block; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.related-title { display: block; font-weight: 600; line-height: 1.3; margin: 2px 0; }
+a.related:hover .related-title { color: var(--accent); }
+.related-dek { display: block; font-size: 14px; line-height: 1.4; color: var(--muted); }
+figure video { display: block; width: 100%; height: auto; border: 1px solid var(--line); background: #000; }
+/* the charts: the page's colours (validated for both themes), thin marks, recessive grid */
+:root { --s1: #1e7a4c; --s2: #3b55a8; --s3: #b07d0a; }
+@media (prefers-color-scheme: dark) { :root { --s1: #36a86a; --s2: #7489ec; --s3: #c5952a; } }
+svg.chart { display: block; width: 100%; height: auto; max-width: 720px; font-family: var(--body); }
+svg.chart .grid { stroke: var(--line); stroke-width: 1; }
+svg.chart .ref { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 4; }
+svg.chart .tick { fill: var(--muted); font-size: 12px; }
+svg.chart .lab { fill: var(--fg); font-size: 13px; }
+svg.chart .val { fill: var(--fg); font-size: 12px; font-family: var(--mono); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+svg.chart .val.in { fill: var(--bg); stroke: none; }
+svg.chart .tick, svg.chart .lab { paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+svg.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; }
+svg.chart g.bar:hover path { opacity: .8; }
+figure.chart { max-width: 720px; }
+.narrow-only { display: none; }
+@media (max-width: 640px) { .wide-only { display: none; } .narrow-only { display: block; } }
+
+.sw { display: inline-block; width: .8em; height: .8em; border-radius: 2px; margin: 0 .25em 0 .6em; vertical-align: -1px; }
+footer { margin-top: 70px; border-top: 1px solid var(--line); padding-top: 16px; font-size: 13.5px; color: var(--muted); }
+@media (max-width: 520px) { h2 { font-size: 23px; } ul.lede li { font-size: 16px; } a.related img { width: 96px; height: 60px; } .related-dek { display: none; } }
+
+/* the diagrams: the page's own inks, both themes; on a phone they keep their size and scroll sideways */
+.figscroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+svg.dia { display: block; width: 100%; height: auto; max-width: 760px; font-family: var(--body); }
+svg.dia .bx { fill: var(--panel); stroke: var(--line); stroke-width: 1.2; }
+svg.dia .bx2 { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg.dia .bxa { fill: var(--panel); stroke: var(--accent); stroke-width: 1.6; }
+svg.dia .bxdim { fill: none; stroke: var(--line); stroke-dasharray: 3 3; }
+svg.dia .bxbad { fill: var(--panel); stroke: var(--red); stroke-width: 1.8; }
+svg.dia .bxgood { fill: var(--panel); stroke: var(--accent); stroke-width: 2.6; }
+svg.dia .t { fill: var(--fg); font-size: 14px; }
+svg.dia .th { fill: var(--fg); font-size: 15px; font-weight: 600; font-family: var(--display); }
+svg.dia .ts { fill: var(--muted); font-size: 13px; }
+svg.dia .tsm { fill: var(--muted); font-size: 12px; }
+svg.dia .tm { fill: var(--muted); font-size: 12px; font-family: var(--mono); }
+svg.dia .tmb { fill: var(--muted); font-size: 12px; font-family: var(--mono); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+svg.dia .ln { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+svg.dia .lna { stroke: var(--accent); stroke-width: 1.8; fill: none; }
+svg.dia .lnd { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+svg.dia .lnthick { stroke: var(--accent); stroke-width: 4; stroke-linecap: round; }
+svg.dia .lnlane { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 4; }
+svg.dia .ah { fill: var(--muted); }
+svg.dia .sys { fill: none; stroke: var(--line); stroke-width: 1.5; }
+svg.dia .nav { fill: var(--panel); stroke: var(--amber); stroke-width: 1.2; stroke-dasharray: 4 3; }
+svg.dia .pilot { fill: var(--accent); } svg.dia .pilotdim { fill: var(--muted); } svg.dia .pilotdecider { fill: var(--amber); }
+svg.dia .tpilot { fill: var(--bg); font-size: 14px; font-weight: 600; } svg.dia .tpilotsm { fill: var(--bg); font-size: 11px; font-weight: 600; }
+svg.dia .ringa { fill: var(--panel); stroke: var(--accent); stroke-width: 1.6; }
+svg.dia .ringb { fill: none; stroke: var(--amber); stroke-width: 1.4; stroke-dasharray: 6 4; }
+svg.dia .ringc { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 2 4; }
+svg.chart .pt { stroke: var(--bg); stroke-width: 2; }
+svg.chart .s1 { stroke: var(--s1); } svg.chart .s2 { stroke: var(--s2); } svg.chart .s3 { stroke: var(--s3); }
+svg.chart .pt.s1, svg.chart .bar.s1 { fill: var(--s1); } svg.chart .pt.s2, svg.chart .bar.s2 { fill: var(--s2); } svg.chart .pt.s3, svg.chart .bar.s3 { fill: var(--s3); }
+svg.chart .bar { stroke: none; } svg.chart .bartip { stroke: none; opacity: .45; fill: var(--bg); }
+svg.chart .tapband { fill: var(--panel); }
+svg.chart text.ts { fill: var(--muted); font-size: 13px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; color: var(--fg); margin: 8px 0 0; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.legend i.s1 { background: var(--s1); } .legend i.s2 { background: var(--s2); } .legend i.s3 { background: var(--s3); }
+figure.dia, figure.chart { max-width: 760px; }
+
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+<div class="eyebrow">dosbox3d · the multiplayer layer</div>
+<h1>MMO Wing Commander Privateer</h1>
+<a class="related" href="https://fireflyk64.github.io/makingtv/">
+  <img src="tv-thumb.webp" width="128" height="80" alt="">
+  <span>
+    <span class="related-kicker">Related: Terminal Velocity co-op</span>
+    <span class="related-title">4-player co-op for 1995's Terminal Velocity, playable in the browser</span>
+    <span class="related-dek">The same layer on a 32-bit game: owners by distance, hits told by the shooter.</span>
+  </span>
+</a>
+<a class="related" href="https://fireflyk64.github.io/makingtf/">
+  <img src="tf-coop-thumb.webp" width="128" height="80" alt="">
+  <span>
+    <span class="related-kicker">Related: TIE Fighter co-op</span>
+    <span class="related-title">TIE Us Together: TIE Fighter Co-op</span>
+    <span class="related-dek">Where calling the game's own routines from the emulator began.</span>
+  </span>
+</a>
+<a class="related" href="https://fireflyk64.github.io/wcmulti/">
+  <img src="wcmulti-thumb.webp" width="128" height="80" alt="">
+  <span>
+    <span class="related-kicker">Related: the making of Wing Commander Multiplayer</span>
+    <span class="related-title">An 11 year journey to play DOS Wing Commander together</span>
+    <span class="related-dek">From memory dumps to a browser and a room code.</span>
+  </span>
+</a>
+<p class="playnow"><a href="https://fireflyk64.github.io/privateer/">Play it in your browser (bring GOG's installer)</a></p>
+</header>
+
+<main>
+<figure id="fig-hero">
+<video class="clip" muted loop playsinline preload="metadata" poster="hero-wide.jpg" width="1286" height="426" aria-label="Two Privateer cockpits side by side, the host's and a guest's, in the same fight at a nav point in Troy: the host flies on the guest's wing, so the guest's Tarsus is in the host's window, its guns firing at the Talon both pilots have targeted, which the guest holds in its brackets">
+  <source src="hero-tall.mp4" media="(max-width: 640px)" type="video/mp4">
+  <source src="hero-wide.mp4" type="video/mp4">
+</video>
+<figcaption>Three pilots at a nav point in Troy, the host's screen and a guest's at the same moments.</figcaption>
+</figure>
+
+<p>In 1993, Origin released <b>Privateer</b>, an open-world game set in the Wing Commander universe, reminiscent of Elite, where you could explore the entire galaxy. You start with your grandfather's used Tarsus, 2,000 credits and a map of part of the Gemini Sector. The game encourages you to trade, to fulfill quests, and to discover a plot revolving around alien technology.</p>
+<p>By design, it was a single-player game. However, it had all the features that could make it into a massively multiplayer experience. In Privateer, everyone can become their own hero, make their craft, carve out their own little corner of the galaxy, and help each other out when things get tough. The only thing missing was a way to connect people in the same world so that they could experience it together.</p>
+<p>The aim of this project was to make it so any players could open a browser, type in a room code and play together in whatever way they chose: either in their own corners of the galaxy, or working together on tougher missions. The expansion, Righteous Fire, works in a similar way, and really only differs in its more advanced technologies and more difficult story missions.</p>
+<p>But one thing sets Privateer apart from other sprite-based games of its time: its sprites were rendered with a ray tracer at high resolution, but drawn by the game at a much lower resolution to fit a 320x200 drawing surface. This means that by using the game's original artwork, it would be possible to set the render target to 640x400 and get substantially improved visual effects without any new artwork. And by extension, it should also be possible to toggle between the higher-resolution and lower-resolution modes in the game, much like StarCraft: Remastered can be up-rezzed during gameplay.</p>
+<p>As with the other projects on this website, the original DOS program runs unchanged in the emulator, and all the new effects and capabilities, including multiplayer, are done by watching its code and calling its functions from outside the game.</p>
+<!-- from the draft's bullets, not dictated: up to 32 a room, each in their own ship with their own saved game; a crew mode where friends man your turrets; the game at its full 28.6 frames a second (each has its own section below) -->
+
+<h2>Requirements</h2>
+<ul class="facts lede">
+  <li>"Players need to be able to go wherever"</li>
+  <li>"If they are somewhat near the same nav point, then they should spawn for each other"</li>
+  <li>The nav point's owner: "someone who is present", and a pilot with a mission there first</li>
+  <li>"If a player is on their own at a nav point, then it's all single player"</li>
+  <li>"If a player ejects cargo it should be tractorable by another character"</li>
+  <li>"If one player dies the game goes on"</li>
+  <li>People should be able to "come and go at will"</li>
+  <li>The other games on the site must not be disturbed</li>
+</ul>
+
+<h2>Sections</h2>
+<nav class="toc" aria-label="Sections">
+  <a href="#sector">01 · Loosely coupled multiplayer</a>
+  <a href="#inside">02 · Inside PRCD.EXE</a>
+  <a href="#puppets">03 · Seeing one another</a>
+  <a href="#owners">04 · Which client is authoritative over a nav point</a>
+  <a href="#hits">05 · Shots, hits and faction affiliation</a>
+  <a href="#talk">06 · Comms and trading</a>
+  <a href="#heap">07 · Seventeen kilobytes</a>
+  <a href="#rooms">08 · Drop in, drop out</a>
+  <a href="#crew">09 · Working together with crew in a single spacecraft</a>
+  <a href="#hires">10 · More pixels at higher resolution</a>
+  <a href="#frames">11 · Every frame</a>
+  <a href="#bugs">12 · Fixing bugs from the original Privateer release</a>
+  <a href="#end">13 · Conclusion</a>
+</nav>
+
+<h2 id="sector"><span class="n">01</span>Loosely coupled multiplayer</h2>
+<p>In Wing Commander, TIE Fighter and Terminal Velocity, all players fly the same mission together. In each of those games, the game is more like a script: the host picks a mission, and each guest is thrown into the same situation so they can work together to solve it.</p>
+<p>However, Privateer doesn't work the same way. Players can accept their own missions, and they'll want to chart their own courses, potentially to different locations or with different objectives in mind, or even working for rival factions. This required the multiplayer system to act differently, and to function more like the kinds of multiplayer games where players only connect when they're in the same part of the world at the same time. There are several notable PlayStation and PC games that have this sort of mechanism, but often they are very large or very scripted.</p>
+<p>This is a sort of middle ground, where the universe itself is moderately sized. Most of the action concentrates around Perry, New Constantinople, New Detroit and Troy, the four stars that make up the heart of the gameplay, and players are able to find each other fairly rapidly without getting too lost.</p>
+<p>In this way, when the game decides you're alone, it's exactly the same as a single-player game. Games only exchange any information when pilots arrive near one another and are in the same star system. Pilots report where they are, including the system, the nav point and their position, when they launch, land, jump or engage the autopilot, and every 15 seconds otherwise. This constitutes the entirety of the traffic for far-apart ships.</p>
+<p>However, when starships are close by one another, they begin to exchange packets more rapidly. A ship's state is shared up to 15 times a second with any pilots within 60 kilometers of one another in the same star system.</p>
+<p>Here's a diagram of the sector, showing pilots in different systems. The links between them are thin, because they indicate presence only, at long intervals. Links between players who share a nav point are thicker, illustrating that they need to communicate location information more rapidly.</p>
+<figure class="dia" id="fig-sector"><div class="figscroll">
+<!-- fig:sector -->
+<svg class="dia" viewBox="0 0 720 400" role="img" aria-label="Four pilots in one room: two together at a nav point in Troy exchange their ships many times a second; a third far off in Troy and a fourth in Oxford only say where they are" style="min-width:560px"><defs><marker id="mFourpilots173" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><circle class="sys" cx="230" cy="170" r="140"/><text class="th" x="230" y="22" text-anchor="middle">Troy</text><circle class="nav" cx="180" cy="200" r="52"/><text class="ts" x="180" y="270" text-anchor="middle">Nav 1 (12 km)</text><circle class="sys" cx="590" cy="150" r="95"/><text class="th" x="590" y="42" text-anchor="middle">Oxford</text><line class="lnd" x1="160" y1="190" x2="205" y2="212"/><line class="lnd" x1="160" y1="190" x2="300" y2="90"/><line class="lnd" x1="160" y1="190" x2="600" y2="160"/><line class="lnd" x1="205" y1="212" x2="300" y2="90"/><line class="lnd" x1="205" y1="212" x2="600" y2="160"/><line class="lnd" x1="300" y1="90" x2="600" y2="160"/><line class="lnthick" x1="160" y1="190" x2="205" y2="212"/><circle class="pilot" cx="160" cy="190" r="11"/><text class="tpilot" x="160" y="194.5" text-anchor="middle">A</text><circle class="pilot" cx="205" cy="212" r="11"/><text class="tpilot" x="205" y="216.5" text-anchor="middle">B</text><circle class="pilot" cx="300" cy="90" r="11"/><text class="tpilot" x="300" y="94.5" text-anchor="middle">C</text><circle class="pilot" cx="600" cy="160" r="11"/><text class="tpilot" x="600" y="164.5" text-anchor="middle">D</text><line class="lnthick" x1="40" y1="340" x2="80" y2="340"/><text class="t" x="92" y="345">its ship 15 times a second, the ships its game runs 10 times a second:</text><text class="ts" x="92" y="363">only to pilots in the same system within 60 km</text><line class="lnd" x1="40" y1="388" x2="80" y2="388"/><text class="t" x="92" y="393">presence, to everyone: at launch, landing, jump, autopilot, and every 15 s</text></svg>
+<!-- /fig:sector -->
+</div><figcaption>Four pilots flying in the same instance. A and B occupy a nav point in Troy and sync their ship coordinates many times a second; C, far off in Troy, and D, in Oxford, only broadcast their general location.</figcaption></figure>
+
+<h2 id="inside"><span class="n">02</span>Inside PRCD.EXE</h2>
+<!-- from the draft's bullets, not dictated: GOG's installer holds an image of the CD; PRIV.EXE is an 8 KB loader: it installs Origin's own EMS driver (JEMM) and starts PRCD.EXE, the game itself. PRCD.EXE is a real-mode Borland C++ program of 937,760 bytes: 454 code segments, 183 of them overlays swapped in as needed; the same family as the Wing Commanders, so the same disassembly tools work. -->
+<p>The key data lives in one 64-kilobyte segment. It includes the player's ship, the scene's list of objects, and the nav spheres associated with the star system.</p>
+<p>Positions are represented as 32-bit integers, with 256 values spanning one meter, meaning a 24-bit meter count and then an 8-bit submeter count. Attitude is a 3x3 matrix holding the forward, right and up vectors.</p>
+<p>Large binary data, such as ship types, art and AI information, lives in expanded memory and is paged in through a window. Each part of the frame pages in a different part of the expanded memory, so it must be read at the correct moment if it's to be used.</p>
+<figure class="dia" id="fig-memory"><div class="figscroll">
+<!-- fig:memory -->
+<svg class="dia" viewBox="0 0 720 450" role="img" aria-label="The program in memory: PRCD.EXE in the first 640 KB with its 64 KB data segment, the EMS window at D000; the data segment enlarged: static data with the game&#x27;s globals, the near heap with about 17 KB free in flight, the 4 KB stack" style="min-width:600px"><defs><marker id="mTheprogram230" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><text class="th" x="120" y="24">1 MB of DOS memory</text><rect class="bx" x="120" y="40" width="150" height="3.69141" rx="0"/><rect class="bx" x="120" y="43.6914" width="150" height="155.11" rx="0"/><text class="t" x="128" y="126.247">PRCD.EXE: code, overlays</text><rect class="bxa" x="120" y="198.802" width="150" height="22.5" rx="0"/><text class="t" x="128" y="215.052">data segment</text><rect class="bx" x="120" y="221.302" width="150" height="43.6981" rx="0"/><text class="t" x="128" y="248.151">far heap</text><rect class="bxdim" x="120" y="265" width="150" height="67.5" rx="0"/><text class="ts" x="128" y="303.75">video, ROMs</text><rect class="bxa" x="120" y="332.5" width="150" height="22.5" rx="0"/><text class="t" x="128" y="348.75">EMS window</text><rect class="bxdim" x="120" y="355" width="150" height="45" rx="0"/><text class="tm" x="114" y="44" text-anchor="end">0</text><text class="tm" x="114" y="202.802" text-anchor="end">70ED0</text><text class="tm" x="114" y="269" text-anchor="end">640 KB  A0000</text><text class="tm" x="114" y="336.5" text-anchor="end">D0000</text><text class="tm" x="114" y="404" text-anchor="end">100000</text><text class="ts" x="120" y="424">EMS window: ship types, art, the AI&#x27;s</text><text class="ts" x="120" y="442">records, paged in from 16 MB</text><text class="th" x="440" y="24">the data segment (64 KB)</text><path class="lnd" d="M270,198.802 L440,40 M270,221.302 L440,400"/><rect class="bx" x="440" y="40" width="220" height="151.897" rx="0"/><rect class="bxa" x="440" y="191.897" width="220" height="185.548" rx="0"/><rect class="bx" x="440" y="377.445" width="220" height="22.5549" rx="0"/><text class="t" x="450" y="62">static data: the game&#x27;s globals</text><text class="tm" x="458" y="86">ds:655A credits</text><text class="tm" x="458" y="104">ds:66B4 the player&#x27;s ship</text><text class="tm" x="458" y="122">ds:66C2 the nav spheres</text><text class="tm" x="458" y="140">ds:66CE the scene&#x27;s objects</text><text class="t" x="450" y="215.897">the near heap: 33.8 KB</text><text class="ts" x="450" y="235.897">ships, bolts, the AI&#x27;s pilots,</text><text class="ts" x="450" y="252.897">comm lines, cargo: ~17 KB free</text><text class="ts" x="450" y="269.897">as a flight begins</text><text class="t" x="450" y="394.445">the stack: 4 KB</text><text class="tm" x="666" y="44">0000</text><text class="tm" x="666" y="195.897">6C04</text><text class="tm" x="666" y="381.445">EFF6</text><text class="tm" x="666" y="404">FFFF</text></svg>
+<!-- /fig:memory -->
+</div><figcaption>The program in memory, and its data segment. Addresses as measured in the DOSBox emulator.</figcaption></figure>
+<p>Similar to how Wing Commander 1 was analyzed, we recorded which instructions were triggered by a held key and by a key that was not held.</p>
+<p>At the start of every frame, we save the CPU's registers, push the arguments and enter a game routine with a return address that leads back to a hook. This allows us to trigger ship spawning, damage application and comm-line playback using the game's own code at the beginning of every frame.</p>
+<figure class="dia" id="fig-call"><div class="figscroll">
+<!-- fig:call -->
+<svg class="dia" viewBox="0 0 720 360" role="img" aria-label="A call into the game from the frame hook: the registers kept, the arguments pushed with a return to the hook itself, the game&#x27;s own spawn routine run, and the frame let go on" style="min-width:600px"><defs><marker id="mAcallintot174" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><text class="th" x="150" y="24" text-anchor="middle">the game</text><text class="th" x="520" y="24" text-anchor="middle">our layer (in the emulator)</text><line class="lnlane" x1="150" y1="34" x2="150" y2="350"/><line class="lnlane" x1="520" y1="34" x2="520" y2="350"/><rect class="bx" x="0" y="46" width="300" height="50" rx="4"/><text class="t" x="10" y="64"><tspan x="10" dy="0">seg088:0B2E: the player&#x27;s controls,</tspan><tspan x="10" dy="18">once a frame</tspan></text><rect class="bxa" x="370" y="106" width="300" height="68" rx="4"/><text class="t" x="380" y="124"><tspan x="380" dy="0">registers kept; the arguments written</tspan><tspan x="380" dy="18">on the game&#x27;s stack; the return address</tspan><tspan x="380" dy="18">= seg088:0B2E itself</tspan></text><line class="ln" x1="300" y1="94" x2="370" y2="116" marker-end="url(#mAcallintot174)"/><rect class="bx" x="0" y="188" width="300" height="68" rx="4"/><text class="t" x="10" y="206"><tspan x="10" dy="0">seg099:0074 place(type, cast, appearance,</tspan><tspan x="10" dy="18">position, attitude): the type loaded, the</tspan><tspan x="10" dy="18">ship built, added to the scene</tspan></text><line class="ln" x1="370" y1="172" x2="300" y2="198" marker-end="url(#mAcallintot174)"/><rect class="bxa" x="370" y="270" width="300" height="50" rx="4"/><text class="t" x="380" y="288"><tspan x="380" dy="0">back at seg088:0B2E: the new ship taken</tspan><tspan x="380" dy="18">from AX, registers given back</tspan></text><line class="ln" x1="300" y1="254" x2="370" y2="280" marker-end="url(#mAcallintot174)"/><rect class="bx" x="0" y="324" width="300" height="32" rx="4"/><text class="t" x="10" y="342">the frame goes on as if nothing happened</text><line class="ln" x1="370" y1="318" x2="300" y2="334" marker-end="url(#mAcallintot174)"/></svg>
+<!-- /fig:call -->
+</div><figcaption>A ship constructed by the game's spawning code, called at the beginning of the frame.</figcaption></figure>
+
+<h2 id="puppets"><span class="n">03</span>Seeing one another</h2>
+<p>For a given ship, if another pilot is in the same system as that ship and within 30 kilometers, the client running that ship makes the other pilot's ship arrive using the game's own spawn call. The other pilot's ship type is chosen, and the face that player has selected is associated with that ship. The ship's AI brain is skipped, so it never runs its thinking code.</p>
+<p>Every frame, the ship's position, velocity and rotation are written from the last report of the ship's controller, and it is projected forward by its velocity vector for up to one second without a report.</p>
+<p>If it leaves a 40-kilometer radius, or if it stops receiving reports, the engine parks it far away instead of deleting it. This is because we could not divine how to call Privateer's ship destructors without eventually corrupting the game state and causing a crash. However, since ships are reused, it did not cause a major memory problem during gameplay.</p>
+<!-- from the draft's bullets, not dictated: the other pilots' escorts, mission ships and pursuers work the same way: every game shows the others the ships it runs. -->
+<figure class="dia" id="fig-rings"><div class="figscroll">
+<!-- fig:rings -->
+<svg class="dia" viewBox="0 0 720 330" role="img" aria-label="Distances around a pilot: another pilot&#x27;s ship is made in our game within 30 km and parked far off past 40 km; ship states are sent within 60 km; beyond that only presence" style="min-width:560px"><defs><marker id="mDistancesa171" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><circle class="ringc" cx="200" cy="165" r="144"/><text class="tmb" x="200" y="36" text-anchor="middle">60 km</text><circle class="ringb" cx="200" cy="165" r="96"/><text class="tmb" x="200" y="84" text-anchor="middle">40 km</text><circle class="ringa" cx="200" cy="165" r="72"/><text class="tmb" x="200" y="108" text-anchor="middle">30 km</text><circle class="pilot" cx="200" cy="165" r="15"/><text class="tpilotsm" x="200" y="169" text-anchor="middle">you</text><circle class="pilot" cx="159.405" cy="150.225" r="9"/><text class="tpilotsm" x="159.405" y="154.225" text-anchor="middle">B</text><circle class="pilot" cx="272.746" cy="123" r="9"/><text class="tpilotsm" x="272.746" y="127" text-anchor="middle">C</text><circle class="pilot" cx="303.923" cy="225" r="9"/><text class="tpilotsm" x="303.923" y="229" text-anchor="middle">D</text><circle class="pilotdim" cx="118.4" cy="306.335" r="9"/><text class="tpilotsm" x="118.4" y="310.335" text-anchor="middle">E</text><circle class="pilot" cx="409" cy="65" r="9"/><text class="tpilotsm" x="409" y="69" text-anchor="middle">B</text><text class="th" x="428" y="70">18 km</text><text class="ts" x="428" y="88">a ship in your game, placed every frame</text><circle class="pilot" cx="409" cy="117" r="9"/><text class="tpilotsm" x="409" y="121" text-anchor="middle">C</text><text class="th" x="428" y="122">35 km</text><text class="ts" x="428" y="140">kept if it was made; made again only inside 30</text><circle class="pilot" cx="409" cy="169" r="9"/><text class="tpilotsm" x="409" y="173" text-anchor="middle">D</text><text class="th" x="428" y="174">50 km</text><text class="ts" x="428" y="192">parked far away; its state still comes</text><circle class="pilotdim" cx="409" cy="221" r="9"/><text class="tpilotsm" x="409" y="225" text-anchor="middle">E</text><text class="th" x="428" y="226">68 km</text><text class="ts" x="428" y="244">presence only: where it is, every 15 s</text></svg>
+<!-- /fig:rings -->
+</div><figcaption>How another pilot manifests in your game, by its distance.</figcaption></figure>
+
+<h2 id="owners"><span class="n">04</span>Which client is authoritative over a nav point</h2>
+<p>Each nav point's encounter, whether pirates, militia or merchants, must exist once and be run by exactly one game. The other games simply show it.</p>
+<p>To choose an owner for the encounter, a number of criteria are checked. Priority goes to a pilot with a mission at that nav point. If no one has a mission, then it's assigned to the lowest seat that has owned an encounter there least recently. After several nav point visits, every client gets a turn to own the nav point's ships.</p>
+<p>The game asks to spawn a wing exactly when a player enters the nav point's sphere. That way, every client decides the owner for that wing at the same moment, using the same rule, without waiting for a network synchronization event.</p>
+<p>If a nav point is tagged for a mission, another player arriving at that nav point first does not spawn any ships, so that the mission's player gets exactly the mission's ships when they arrive.</p>
+<p>As more players occupy a nav point and the hostile wing is about to spawn, we increase the size of each wing, depending on the number of players present. In medium mode, one additional ship arrives for two or three players, and two for four or five. In hard mode, they double.</p>
+<p>Additionally, the extra ships are round-robined between all the other players, to spread out their orders and have them disturb the other players, instead of having them all focus down the player doing the mission. Without this change, all the additional ships would focus down the one player trying to accomplish the mission, which made it less interesting for the others and more difficult for the one running it.</p>
+<p>The mission ships spawned for the player whose mission it is run their existing orders, but the others are allowed to appear as if they were random nav point spawns.</p>
+<!-- from the draft's bullets, not dictated: ships we placed ourselves only idled; the Oxford escort mission works with a helper: Toth, the Retros and the payment all came through. -->
+<figure class="dia" id="fig-wing"><div class="figscroll">
+<!-- fig:wing -->
+<svg class="dia" viewBox="0 0 720 250" role="img" aria-label="A pirate wing about to spawn in the owner&#x27;s game with three pilots present: its list of two ships replaced by a list of three from the game&#x27;s own allocator; the game then makes all three as its own" style="min-width:600px"><defs><marker id="mApiratewin197" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><text class="th" x="30" y="26">as the game has it</text><rect class="bx" x="30" y="40" width="280" height="190" rx="4"/><text class="t" x="44" y="66">the wing</text><text class="tm" x="44" y="88">+0x53  count</text><text class="th" x="180" y="88">2</text><text class="tm" x="44" y="110">+0x3B  ships (near list)</text><rect class="bx2" x="44" y="124" width="54" height="36" rx="4"/><text class="tsm" x="71" y="147" text-anchor="middle">TALON</text><rect class="bx2" x="106" y="124" width="54" height="36" rx="4"/><text class="tsm" x="133" y="147" text-anchor="middle">TALON</text><text class="ts" x="44" y="186">cast PIR, formation, orders:</text><text class="ts" x="44" y="204">the encounter&#x27;s script</text><line class="lna" x1="318" y1="140" x2="392" y2="140" marker-end="url(#mApiratewin197)"/><text class="tsm" x="355" y="128" text-anchor="middle">more pilots</text><text class="th" x="400" y="26">three pilots present</text><rect class="bx" x="400" y="40" width="280" height="190" rx="4"/><text class="t" x="414" y="66">the wing</text><text class="tm" x="414" y="88">+0x53  count</text><text class="th" x="550" y="88">3</text><text class="tm" x="414" y="110">+0x3B  ships (near list)</text><rect class="bx2" x="414" y="124" width="54" height="36" rx="4"/><text class="tsm" x="441" y="147" text-anchor="middle">TALON</text><rect class="bx2" x="476" y="124" width="54" height="36" rx="4"/><text class="tsm" x="503" y="147" text-anchor="middle">TALON</text><rect class="bxa" x="538" y="124" width="54" height="36" rx="4"/><text class="tsm" x="565" y="147" text-anchor="middle">+1</text><text class="ts" x="414" y="186">cast PIR, formation, orders:</text><text class="ts" x="414" y="204">the encounter&#x27;s script</text></svg>
+<!-- /fig:wing -->
+</div><figcaption>A pirate wing, as the owner's game is about to spawn it.</figcaption></figure>
+<figure id="fig-wing-clip">
+<video class="clip" muted loop playsinline preload="none" poster="wing-wide.jpg" width="1286" height="426" aria-label="The host's screen and a guest's as three pilots fight at Troy's nav 4 together: the Retros' Talons attack, the same ships on both screens, the same Talon targeted on both">
+  <source src="wing-tall.mp4" media="(max-width: 640px)" type="video/mp4">
+  <source src="wing-wide.mp4" type="video/mp4">
+</video>
+<figcaption>Three pilots entered nav 4 together. The host's game is authoritative about nav 4: its wing of two Retro Talons arrives with one additional for three pilots; the guests' games skip spawning their own copies and instead puppet the host's copies.</figcaption>
+</figure>
+
+<h2 id="hits"><span class="n">05</span>Shots, hits and faction affiliation</h2>
+<p>The client of the player that fired a bolt also determines whether that bolt hit any other craft. The client that owns that craft applies the damage using Privateer's damage function, which subtracts from shields and then armor before removing the ship entirely.</p>
+<p>Other clients see the bolts: each client runs the game's weapon update for what we call the puppet, with its fire bit set, so the bolts are generated at the correct refire rates. Since there's a fixed set of slots for bolts, bolts are only copied to clients nearby, within three kilometers, and the system ensures that at most 24 are active at any given time, and even then only if there is sufficient space in memory.</p>
+<p>In addition to applying the damage from a bolt fired by a player on another client, the attitude of the craft that was hit must be adjusted, and the craft must start attacking the pilot that shot at it. By default, the game engine would only change the attitude of a starship hit by player zero. But since craft now need to react to other pilots controlled by human beings, that behavior needed to be modified. So we simply set the target of any starship hit by a remote client to that client at the time of the hit, using the game's target-setting command.</p>
+<p>The default is to have damage from one player to another be off, unless that player is specifically targeted by the aggressor. This avoids frustrating gameplay where one player ruins another's finances by damaging them unintentionally.</p>
+<!-- from the draft's bullets, not dictated: a lesson: our first version wrote the target straight into the AI's memory, and in an eight-pilot test it corrupted Origin's memory manager (error 1407), so the rule since is never to write into the game's structures, only to call the routine the game itself uses; bumps between pilots never hurt, since everyone launches from the same pad. -->
+<figure class="dia" id="fig-hits"><div class="figscroll">
+<!-- fig:hits -->
+<svg class="dia" viewBox="0 0 720 380" role="img" aria-label="A hit told by the shooter: the guest&#x27;s bolt hits its copy of the host&#x27;s pirate; the hit goes to the host, whose game applies it with its own calls and reports the pirate to everyone; a first hit also turns the pirate on the guest" style="min-width:620px"><defs><marker id="mAhittoldby229" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><text class="th" x="110" y="24" text-anchor="middle">guest (the shooter)</text><line class="lnlane" x1="110" y1="34" x2="110" y2="372"/><text class="th" x="360" y="24" text-anchor="middle">host (flies the pirate)</text><line class="lnlane" x1="360" y1="34" x2="360" y2="372"/><text class="th" x="610" y="24" text-anchor="middle">a third pilot</text><line class="lnlane" x1="610" y1="34" x2="610" y2="372"/><rect class="bx" x="5" y="50" width="210" height="48" rx="4"/><text class="ts" x="14" y="67"><tspan x="14" dy="0">its bolt hits its copy</tspan><tspan x="14" dy="18">of the pirate (no harm there)</tspan></text><line class="lna" x1="216" y1="80" x2="254" y2="108" marker-end="url(#mAhittoldby229)"/><text class="tsm" x="235" y="84" text-anchor="middle">hit</text><rect class="bxa" x="255" y="102" width="210" height="66" rx="4"/><text class="ts" x="264" y="119"><tspan x="264" dy="0">quadrant, damage: the game&#x27;s</tspan><tspan x="264" dy="18">own calls: shields, armour,</tspan><tspan x="264" dy="18">then whether it dies</tspan></text><rect class="bxa" x="255" y="188" width="210" height="66" rx="4"/><text class="ts" x="264" y="205"><tspan x="264" dy="0">a first hit: the game&#x27;s own</tspan><tspan x="264" dy="18">target setter points the</tspan><tspan x="264" dy="18">pirate at the guest</tspan></text><line class="lna" x1="254" y1="300" x2="218" y2="300" marker-end="url(#mAhittoldby229)"/><line class="lna" x1="466" y1="300" x2="502" y2="300" marker-end="url(#mAhittoldby229)"/><rect class="bx" x="255" y="278" width="210" height="48" rx="4"/><text class="ts" x="264" y="295"><tspan x="264" dy="0">its ships 10 times a second:</tspan><tspan x="264" dy="18">place, armour, alive</tspan></text><rect class="bx" x="5" y="304" width="210" height="48" rx="4"/><text class="ts" x="14" y="321"><tspan x="14" dy="0">the pirate&#x27;s copy: its</tspan><tspan x="14" dy="18">armour, its explosion</tspan></text><rect class="bx" x="505" y="304" width="210" height="48" rx="4"/><text class="ts" x="514" y="321"><tspan x="514" dy="0">the pirate&#x27;s copy: its</tspan><tspan x="514" dy="18">armour, its explosion</tspan></text></svg>
+<!-- /fig:hits -->
+</div><figcaption>A hit is broadcast by the shooter and damage applied by the craft owner.</figcaption></figure>
+
+<h2 id="talk"><span class="n">06</span>Comms and trading</h2>
+<p>Privateer had other player activities outside of pure space combat, including diplomacy of the non-cowboy kind, through radio communications. When the player activates communication with the 0 key and enters a sentence, that text is transmitted across the network and appears on the recipient's screen, and the VDU changes to display the sender's selected face: merchant, militia, Confed, or bounty hunter, both male and female.</p>
+<p>This did not work when speech was enabled in the game, until we set the speaker's voice identity when the comm was activated. That caused the text to show up even when other characters got their recorded audio lines.</p>
+<figure id="fig-comm">
+<video class="clip" muted loop playsinline preload="none" poster="comm-wide.jpg" width="1286" height="426" aria-label="The host's screen and the guest's, side by side, the two Tarsus at rest 400 metres apart, each facing the other: the guest's line HELLO THERE HOST appears on the host's message bar under the bounty hunter's face the guest chose">
+  <source src="comm-tall.mp4" media="(max-width: 640px)" type="video/mp4">
+  <source src="comm-wide.mp4" type="video/mp4">
+</video>
+<figcaption>Two pilots face to face off Achilles. The guest is able to choose their VDU face on game start.</figcaption>
+</figure>
+<p>When the player uses the X command to empty their cargo hold, it is created as a pod in the game. For all the starships, this pod needs to have an accurate cargo manifest, so that whoever tractors it in gets the entire storage of the original player.</p>
+<!-- from the draft's bullets, not dictated: the first pilot to tractor the pod gets it, and the original disappears. -->
+<figure id="fig-pod">
+<video class="clip" muted loop playsinline preload="none" poster="pod-wide.jpg" width="1286" height="426" aria-label="The host's screen and the guest's: the guest has ejected three units of iron; the host, its tractor beam selected, turns to the pod and closes; a blue beam reaches the pod and it vanishes into the host's hold, while the host's Tarsus sweeps past the guest">
+  <source src="pod-tall.mp4" media="(max-width: 640px)" type="video/mp4">
+  <source src="pod-wide.mp4" type="video/mp4">
+</video>
+<figcaption>The guest ejects three units of iron; the host, who sold its shields for a tractor beam, reels the pod in.</figcaption>
+</figure>
+
+<h2 id="heap"><span class="n">07</span>Seventeen kilobytes</h2>
+<p>The binding constraint of this port was the game's near heap, which starts with only 17 kilobytes free after a pilot launches from their base. This is the same 64-kilobyte data segment that contains all the global data required. Puppet ships require about 850 bytes of state, and those driven by AI or pilots require a whole kilobyte.</p>
+<!-- from the draft's bullets, not dictated: more DOS memory doesn't help; when the heap runs out, the game reports error 1303 and restarts at its title screen. -->
+<figure class="chart" id="fig-heapchart"><div class="figscroll">
+<!-- fig:heap -->
+<svg class="chart" viewBox="0 0 720 360" role="img" aria-label="Free bytes in the game&#x27;s near heap as merchants are added one by one: from 17,230 with 3 ships to 6,058 with 25, about 500 bytes a ship; the governor makes no more below about 8,600 and gives back below 6,000" style="min-width:560px"><defs><marker id="mFreebytesi208" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><line class="grid" x1="70" y1="300" x2="690" y2="300"/><text class="tick" x="62" y="304" text-anchor="end">0</text><line class="grid" x1="70" y1="254" x2="690" y2="254"/><text class="tick" x="62" y="258" text-anchor="end">3,000</text><line class="grid" x1="70" y1="208" x2="690" y2="208"/><text class="tick" x="62" y="212" text-anchor="end">6,000</text><line class="grid" x1="70" y1="162" x2="690" y2="162"/><text class="tick" x="62" y="166" text-anchor="end">9,000</text><line class="grid" x1="70" y1="116" x2="690" y2="116"/><text class="tick" x="62" y="120" text-anchor="end">12,000</text><line class="grid" x1="70" y1="70" x2="690" y2="70"/><text class="tick" x="62" y="74" text-anchor="end">15,000</text><line class="grid" x1="70" y1="24" x2="690" y2="24"/><text class="tick" x="62" y="28" text-anchor="end">18,000</text><text class="tick" x="95.8333" y="320" text-anchor="middle">3</text><text class="tick" x="147.5" y="320" text-anchor="middle">5</text><text class="tick" x="199.167" y="320" text-anchor="middle">7</text><text class="tick" x="250.833" y="320" text-anchor="middle">9</text><text class="tick" x="302.5" y="320" text-anchor="middle">11</text><text class="tick" x="354.167" y="320" text-anchor="middle">13</text><text class="tick" x="405.833" y="320" text-anchor="middle">15</text><text class="tick" x="457.5" y="320" text-anchor="middle">17</text><text class="tick" x="509.167" y="320" text-anchor="middle">19</text><text class="tick" x="560.833" y="320" text-anchor="middle">21</text><text class="tick" x="612.5" y="320" text-anchor="middle">23</text><text class="tick" x="664.167" y="320" text-anchor="middle">25</text><text class="lab" x="380" y="344" text-anchor="middle">ships in the scene (the pilot, 2 of the nav point&#x27;s, then 1 more every 3 s)</text><line class="ref" x1="70" y1="168.133" x2="690" y2="168.133"/><text class="lab" x="78" y="161.133">the governor makes no more ships of ours below this</text><line class="ref" x1="70" y1="208" x2="690" y2="208"/><text class="lab" x="78" y="225">and gives them back below this</text><polyline class="line s1" points="95.8333,35.8067 121.667,46.1107 147.5,53.7773 173.333,61.444 199.167,69.1107 225,76.7773 250.833,84.444 276.667,92.1107 302.5,99.7773 328.333,107.444 354.167,115.111 380,122.777 405.833,130.444 431.667,138.111 457.5,145.777 483.333,153.444 509.167,161.111 535,168.777 560.833,176.444 586.667,186.349 612.5,191.777 638.333,199.444 664.167,207.111"/><circle class="pt s1" cx="95.8333" cy="35.8067" r="4"><title>3 ships: 17,230 bytes free</title></circle><circle class="pt s1" cx="121.667" cy="46.1107" r="4"><title>4 ships: 16,558 bytes free</title></circle><circle class="pt s1" cx="147.5" cy="53.7773" r="4"><title>5 ships: 16,058 bytes free</title></circle><circle class="pt s1" cx="173.333" cy="61.444" r="4"><title>6 ships: 15,558 bytes free</title></circle><circle class="pt s1" cx="199.167" cy="69.1107" r="4"><title>7 ships: 15,058 bytes free</title></circle><circle class="pt s1" cx="225" cy="76.7773" r="4"><title>8 ships: 14,558 bytes free</title></circle><circle class="pt s1" cx="250.833" cy="84.444" r="4"><title>9 ships: 14,058 bytes free</title></circle><circle class="pt s1" cx="276.667" cy="92.1107" r="4"><title>10 ships: 13,558 bytes free</title></circle><circle class="pt s1" cx="302.5" cy="99.7773" r="4"><title>11 ships: 13,058 bytes free</title></circle><circle class="pt s1" cx="328.333" cy="107.444" r="4"><title>12 ships: 12,558 bytes free</title></circle><circle class="pt s1" cx="354.167" cy="115.111" r="4"><title>13 ships: 12,058 bytes free</title></circle><circle class="pt s1" cx="380" cy="122.777" r="4"><title>14 ships: 11,558 bytes free</title></circle><circle class="pt s1" cx="405.833" cy="130.444" r="4"><title>15 ships: 11,058 bytes free</title></circle><circle class="pt s1" cx="431.667" cy="138.111" r="4"><title>16 ships: 10,558 bytes free</title></circle><circle class="pt s1" cx="457.5" cy="145.777" r="4"><title>17 ships: 10,058 bytes free</title></circle><circle class="pt s1" cx="483.333" cy="153.444" r="4"><title>18 ships: 9,558 bytes free</title></circle><circle class="pt s1" cx="509.167" cy="161.111" r="4"><title>19 ships: 9,058 bytes free</title></circle><circle class="pt s1" cx="535" cy="168.777" r="4"><title>20 ships: 8,558 bytes free</title></circle><circle class="pt s1" cx="560.833" cy="176.444" r="4"><title>21 ships: 8,058 bytes free</title></circle><circle class="pt s1" cx="586.667" cy="186.349" r="4"><title>22 ships: 7,412 bytes free</title></circle><circle class="pt s1" cx="612.5" cy="191.777" r="4"><title>23 ships: 7,058 bytes free</title></circle><circle class="pt s1" cx="638.333" cy="199.444" r="4"><title>24 ships: 6,558 bytes free</title></circle><circle class="pt s1" cx="664.167" cy="207.111" r="4"><title>25 ships: 6,058 bytes free</title></circle><text class="val" x="103.833" y="25.8067">17,230 free</text><text class="val" x="664.167" y="195.111" text-anchor="middle">6,058</text><text class="lab" x="95.8333" y="260.133">about 500 bytes a merchant at peace; a fighting ship about 1 KB;</text><text class="lab" x="95.8333" y="278.133">at 0 the game stops: its error 1303</text></svg>
+<!-- /fig:heap -->
+</div><figcaption>Free bytes in the near heap as merchants are added beside a pilot at Achilles, one sample every three seconds.</figcaption></figure>
+<p>To keep this in check, we have what we call a memory governor. Puppets are only created when at least 8 kilobytes would remain, with a floor of 6 kilobytes.</p>
+<p>Similarly, there's a bolt collector. When the memory runs low, or the 200 slots for craft and objects run low, bolts are expired, starting with bolts created by other systems, then continuing with AI ships' bolts, and finally the player's own.</p>
+<p>During a stress test with eight players at a single nav point, with some pirates and allies, the game never ran short of memory.</p>
+<!-- from the draft's bullets, not dictated: puppets are given back below 6 KB, farthest first; the game's own wings come before our puppets; the game alone never puts more fighting ships in one place than this holds. -->
+<div class="tablewrap">
+<table>
+<thead><tr><th>At one nav point</th><th>Lowest free, the owner's game</th><th>Lowest free, the others'</th><th>Shown</th></tr></thead>
+<tbody>
+<tr><td>4 pilots (Tarsus, Orion, Centurion, Galaxy), 3 pirates added</td><td class="m">7,540</td><td class="m">11,734</td><td>each the other three</td></tr>
+<tr><td>8 pilots (two of each ship), 3 pirates added</td><td class="m">6,434</td><td class="m">9,924</td><td>each machine all 7 others</td></tr>
+<tr><td>8 pilots, 12 pirates added</td><td class="m">error 1303</td><td class="m">6,650</td><td>more fighting ships than the game ever makes in one place</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="rooms"><span class="n">08</span>Drop in, drop out</h2>
+<p>The open room mode works as follows. Every browser connects to every other browser and sends messages directly to the peers it's communicating with. This allows up to 32 pilots to fly in the same universe.</p>
+<p>The lowest client index assigns spawned craft to owners, and nav points to owners. If that pilot hops out, the next lowest takes over as assigner.</p>
+<p>If the user shuts down their browser, the seat frees itself immediately, but a player that loses connection is allowed two minutes before their seat can be reclaimed.</p>
+<p>The player with the lowest seat advertises the room to other players when they join the chat system, so that they can choose to join a Privateer game.</p>
+<!-- from the draft's bullets, not dictated: the first rooms were a star: the host relayed everything and decided the owners, and if the host left, the room closed; 32 seats because the game's seat masks are 32 bits; close a laptop mid-flight and open it again: the game carries on and rejoins the room. -->
+<figure class="dia" id="fig-mesh"><div class="figscroll">
+<!-- fig:mesh -->
+<svg class="dia" viewBox="0 0 720 300" role="img" aria-label="Two rooms of five: a star, where every message goes through the host and the room ends when the host leaves; and the open room, where every pilot links to every other and the lowest seat present decides the nav points&#x27; owners" style="min-width:600px"><defs><marker id="mTworoomsof225" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><text class="th" x="170" y="26" text-anchor="middle">the first rooms: a star</text><line class="lnthick" x1="170" y1="150" x2="170" y2="60"/><line class="lnthick" x1="170" y1="150" x2="260" y2="150"/><line class="lnthick" x1="170" y1="150" x2="170" y2="240"/><line class="lnthick" x1="170" y1="150" x2="80" y2="150"/><circle class="pilot" cx="170" cy="150" r="16"/><text class="tpilot" x="170" y="155" text-anchor="middle">0</text><circle class="pilot" cx="170" cy="60" r="16"/><text class="tpilot" x="170" y="65" text-anchor="middle">1</text><circle class="pilot" cx="260" cy="150" r="16"/><text class="tpilot" x="260" y="155" text-anchor="middle">2</text><circle class="pilot" cx="170" cy="240" r="16"/><text class="tpilot" x="170" y="245" text-anchor="middle">3</text><circle class="pilot" cx="80" cy="150" r="16"/><text class="tpilot" x="80" y="155" text-anchor="middle">4</text><text class="ts" x="170" y="272" text-anchor="middle">the host relays everything and decides;</text><text class="ts" x="170" y="290" text-anchor="middle">when it leaves, the room is closed</text><text class="th" x="530" y="26" text-anchor="middle">an open room: a mesh</text><line class="ln" x1="530" y1="60" x2="615.595" y2="122.188"/><line class="ln" x1="530" y1="60" x2="582.901" y2="222.812"/><line class="ln" x1="530" y1="60" x2="477.099" y2="222.812"/><line class="ln" x1="530" y1="60" x2="444.405" y2="122.188"/><line class="ln" x1="615.595" y1="122.188" x2="582.901" y2="222.812"/><line class="ln" x1="615.595" y1="122.188" x2="477.099" y2="222.812"/><line class="ln" x1="615.595" y1="122.188" x2="444.405" y2="122.188"/><line class="ln" x1="582.901" y1="222.812" x2="477.099" y2="222.812"/><line class="ln" x1="582.901" y1="222.812" x2="444.405" y2="122.188"/><line class="ln" x1="477.099" y1="222.812" x2="444.405" y2="122.188"/><circle class="pilotdecider" cx="530" cy="60" r="16"/><text class="tpilot" x="530" y="65" text-anchor="middle">3</text><circle class="pilot" cx="615.595" cy="122.188" r="16"/><text class="tpilot" x="615.595" y="127.188" text-anchor="middle">7</text><circle class="pilot" cx="582.901" cy="222.812" r="16"/><text class="tpilot" x="582.901" y="227.812" text-anchor="middle">12</text><circle class="pilot" cx="477.099" cy="222.812" r="16"/><text class="tpilot" x="477.099" y="227.812" text-anchor="middle">20</text><circle class="pilot" cx="444.405" cy="122.188" r="16"/><text class="tpilot" x="444.405" y="127.188" text-anchor="middle">31</text><text class="ts" x="530" y="272" text-anchor="middle">nobody relays; the lowest seat present (3)</text><text class="ts" x="530" y="290" text-anchor="middle">decides the owners; anyone may leave</text></svg>
+<!-- /fig:mesh -->
+</div><figcaption>The same five pilots in the MMO instance room and in an open room.</figcaption></figure>
+
+<h2 id="crew"><span class="n">09</span>Working together with crew in a single spacecraft</h2>
+<p>One of the most iconic scenes in the original Star Wars, A New Hope, was when the Millennium Falcon was escaping the Death Star, and several TIE fighters were pursuing it. With Chewbacca at the helm, Luke and Han climb into the top and bottom turrets of the Millennium Falcon, respectively, and each of them plays their part in saving the rebels from their pursuers. I still remember the line where Luke shouts, "I got him!" And Han Solo retorts, "Nice shot, kid. But don't get cocky."</p>
+<p>The design of the Millennium Falcon is reminiscent, in several ways, of the design of the Galaxy. The cockpit looks almost identical, and the two turrets that you can buy at the ship dealer have the same feeling as the Falcon's turrets.</p>
+<p>The one thing missing when I played as the Galaxy was that the turrets don't shoot on their own. And so, despite me weaving and flying just like Chewbacca in the Millennium Falcon when I was piloting the Galaxy, the two turrets I worked so hard to buy stayed silent. I would have to leave the cockpit entirely to make use of them. With the design from the Wing Commander 2 cooperative multiplayer, I saw the possibility of allowing other players to aim the turrets while the main player remained in the cockpit. This could allow a team of three players to recreate the scene from Star Wars and take on much more dangerous foes.</p>
+<p>With this goal, the design for this capability required a different kind of synchronization than the very decoupled one that worked for the drop-in, drop-out multiplayer. Specifically, there would be a pilot who earned the money and did the dangerous missions, and the gun crew would spend their time on a planet socializing and relaxing, while the pilot dealt with all the finances, cargo deals, fixers and, eventually, upgrades. Therefore, all players have to wait for the pilot to leave the planet in order to join as gunners. In practice, the gunners are not allowed to leave the planet until the pilot is in space, at which point they can run to their ship and click Launch.</p>
+<p>When the gunner's game launches, right after it writes its own ship file, <code>PLAYTYPE.IFF</code>, DOSBox copies the pilot's ship file in its place. This gives the gunner's game the exact same hull type, cockpit, and every purchased and mounted weapon. When the gunner lands, the gunner's original ship file is put back, at the opposite moment of the flight.</p>
+<!-- from the draft's bullets, not dictated: the crew room is a separate program in the Game menu: the host flies, the guests man the turrets (F5, F6), up to six aboard (two gunners, the rest passengers); each gunner keeps their own save, money and bases, and can walk the bars and spend credits; at landing the game would make the gunner the owner of the pilot's ship and its credits, and we turn that step into a load of the gunner's own file. -->
+<figure class="dia" id="fig-crew"><div class="figscroll">
+<!-- fig:crew -->
+<svg class="dia" viewBox="0 0 720 380" role="img" aria-label="A gunner&#x27;s launch and landing: as its game writes its own ship file the pilot&#x27;s is put in its place, so it flies the pilot&#x27;s ship; at the landing the game&#x27;s rebuild of the ship is turned into a load of the gunner&#x27;s own file" style="min-width:620px"><defs><marker id="mAgunnersla223" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><text class="th" x="170" y="24" text-anchor="middle">the gunner&#x27;s game</text><text class="th" x="530" y="24" text-anchor="middle">our layer</text><line class="lnlane" x1="170" y1="34" x2="170" y2="372"/><line class="lnlane" x1="530" y1="34" x2="530" y2="372"/><rect class="bx" x="20" y="48" width="300" height="48" rx="4"/><text class="t" x="30" y="65"><tspan x="30" dy="0">Launch: the game writes PLAYTYPE.IFF,</tspan><tspan x="30" dy="18">its own ship (guns, shields, credits)</tspan></text><rect class="bxa" x="380" y="106" width="300" height="66" rx="4"/><text class="t" x="390" y="123"><tspan x="390" dy="0">its own file kept; the hull byte and</tspan><tspan x="390" dy="18">the base made the pilot&#x27;s; the pilot&#x27;s</tspan><tspan x="390" dy="18">file written in its place</tspan></text><rect class="bx" x="20" y="182" width="300" height="48" rx="4"/><text class="t" x="30" y="199"><tspan x="30" dy="0">the flight reads the file:</tspan><tspan x="30" dy="18">the pilot&#x27;s exact ship, every gun</tspan></text><line class="lna" x1="320" y1="74" x2="380" y2="116" marker-end="url(#mAgunnersla223)"/><line class="lna" x1="380" y1="150" x2="320" y2="192" marker-end="url(#mAgunnersla223)"/><rect class="bx" x="20" y="258" width="300" height="48" rx="4"/><text class="t" x="30" y="275"><tspan x="30" dy="0">the game rebuilds the base&#x27;s ship</tspan><tspan x="30" dy="18">from the ship just flown (and its hold)</tspan></text><rect class="bxa" x="380" y="322" width="300" height="48" rx="4"/><text class="t" x="390" y="339"><tspan x="390" dy="0">turned into a load of the gunner&#x27;s own</tspan><tspan x="390" dy="18">file: its own ship and credits back</tspan></text><line class="lna" x1="320" y1="286" x2="380" y2="330" marker-end="url(#mAgunnersla223)"/></svg>
+<!-- /fig:crew -->
+</div><figcaption>A gunner's launch and landing.</figcaption></figure>
+<p>In flight, DOSBox places the gunner's version of the same ship at the exact same coordinates as the pilot's, every single frame. However, it only activates the turret's guns for that player. Its hits are transferred directly to the pilot's game, as if the pilot had made them, and faction standings and credit for kills go to the pilot directly.</p>
+<p>On a jump, the gunner's game presses its J key at the same time: once the pilot's jump checks have passed, the gunner's J key is pressed. Jump fuel is refilled to ensure it can make the same jump in its own game.</p>
+<p>Crew who aren't in a turret, or who fly with a pilot that has not purchased the turrets, can perform basic duties, such as using S to even the shields, Enter to transfer shield energy to the weapon systems, or Tab to move weapon energy to the shields. While the primary player flies, a secondary player can run the comms and play Uhura, as when she was joking with the Klingons in The Undiscovered Country.</p>
+<figure id="fig-crew-clip">
+<video class="clip" muted loop playsinline preload="none" poster="crew-wide.jpg" width="1286" height="426" aria-label="A Galaxy crewed by two: on the left the pilot's cockpit, on the right the gunner's view from turret 1, swung round to face forward; both screens bracket the same Talon at 590 metres, then the pilot's pink Ion bolts cross the gunner's view and the turret's blue bolts reach the pilot's crosshair">
+  <source src="crew-tall.mp4" media="(max-width: 640px)" type="video/mp4">
+  <source src="crew-wide.mp4" type="video/mp4">
+</video>
+<figcaption>A Galaxy with two aboard, by Oxford's jump point: the pilot's cockpit, and the gunner's view from turret 1, turned forward onto the pilot's target.</figcaption>
+</figure>
+
+<h2 id="hires"><span class="n">10</span>More pixels at higher resolution</h2>
+<p>The original game draws the scene at a resolution of 320 by 200, in VGA, using 256 colors in a palette. Every pixel goes through a fill, a line function, a shape function, a scaled shape function, or a polygon.</p>
+<p>When perusing Privateer's art files on the game CD, I noticed that all of the ships' sprites were rendered at a substantially higher resolution than visible during flight. This led me to wonder if we could get substantially better visual fidelity by drawing the game at 640 by 400, twice 320 by 200, using the game's original artwork, but with each game sprite scaled to a size that fits the higher resolution.</p>
+<p>To accomplish this, we hook these six functions and use their arguments to draw them directly into an off-screen 640 by 400 buffer. Since each game pixel is exactly 2 by 2, the aspect ratio and shapes are identical to the original. However, ships and planets can be drawn from the full-resolution sprite, sampled on a finer grid. Laser bolts can be drawn from the sub-pixel corners and vertices the game computes before it rounds. And lines, brackets, and crosshairs are simply drawn one fine pixel wide, thinner than the original.</p>
+<p>The game itself is not made aware of this 640 by 400 buffer. It continues to draw directly to its 320 by 200 surface. But after the game finishes drawing a frame, the results of that frame are scaled by 2 in each dimension, without any blending, and composited with the 640 by 400 buffer into the final image.</p>
+<p>The game allows three graphics settings. The first has text, the HUD, and targeting crosshairs, as well as the sprites, at high resolution. The second only scales up the sprites from the original game art. And the last is the game in its original glory, at 320 by 200. These can be toggled with the tilde key.</p>
+<figure class="narrow" id="fig-flip">
+<img class="px" src="hires-flip.gif" width="640" height="400" alt="The Centurion's cockpit in a fight, a Talon 751 metres ahead: the same instant shown in turn as the game's own 320 by 200 picture and as ours at 640 by 400, where the crosshair, the radar's rings, the target's wireframe and the letters are a fine pixel wide and the Talon is drawn from its larger art" loading="lazy">
+<figcaption>One instant of a fight in the Centurion, in turn: the game's rendering (read from video memory) and the improved rendering added in DOSBox.</figcaption>
+</figure>
+<figure id="fig-zoom">
+<img class="px" src="hires-zoom.png" width="1370" height="790" alt="Three parts of the same instant enlarged three times, the game's above and ours below: the crosshair and a Talon; the target screen's Talon wireframe and its range; the radar" loading="lazy">
+<figcaption>Enlarged three times: above, the game's pixels; below, enhanced. The Talon is the original game art sampled at twice the rate.</figcaption>
+</figure>
+<figure id="fig-levels">
+<img src="hires-levels.png" width="1944" height="400" alt="Three moments of the same flight, one at each level: everything at 640 by 400; space only, where the ships, lasers and target brackets are fine but the crosshair, radar and target screen are the game's own; and off, the game's own picture" loading="lazy">
+<figcaption>The three graphics levels: everything; the space alone (ships, lasers, brackets), the cockpit at low resolution but sprites at high resolution; exact original rendering.</figcaption>
+</figure>
+<p>The font was made by hand at double resolution, to try to embody the spirit of the handcrafted low-resolution font. When I initially tried to up-res the font, I looked for excellent monospace fonts 9 pixels high. But then I ran into word-wrapping errors, because, to my astonishment, I discovered that Privateer used variable-width fonts. This meant I somehow had to make an I that would be at least 5 pixels wide, as the original game had an I that was 3 pixels wide. And it looked a little odd. The A's were rather special, as were some of the other characters, like the 8, which was somehow a little lopsided. But in incorporating all of these quirks, I ended up with a font that was both memorable and, to some degree, evocative of the original.</p>
+<p>For the high-res mode, each of the wireframe HUD displays had to be converted into lines. The technique of simply identifying intersections and drawing lines between them worked well for most fighters, except, notably, the Talon, which required a lot of hand tweaking to get the front looking correct. And since that was the ship encountered the most, it also required the most care.</p>
+<!-- from the draft's bullets, not dictated: the radar and reticle rings are fitted ellipses (the 320 rings doubled looked bumpy); symmetric art is drawn as one half plus its mirror; each glyph replaces the original only on an exact match; the landing and takeoff scenes' bases are redrawn from the larger art used in flight. -->
+<figure id="fig-land">
+<img class="px" src="land-base.png" width="1090" height="390" alt="The mining base Achilles in the landing scene, enlarged three times: on the left the game's small blurred copy, on the right the same base redrawn from its flight art with its windows, lights and rock texture" loading="lazy">
+<figcaption>Landing at Achilles, enlarged three times at high and low resolution.</figcaption>
+</figure>
+<p>In imagining the low-resolution world the characters inhabited, both the static and the comm screens are kept at low resolution. They make a very low-bandwidth analog connection between craft thousands of kilometers apart.</p>
+
+<h2 id="frames"><span class="n">11</span>Every frame</h2>
+<p>At the higher resolution in the browser, the game was not smooth initially. After some profiling, 12 routines were identified as the major cause of low performance. These included the vector length function, the square root function, the collision setup, and copies from memory buffers to the screen, which operated a single byte at a time.</p>
+<p>Each of these functions was rewritten natively in DOSBox, and they were made to modify the exact same registers, memory, and stack that the original functions modified. This made them very easy to unit test, especially since many of the functions take only a small number of bits of input, such as square root, and can be checked exhaustively. To validate the rest, we compared them on random inputs over hundreds of millions of calls and noted no difference.</p>
+<p>For instance, when a planet was on the screen, the routine that rotated a sprite onto the screen took 53% of DOSBox's emulated instructions. The optimized version runs in DOSBox's own code and doesn't increment the instruction counter at all.</p>
+<!-- from the draft's bullets, not dictated: the game caps itself at 28.57 frames a second (21 ticks of its 600 Hz clock); in a fight it fell to 21, and with eight pilots to 17; the cause was not drawing: once a frame the game reads the joystick port without checking that a stick exists, and with none it waits 16,383 reads, 704,000 of a frame's 1,051,000 emulated cycles (the two charts below). -->
+<!-- from the draft's bullets, not dictated: the fix: if no stick was found at startup, the read is skipped (an empty port always reads the same); a fight is back to 28.57. -->
+<!-- from the draft's bullets, not dictated: the twins were checked against the original instructions run in a separate CPU emulator (unicorn); with the turned-shape twin the browser holds 28-29 frames a second with a planet in view; at a base the game asks DOS for a key 62,000 times a second, and those polls now let the emulated CPU idle. -->
+
+<h2 id="bugs"><span class="n">12</span>Fixing bugs from the original Privateer release</h2>
+<p>Privateer shipped with a number of bugs that were never fixed. For instance, when tapping the keyboard, the ship turned at the full rate in every frame. This made it difficult to aim the ship precisely at a spot.</p>
+<figure class="chart" id="fig-ramp"><div class="figscroll">
+<!-- fig:ramp -->
+<svg class="chart" viewBox="0 0 720 330" role="img" aria-label="An arrow held for 0.6 seconds, the turn asked each frame: the game asks the full rate from the first frame; ours starts at a ninth and reaches it on the tenth frame" style="min-width:520px"><defs><marker id="mAnarrowhel164" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><rect class="tapband" x="54" y="26" width="130.125" height="238"/><text class="lab" x="119.062" y="252" text-anchor="middle">a tap</text><line class="grid" x1="60" y1="260" x2="690" y2="260"/><text class="tick" x="52" y="264" text-anchor="end">0%</text><line class="grid" x1="60" y1="202.5" x2="690" y2="202.5"/><text class="tick" x="52" y="206.5" text-anchor="end">25%</text><line class="grid" x1="60" y1="145" x2="690" y2="145"/><text class="tick" x="52" y="149" text-anchor="end">50%</text><line class="grid" x1="60" y1="87.5" x2="690" y2="87.5"/><text class="tick" x="52" y="91.5" text-anchor="end">75%</text><line class="grid" x1="60" y1="30" x2="690" y2="30"/><text class="tick" x="52" y="34" text-anchor="end">100%</text><text class="tick" x="60" y="280" text-anchor="middle">1</text><text class="tick" x="138.75" y="280" text-anchor="middle">3</text><text class="tick" x="217.5" y="280" text-anchor="middle">5</text><text class="tick" x="296.25" y="280" text-anchor="middle">7</text><text class="tick" x="375" y="280" text-anchor="middle">9</text><text class="tick" x="453.75" y="280" text-anchor="middle">11</text><text class="tick" x="532.5" y="280" text-anchor="middle">13</text><text class="tick" x="611.25" y="280" text-anchor="middle">15</text><text class="tick" x="690" y="280" text-anchor="middle">17</text><text class="lab" x="375" y="304" text-anchor="middle">frame (35 ms each) since the key went down</text><polyline class="line s3" points="60,30 99.375,30 138.75,30 178.125,30 217.5,30 256.875,30 296.25,30 335.625,30 375,30 414.375,30 453.75,30 493.125,30 532.5,30 571.875,30 611.25,30 650.625,30 690,30"/><circle class="pt s3" cx="60" cy="30" r="4"><title>the game, frame 1: 256 of 256</title></circle><circle class="pt s3" cx="99.375" cy="30" r="4"><title>the game, frame 2: 256 of 256</title></circle><circle class="pt s3" cx="138.75" cy="30" r="4"><title>the game, frame 3: 256 of 256</title></circle><circle class="pt s3" cx="178.125" cy="30" r="4"><title>the game, frame 4: 256 of 256</title></circle><circle class="pt s3" cx="217.5" cy="30" r="4"><title>the game, frame 5: 256 of 256</title></circle><circle class="pt s3" cx="256.875" cy="30" r="4"><title>the game, frame 6: 256 of 256</title></circle><circle class="pt s3" cx="296.25" cy="30" r="4"><title>the game, frame 7: 256 of 256</title></circle><circle class="pt s3" cx="335.625" cy="30" r="4"><title>the game, frame 8: 256 of 256</title></circle><circle class="pt s3" cx="375" cy="30" r="4"><title>the game, frame 9: 256 of 256</title></circle><circle class="pt s3" cx="414.375" cy="30" r="4"><title>the game, frame 10: 256 of 256</title></circle><circle class="pt s3" cx="453.75" cy="30" r="4"><title>the game, frame 11: 256 of 256</title></circle><circle class="pt s3" cx="493.125" cy="30" r="4"><title>the game, frame 12: 256 of 256</title></circle><circle class="pt s3" cx="532.5" cy="30" r="4"><title>the game, frame 13: 256 of 256</title></circle><circle class="pt s3" cx="571.875" cy="30" r="4"><title>the game, frame 14: 256 of 256</title></circle><circle class="pt s3" cx="611.25" cy="30" r="4"><title>the game, frame 15: 256 of 256</title></circle><circle class="pt s3" cx="650.625" cy="30" r="4"><title>the game, frame 16: 256 of 256</title></circle><circle class="pt s3" cx="690" cy="30" r="4"><title>the game, frame 17: 256 of 256</title></circle><polyline class="line s1" points="60,234.844 99.375,234.844 138.75,209.688 178.125,183.633 217.5,158.477 256.875,132.422 296.25,107.266 335.625,81.2109 375,56.0547 414.375,30 453.75,30 493.125,30 532.5,30 571.875,30 611.25,30 650.625,30 690,30"/><circle class="pt s1" cx="60" cy="234.844" r="4"><title>ramped, frame 1: 28 of 256</title></circle><circle class="pt s1" cx="99.375" cy="234.844" r="4"><title>ramped, frame 2: 28 of 256</title></circle><circle class="pt s1" cx="138.75" cy="209.688" r="4"><title>ramped, frame 3: 56 of 256</title></circle><circle class="pt s1" cx="178.125" cy="183.633" r="4"><title>ramped, frame 4: 85 of 256</title></circle><circle class="pt s1" cx="217.5" cy="158.477" r="4"><title>ramped, frame 5: 113 of 256</title></circle><circle class="pt s1" cx="256.875" cy="132.422" r="4"><title>ramped, frame 6: 142 of 256</title></circle><circle class="pt s1" cx="296.25" cy="107.266" r="4"><title>ramped, frame 7: 170 of 256</title></circle><circle class="pt s1" cx="335.625" cy="81.2109" r="4"><title>ramped, frame 8: 199 of 256</title></circle><circle class="pt s1" cx="375" cy="56.0547" r="4"><title>ramped, frame 9: 227 of 256</title></circle><circle class="pt s1" cx="414.375" cy="30" r="4"><title>ramped, frame 10: 256 of 256</title></circle><circle class="pt s1" cx="453.75" cy="30" r="4"><title>ramped, frame 11: 256 of 256</title></circle><circle class="pt s1" cx="493.125" cy="30" r="4"><title>ramped, frame 12: 256 of 256</title></circle><circle class="pt s1" cx="532.5" cy="30" r="4"><title>ramped, frame 13: 256 of 256</title></circle><circle class="pt s1" cx="571.875" cy="30" r="4"><title>ramped, frame 14: 256 of 256</title></circle><circle class="pt s1" cx="611.25" cy="30" r="4"><title>ramped, frame 15: 256 of 256</title></circle><circle class="pt s1" cx="650.625" cy="30" r="4"><title>ramped, frame 16: 256 of 256</title></circle><circle class="pt s1" cx="690" cy="30" r="4"><title>ramped, frame 17: 256 of 256</title></circle><text class="lab" x="223.5" y="52">the game: full at once</text><text class="lab" x="268.875" y="154.422">ramped: a ninth more every 37 ms</text></svg><div class="legend"><span><i class="s3"></i>the game&#x27;s own arrows</span><span><i class="s1"></i>ramped, as Wing Commander&#x27;s</span></div>
+<!-- /fig:ramp -->
+</div><figcaption>The turn the controls ask for, frame by frame, with the right arrow held 0.6 seconds. In the first four frames, a tap's length, the game turns five times as far.</figcaption></figure>
+<p>The GOG version of Privateer had an incorrect dead zone for joysticks, making it extremely difficult to steer the ship with any precision on the joystick.</p>
+<p>A player that held a key before a jump and then tabbed away would leave the key pressed indefinitely. The Privateer jump routine waited until the key was released before executing the jump, potentially as a workaround for the next bug. But the result was that players who tabbed away during a jump would be stuck with a black screen and no explanation. This was fixed by releasing the keys when the window loses focus.</p>
+<p>The final crash was the most difficult to reproduce. It happened during a jump at a very rare cadence: perhaps 1 in 50 or 100 jumps would trigger it. So we built a soak test to steer a starship automatically to the jump point, press the J key, jump and return. However, the soak test did not find any problem. So we added turrets to annoy the craft around. This also did not cause any problems, and the turrets rarely engaged any enemies, because most craft were peaceful. So the final version of the test rig also used the comm system to taunt the enemies, in the hope that this would bring them closer and let the turrets engage them more often.</p>
+<p>And while that did work, it also revealed the actual bug, which was in the comm menu. The comm menu keeps a pointer to the contact's message list. Jumping frees that list, so the next draw would read garbage. This was a bug in the original game. It was fixed by dropping the menu's list whenever the game frees its contacts, and now the jump stress test completes.</p>
+<!-- from the draft's bullets, not dictated: with no stick on the port, the game's joystick mode read the stick as hard over and spun the ship; gamepads now go straight into the game's control record, and GOG's calibration, which ignored the first third of the stick, is replaced by a 4% dead zone; the keyboard ramp is Wing Commander's, a ninth of the rate to full over a third of a second; the crash: errors 0403/0404, solo games crash too, 411 jumps and 0 errors after the fix. -->
+<figure class="dia" id="fig-crash"><div class="figscroll">
+<!-- fig:crash -->
+<svg class="dia" viewBox="0 0 720 470" role="img" aria-label="The crash after a jump: the comm menu borrows a contact&#x27;s message list; the jump frees the contact&#x27;s comm data; on arrival the menu draws from the freed record and the memory manager stops the game. The fix drops the menu&#x27;s list when the game lets go of the contact" style="min-width:620px"><defs><marker id="mThecrashaf265" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs><text class="th" x="190" y="24" text-anchor="middle">the game as it was</text><text class="th" x="540" y="24" text-anchor="middle">with the fix</text><rect class="bx" x="30" y="42" width="320" height="66" rx="4"/><text class="t" x="40" y="59"><tspan x="40" dy="0">the comm menu (ovr360) lists the</tspan><tspan x="40" dy="18">contacts; +0x14 points at the chosen</tspan><tspan x="40" dy="18">one&#x27;s message list, borrowed</tspan></text><line class="ln" x1="190" y1="112" x2="190" y2="136" marker-end="url(#mThecrashaf265)"/><rect class="bx" x="30" y="138" width="320" height="48" rx="4"/><text class="t" x="40" y="155"><tspan x="40" dy="0">J: the jump frees the contacts&#x27;</tspan><tspan x="40" dy="18">comm data; the menu keeps its pointer</tspan></text><line class="ln" x1="190" y1="190" x2="190" y2="214" marker-end="url(#mThecrashaf265)"/><rect class="bx" x="30" y="216" width="320" height="48" rx="4"/><text class="t" x="40" y="233"><tspan x="40" dy="0">arrival: the menu draws its text box</tspan><tspan x="40" dy="18">(ovr362) from that list (ovr348)</tspan></text><line class="ln" x1="190" y1="268" x2="190" y2="292" marker-end="url(#mThecrashaf265)"/><rect class="bx" x="30" y="294" width="320" height="66" rx="4"/><text class="t" x="40" y="311"><tspan x="40" dy="0">the record is someone else&#x27;s now:</tspan><tspan x="40" dy="18">Origin&#x27;s memory manager (seg134)</tspan><tspan x="40" dy="18">finds a handler not attached</tspan></text><line class="ln" x1="190" y1="364" x2="190" y2="388" marker-end="url(#mThecrashaf265)"/><rect class="bxbad" x="30" y="390" width="320" height="48" rx="4"/><text class="t" x="40" y="407"><tspan x="40" dy="0">error 0403 / 0404: back to DOS,</tspan><tspan x="40" dy="18">about one jump in fifty</tspan></text><rect class="bxa" x="380" y="138" width="320" height="66" rx="4"/><text class="t" x="390" y="155"><tspan x="390" dy="0">every place the game lets go of a</tspan><tspan x="390" dy="18">contact: a death (seg083:00AD), a</tspan><tspan x="390" dy="18">forgetting (0121), a replacement (01AF)</tspan></text><line class="ln" x1="540" y1="208" x2="540" y2="232" marker-end="url(#mThecrashaf265)"/><rect class="bxa" x="380" y="234" width="320" height="48" rx="4"/><text class="t" x="390" y="251"><tspan x="390" dy="0">the menu&#x27;s list dropped with it:</tspan><tspan x="390" dy="18">nothing left to draw from</tspan></text><line class="ln" x1="540" y1="286" x2="540" y2="310" marker-end="url(#mThecrashaf265)"/><rect class="bxgood" x="380" y="312" width="320" height="48" rx="4"/><text class="t" x="390" y="329"><tspan x="390" dy="0">an hour of jumping: 411 jumps,</tspan><tspan x="390" dy="18">0 errors</tspan></text><path class="lna" d="M350,158 C365,158 365,158 380,158" marker-end="url(#mThecrashaf265)"/></svg>
+<!-- /fig:crash -->
+</div><figcaption>The crash after a jump, and how it was fixed.</figcaption></figure>
+
+<h2 id="end"><span class="n">13</span>Conclusion</h2>
+<p>In conclusion, I still can't get over how much sharper the universe looks at 640x400, and I continue to get joy from flying around Gemini with friends and family. I think the gaming industry needs more of these casual, peer-to-peer, MMO-style games, where players bring their save game with them, play for a little while in a shared location, and then continue at another time.</p>
+<p>SubSpace Continuum, released in 1995, was one of the original games designed in this manner, with peer-to-peer combat and easy hop-in, hop-out play, and it still has many active players more than 30 years later.</p>
+<p>Two bases, at the right time, have substantial Easter eggs, so talk to everyone, even at Tuck's.</p>
+<p>I hope that this inspires you to dust off your grandfather's old Tarsus and spend some time in the Gemini sector, with friends.</p>
+</main>
+<footer>Addresses are those of GOG's <code>PRCD.EXE</code> (the program's own segments, as <code>scripts/wcexe.py</code> numbers them). The pictures and clips are frames from native multiplayer runs at the page's settings, each machine recorded by its own emulated time, the two paired by the wall clock.</footer>
+</div>
+<script>
+// the clips play while on the screen (and not at all for a reader who asked for less motion: then they have controls)
+(function () {
+  var clips = document.querySelectorAll('video.clip');
+  if (window.matchMedia && matchMedia('(max-width: 640px)').matches)
+    clips.forEach(function (v) { var p = v.getAttribute('poster'); if (p && /-wide\.jpg$/.test(p)) v.poster = p.replace(/-wide\.jpg$/, '-tall.jpg'); });
+  var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (still || !('IntersectionObserver' in window)) {
+    clips.forEach(function (v) { v.controls = true; if (!still) { v.autoplay = true; v.play && v.play().catch(function () {}); } });
+    return;
+  }
+  var io = new IntersectionObserver(function (es) {
+    es.forEach(function (e) {
+      var v = e.target;
+      if (e.isIntersecting) { v.preload = 'auto'; var p = v.play(); if (p) p.catch(function () { v.controls = true; }); }
+      else v.pause();
+    });
+  }, { rootMargin: '200px 0px' });
+  clips.forEach(function (v) { io.observe(v); });
+})();
+</script>
+</body>
+</html>

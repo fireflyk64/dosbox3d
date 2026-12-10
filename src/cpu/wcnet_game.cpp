@@ -17,6 +17,8 @@
 #include "wcnet_tv.h"
 #include "wcnet_rap.h"
 #include "wcnet_tiedemo.h"
+#include "wcnet_xw.h"
+#include "wcnet_armada.h"
 #include "wcnet_wolf.h"
 
 namespace wc {
@@ -181,6 +183,7 @@ static void load_wc1_code() {
     root(afterStartup, SEG001, 0x0512);                    // possible_main+378: program started
     root(afterHangarMission, SEG001, 0x0536);              // possible_main+39C: runHangarMission returned
     root(autopilotKey, SEG001, 0x1695);                    // handle_key+12E: autopilot key far call
+    root(steerKeysHeld, SEG001, 0x0DA8);                   // ai_or_main_loop+9B: cmp [steerKeyHeld],0, once a frame before the turn's reset and the queue's keys
 }
 
 // WC2.EXE: see docs/wc2-port.md for how each was found (scripts/wcmap.py
@@ -362,8 +365,10 @@ void game_program_loaded(const char *path, Bit16u loadSeg, Bit16u psp) {
     priv_program_loaded(name.c_str(), loadSeg, psp);   // (Privateer: PRCD.EXE, a module of its own: wcnet_priv.cpp)
     tv_program_loaded(name.c_str(), psp);      // (Terminal Velocity: GAME.EXE, its extender bound in: wcnet_tv.cpp)
     rap_program_loaded(name.c_str(), psp);     // (Raptor: RAP.EXE, its extender bound in: wcnet_rap.cpp)
+    xw_program_loaded(name.c_str(), loadSeg, psp);     // (X-Wing Collector's CD: BWING.EXE, wcnet_xw.cpp)
     wolf_program_loaded(name.c_str(), loadSeg, psp);   // (Wolfenstein 3-D: WOLF3D.EXE, wcnet_wolf.cpp)
     tdm_program_loaded(name.c_str(), loadSeg, psp);    // (the TIE Fighter demo: TIEMISS.EXE, wcnet_tiedemo.cpp)
+    arm_program_loaded(name.c_str(), loadSeg, psp);    // (Armada and Proving Grounds: their arrows, wcnet_armada.cpp)
     for (size_t i = 0; i < sizeof(kGames) / sizeof(kGames[0]); i++) {
         const KnownGame &g = kGames[i];
         if (name != g.exe) {
@@ -439,6 +444,7 @@ void game_program_ended(Bit16u psp) {
     tdm_program_ended(psp);     // (the TIE Fighter demo's showroom: Esc's exit code made "go to game")
     tie_program_ended(psp);
     priv_program_ended(psp);
+    arm_program_ended(psp);
     if (g_game != GAME_NONE && psp == g_gamePsp) {
         wclog(1, "%s ended", game_name());
         game_log_text_screen();

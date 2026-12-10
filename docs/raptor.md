@@ -26,7 +26,8 @@ can have their own upgrades, etc. This should be designed in a way that does not
   * Each game kills it, explodes it and drops its bonus. The money goes only to the pilot whose damage killed it.
 * **"GG for both."** A pilot shot down blows the other pilot's ship up too, through the game's own death and its
   death screen.
-* Rooms of 2 (`maxSeats`); room codes start `RAP-`.
+* Rooms of up to 4 (`maxSeats`; section 9); room codes start `RAP-`.
+* **Each ship's stripes its seat's colour** (section 9): the host's red, then green, blue, purple.
 * **A controller** picked in the page's Controller menu flies the ship (the user, 2026-11-14: "Please add gamepad support
   if selected on the menu"): section 4's "A controller".
 
@@ -156,14 +157,17 @@ keyboard, the control the page's SETUP.INI gives it.
   is New Mission at 41 s, the name and call sign 45-50, the difficulty as offered 53, the hangar's Fly Mission 57-59,
   the Bravo sector 63, in the wave at ~64 s.
 * `scripts/rapnet-duo.sh [seconds] [host's script] [guest's]`: two machines over TCP, both routed into the wave.
+  `PLAYERS=3|4`: one or two more guests (`G2X=`, `G3X=` their scripts).
 * `scripts/web-rap.sh [seconds]`: two browser pages in a room of a local lobby, the zip dropped into each. Ends
-  "RAP PAGE OK". `PAD=1`: the guest flies by a simulated standard gamepad picked in its Controller menu. In the wave the
+  "RAP PAGE OK". `PILOTS=3|4`: more guest pages, the room made by the host's page with that many seats. `PAD=1`: the guest flies by a simulated standard gamepad picked in its Controller menu. In the wave the
   stick left, the stick right and the D-pad up must move its ship that way, and A held must fire.
 * Aids:
   * `!rapenergy=N` (our energy);
   * `!rapgod=1` (kept full);
   * `!rapshot=<frame>:<name>` (the game's frame at that frame of the wave, as a PPM: two machines' pictures compared
     frame for frame);
+  * `!raplayers=<first>:<last>:<prefix>` (in each wave frame of that range, the game's frame just before the others' ships
+    and shots are drawn into it and just after: `<prefix><frame>-game.ppm` and `-ours.ppm`, the compositing layer by layer);
   * the key script's `+ctrl` (fire) and `shift`.
 * Each second the log has: frames, the wave, the ship, energy, money, damage told and taken, kills by the other, the
   run, tiles destroyed, the other's ships drawn.
@@ -256,3 +260,111 @@ the launch", "the wave begins together", damage told both ways, each ship on the
 captured at the same moment with the ships flown apart: two ships on each, the other's with the pale-blue flames).
 A registered host and a shareware guest: Bravo together; Tango: the guest held with the line above while the host
 flies.
+
+## 9. Four pilots, each ship's stripes its own colour
+
+The user, 2026-11-15: "Raptor right now only supports 2 players. Can you make it support up to 4. Can you also draw the
+second player as green stripes instead of red and the next as blue stripes instead of red and the last as pruple
+stripes if possible".
+
+**Four.** The session was written for four seats (the host relays each guest's state, damage and death to the other
+guests; the launch waits for every pilot in the room; the frame's wait holds for the slowest); the page's rooms were
+of 2.  Now `maxSeats: 4`.  The launch waits only for the pilots in the room, not for its empty seats.  A guest learns
+the other guests' names from the host's relays of their states out of a wave (`RapState.callsign`).
+
+**The colours.**  The ship's stripes are the palette's red ramp (colours 32..47, light to dark); nothing else of the
+ship is.  By the seat:
+
+| seat | stripes | palette |
+|---|---|---|
+| 0 (the host) | red | as the game has them |
+| 1 | green | 96.. (two shades lighter) |
+| 2 | blue | 128.. (two shades lighter) |
+| 3 | purple | a checker of the red and that blue: the palette has no purple; at 320 x 200 the eye mixes them |
+
+* The seats after the host's go by the order the pilots came into the room.
+* *The others' ships* are drawn by the layer (`put_sprite`'s tint).
+* *Our own ship* is drawn by the game, so its 14 frames (`curship`) are tinted where the game keeps them, in its
+  archive's memory, each frame of a wave flown together (a frame the game let go and loaded again is tinted again), and
+  put back at the wave's end; the layer keeps each as it was, and draws the others' ships from those.  A wave flown
+  alone, the hangar and the shop are untouched.
+* Every pilot's ship is the same colour on every screen, its own included.
+* The others' flames stay pale blue and narrow, ours the game's (section 2).
+
+**Measured** (four native machines, `PLAYERS=4 scripts/rapnet-duo.sh`): "In HOST's room as pilot 2/3/4 of 4", the wave
+begun together on all four, each drawing the 3 others every frame (72 ships a second at 24 frames); the four screens
+captured at the same wave frame show the same four ships in the same places, red, green, blue and purple, on every
+one; the host blown up (`!rapenergy=0`): all four blown up, "HOST was shot down" on the three guests.
+
+## 10. The quick start (the site's one-game page)
+
+The user, 2026-12-05: "ideally in this version of the game for at least raptor and tv we can sidestep the menu screens
+and go right into flight for the first level with the callsign set to whatever was typed in the webpage instead of
+making the player go through things".  `WCQUICK=1` (the page /raptor sets it: docs/quickplay.md) does it, in
+`wcnet_rap.cpp` (`quick_*`):
+
+* The credits and the intro are not shown: main's calls of INTRO_Credits (0x125AC) and INTRO_PlayMain (0x125CE) are
+  stepped over.
+* At main's call of WIN_MainMenu (0x12645) a pilot is made as WIN_Register makes one, and the menu is not called: the
+  pilot record (`plr`, 88 bytes, 40 before `plr.sweapon`) cleared, its name and call sign `WCCALLSIGN` (capitals,
+  digits, a space, - and ., 11 at most; PILOT if nothing is left), the difficulty `WCQUICKDIFF` (Veteran, 2, one above Rookie: the user, 2026-12-05, "I think the difficulty should be one higher than rookie"; unless
+  given), cur_game and game_wave 0; then the game's own functions, each called from that call's place and returning
+  to it (Watcom register calls, the program flat): OBJS_Init, RAP_SetPlayerDiff, OBJS_Add (the forward guns),
+  OBJS_Add (energy) three times, the money 10,000, OBJS_GetNext.
+* Then the hangar's choice (WIN_Hangar's call, 0x25794) is Fly Mission (2) and the ship computer's (WIN_ShipComp,
+  0x257D8) Bravo's first wave: the launch next, as ever.
+* A pilot shot down (its energy gone at the wave's end) gets a new pilot at the next main menu, as the game would have
+  the player make one; an Esc to the main menu from the hangar is the game's own menu.
+* The places: new windows `main_loop`, `hangar_call`, `fintrain`, `setdiff`, `getnext` (scripts/rapsig.py, both
+  builds); the functions are their calls' targets.  The wave is reached 4 s after RAP.EXE starts (the route through
+  the menus: 64 s).
+* (Until the open rooms, section 11: the others' games start a moment after the host's on the page, so the host's
+  first launch waited for them: `WCQUICKPILOTS=N` (the pilots in the room when the host's game started) holds it until N - 1
+  others are in the room's session and at the launch, at most 30 s (wcnet_rap_session.cpp `quick_waits`); Esc flies
+  alone as ever.  Gone since: nobody waits, a pilot a moment behind catches up.)
+* Rig: `QUICK=1 scripts/rapnet-duo.sh` (no route; `GUEST_LATE=6`: the host's launch waited for the guest, run 1).
+
+## 11. Open rooms: drop in, drop out (2026-12-05)
+
+The user: "when hosts quit which happens on mobile a ton it disrupts the game. Can we have both tv and raptor work like
+privateer with drop-in-drop-out multiplayer so the lowest guy is the host and the progress is raptor is equal to the
+farthest someone is in a level. This means we will need some way to fast forward laggards without making everyone
+wait ... If someone even the host leaves the others connected can still play and hopefully others can join that room
+code later if it has free slots".
+
+* **The room (wcnet_rap_session.cpp).** A lobby room is a mesh, as Privateer's open rooms are: each pilot's seat is
+  the room's, every pilot linked to every other (`link_mesh`, the listener's streams by `room_seat()`, RapHello.mesh),
+  nothing relayed, nobody's game the room's.  Anyone may leave; the others fly on.  The page's registry says
+  `openRooms` (web/wc.js `comeAndGo`: seats claimable after their page has been silent, the room offered in the lobby
+  by its lowest seat while it has one free, a guest never waits for a host).  A TCP room (the native rigs) is the
+  star it was.
+* **The waves: nobody waits.**  The launch is never held.  The sector chosen, a pilot joins the run of the farthest
+  pilot flying a wave this game has the files for (its sector, wave and difficulty set as the guests' were);
+  with none flying, it starts a run of its own (`(seat + 1) << 24 | serial`) at the farthest wave any pilot here has
+  come to in that sector ("the progress ... equal to the farthest someone is").  Two runs of the same wave (two pilots
+  launched at once) become the farther one's while it is at most 90 frames in.  The frame hold is gone.
+* **Fast-forward.**  A pilot more than 12 frames behind the farthest of its run (come in late, a slow machine) is
+  fast-forwarded until within 2: each frame runs every Think () and TILE_Display (whose end scrolls the map:
+  `tileyoff`, `tilepos`, by which the wave's enemies come -- skipping it left the map behind), then jumps from
+  SHADOW_DisplayGround's call (0x11684) to the frame wait's end: nothing else drawn, nothing waited for; its energy
+  held at what it had as the catching up began.  Measured: natively ~700 frames a second (a pilot 900 frames behind
+  level in 1.5 s), in the browser ~800; the pictures of two machines at the same frame afterwards alike but for the
+  ships.  A line over the picture says "Catching up with ...".
+* **Damage.**  The others' damage to an enemy not here yet (a laggard's) is kept for the wave (a map by index, at most
+  8192), not 4 s.  Every pilot keeps the run's hits (`g_runHits`, its own and the others'); a pilot come into the run
+  is sent them all by the run's lowest seat present (RapHits.catchup = 1 + its seat: the others ignore it).
+* **Shot down: the room's rule** (the user, 2026-12-05: "a room toggle if one ship out is everyone of just one.  It
+  defaults to just the person who crashed is out").  WCRAPOUT (the page's "Shot down" menu, in /dosbox/'s room panel
+  and on the one-game page; remembered in the browser): `one` (the default) or `all`.  The room's rule is its lowest
+  seat present's word (RapHello.all_out; ours if no lower seat is here), decided by the pilot shot down and told in
+  RapDead.all.  `one`: only that pilot is out; the others are told ("... was shot down: the others fly on") and fly on;
+  the pilot's next launch (the quick start makes a new pilot) joins the farthest wave again, caught up.  `all`: as it
+  was (the user's first rule), everybody in its run blown up with it.
+* The quick start's first-launch wait (WCQUICKPILOTS) is gone: nobody waits; a pilot starting a moment later catches
+  up in a few frames.
+* Rigs: `QUICK=1 QUICK_PILOTS=1 GUEST_LATE=40 scripts/rapnet-duo.sh 75 "1:!rapgod=1,2:!rapshot=1300:h1300"
+  "1:!rapgod=1,2:!rapshot=1300:g1300"` (TCP: the guest joins 900 frames late, the two pictures at frame 1300 alike);
+  `DROPIN=1 scripts/web-quick.sh` (three pages: the second joins 30 s late, the first's page closed, the third joins
+  the second's room: QUICK PAGE OK).  The per-second report says "fast-forwarded N at frame F".
+  `SHOTDOWN=one|all scripts/web-quick.sh` (two pages, the first blown up mid-wave: `one`, the second flies on and the first
+  comes back into its wave caught up; `all`, both blown up).

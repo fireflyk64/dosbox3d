@@ -13,7 +13,7 @@
  * of this machine at this cycle count.  It shows on the left MFD and in the
  * fixed block (rvBenchCount, rvFps).  After 20 seconds the flight lands and
  * the mission's outcome is rolled as before. */
-#include <stdio.h>
+#include "rvio.h"
 #include <string.h>
 #include <stdlib.h>
 #include <malloc.h>
@@ -33,6 +33,7 @@
 #include "rocks.h"
 #include "missiles.h"
 #include "sky.h"
+#include "planet.h"
 #include "collide.h"
 #include "score.h"
 #include "flight.h"
@@ -62,6 +63,8 @@ int g_star_bench;                       /* RVT.EXE /starbench N */
 #endif
 int g_capital_blocks_test = 0;          /* RVT.EXE /capblocks N: capital ships in N x N blocks, however many there are */
 int g_capital = 0;                      /* RV.EXE /capital: the carrier in the flight (a test aid) */
+int g_navat = 0;                        /* RVT.EXE /navat N: the player at nav N, facing nav N + 1 (a tunnel measured) */
+int g_planet_test = 0;                  /* RVT.EXE /planet N: a desert planet N km under the player, an arch ahead */
 int g_sky = 0;                          /* RV.EXE /sky: three ship views painted on the sky, to roll and turn round (a test aid) */
 /* the sky test scene's sprites: the enemy type's views, painted on the sky at these directions and sizes */
 static const struct { int v; LfVec dir; int scale; } g_sky_sprites[3] = {
@@ -275,6 +278,7 @@ static unsigned vrnd(void)
 
 /* --- the simulation: the game's logic (logic.c) a step, then the test scenes' scripted ships --- */
 
+#ifdef RV_TESTS                         /* (the test scenes' options are the test build's: 805 bytes of RV.EXE's room) */
 /* degrees a second to the turn per frame (1024 a turn, 20 frames a second) */
 static int turn_step(int dps, int steer)
 {
@@ -321,15 +325,20 @@ static int test_motion(int s)
     }
     return 0;
 }
+#endif
 
 static void sim_step(void)
 {
+#ifdef RV_TESTS
     int s;
+#endif
     frameCounter++;
     logic_frame();
+#ifdef RV_TESTS
     for (s = 1; s <= RV_MAX_SHIP_SLOT; s++)
         if (rvController[s] == CTL_FROZEN && slot_is_ship(s))
             test_motion(s);
+#endif
 }
 
 /* --- the picture --- */
@@ -345,6 +354,11 @@ static int g_star_most;                 /* the most on screen in a frame, this f
 static int g_star_n;
 int __far __cdecl rv_stars_place(unsigned seed, const long __far *basis, int cx, int cy, int rows, short __far *out, int most);
 static const LfVec g_world_up = { 0, 256, 0 };
+#define RADAR_THIRD 158
+/* (RADAR_THIRD, a third side's blip, the Rlaan's: the flight palette's lilac, 216 150 216, the brightest purple the
+ * colours every mission shares have (the user, 2026-11-20: "rlaan should be bright purple-- different from blue";
+ * amber before)) */
+
 static int g_cam_cx = SCR_W / 2;        /* the camera's centre column, g_cam_cy its row: the view's middle, thrown about by a hit (fx_shake) */
 static int g_cam_cy0 = SCR_H / 2;       /* (the row before the throw) */
 static int g_cam_cy = SCR_H / 2;        /* the camera's centre row: the opening's middle (ships_set_camera's) */
@@ -353,7 +367,7 @@ static int g_cam_cy = SCR_H / 2;        /* the camera's centre row: the opening'
  * its way; F1 back), and the autopilot's flyby (the user, 2026-10-30: the formation seen from outside before the
  * jump, so the arrival is not a cut).  Outside, the world is drawn in the opening's rows at full width between black
  * bars, no frame, no HUD (cockpit_external), and the player's own ship is drawn like any other --- */
-enum { VIEW_COCKPIT, VIEW_CHASE, VIEW_FLYBY, VIEW_LANDING };
+enum { VIEW_COCKPIT, VIEW_CHASE, VIEW_FLYBY, VIEW_LANDING, VIEW_DEATH };
 static int g_view, g_view_back;         /* the view, and the one the flyby goes back to */
 static int g_fly_t;                     /* the flyby's frame */
 static int g_fly_jump;                  /* 1: our own autopilot's flyby, our jump at its end; 0: another machine's, shown
@@ -366,6 +380,16 @@ static LfBasis g_cam_b;
                                            this many frames past its own */
 #define CHASE_BACK_KM 450               /* the chase camera: this far behind the ship and above it (a fighter of 100 km */
 #define CHASE_UP_KM 100                 /* then spans some 90 px, in the lower third of the view) */
+/* the player's death, from outside (the user, 2026-11-21: "show the outside view if your ship blows up, cus right now the
+ * cockpit cracks but you look otherwise healthy ... Going to the outside view gives that out-of-body experience"): from
+ * the first step the ship is seen dying the camera leaves the cockpit, starts just behind and above the pilot's seat and
+ * drifts up, back and round to the left, slowing, looking at the wreck all the while (its basis as it died, so the
+ * wreck's tumble does not swing the camera).  No key changes the view until the death screen */
+#define DEATH_CAM_FRAMES 90             /* the pull-back's length; it holds still after it */
+#define DEATH_CAM_D0 80L                /* km from the ship at first (in the blast), */
+#define DEATH_CAM_D1 1100L              /* and at the end */
+static int g_death_t;                   /* the death camera's frame */
+static LfBasis g_death_b;               /* the ship's basis as it died */
 static void basis_of(int s, LfBasis *b);
 
 static const LfVec *cam_pos(void) { return g_view ? &g_cam_pos : (const LfVec *)&gPositionVector[0]; }
@@ -496,6 +520,19 @@ static void view_frame(void)
         landing_camera();
         return;
     }
+    if (g_view == VIEW_DEATH) {
+        int t = g_death_t < DEATH_CAM_FRAMES ? g_death_t : DEATH_CAM_FRAMES, k;
+        long d = DEATH_CAM_D0 + (DEATH_CAM_D1 - DEATH_CAM_D0) * t * (2 * DEATH_CAM_FRAMES - t) / (DEATH_CAM_FRAMES * DEATH_CAM_FRAMES);
+        long back = 230 - 110 * t / DEATH_CAM_FRAMES, up = 90 + 40 * t / DEATH_CAM_FRAMES, side = 20 + 150 * t / DEATH_CAM_FRAMES;
+        const int32_t *f = &g_death_b.front.x, *u = &g_death_b.up.x, *r = &g_death_b.right.x, *p = &gPositionVector[0].x;
+        int32_t *at = &g_cam_pos.x;        /* (back eases off as it swings round to the left: km, 256ths of d) */
+        LfVec to;
+        for (k = 0; k < 3; k++)
+            at[k] = p[k] + (u[k] * up - f[k] * back - r[k] * side) / 256 * d;
+        to = g_cam_pos;
+        cam_look(&to);
+        return;
+    }
     basis_of(0, &ship);
     if (g_view == VIEW_CHASE) {
         g_cam_pos.x = gPositionVector[0].x - ship.front.x * CHASE_BACK_KM + ship.up.x * CHASE_UP_KM;
@@ -519,7 +556,8 @@ static void set_view(int view)
     cockpit_external(view != VIEW_COCKPIT);
     view_frame();
     rv_notef(s_view, view == VIEW_COCKPIT ? "the cockpit" : view == VIEW_CHASE ? "the chase camera"
-             : view == VIEW_LANDING ? "the landing" : "the autopilot's flyby");
+             : view == VIEW_LANDING ? "the landing" : view == VIEW_DEATH ? "death"
+             : "the autopilot's flyby");
 }
 
 /* the autopilot's flyby from now: `jump` 1 ours (the jump at its end, flight_frame), 0 another machine's */
@@ -607,6 +645,21 @@ static void nav_tag(int y0, int y1, const short __far *ext, int ey0, int rows)
     }
 }
 
+/* over a planet (planet.h): the height over the ground under the gunsight, km, red under 100 km */
+static long __far g_alt_km = -1;        /* (the frame's: -1 no planet, or too high to tell) */
+static void alt_tag(int y0, int y1)
+{
+    char s[16];
+    int w, x, row = g_cam_cy + 26;
+    if (g_alt_km < 0)
+        return;
+    sprintf(s, "ALT %ld", g_alt_km);
+    w = panel_tiny_width(s);
+    x = g_cam_cx - w / 2;
+    if (row >= 0 && row + PANEL_TINY_H <= SCR_H && x >= 0)
+        (void)panel_tiny(x, row, s, g_alt_km < 100 ? UI_RED : UI_WHITE, y0, y1);
+}
+
 /* "MASTER ARM OFF" under the gunsight while the trigger is pulled with the guns safed.  The master arm is the panel's
  * ARM knob alone since the user, 2026-11-04, lost their guns in a fight to its key ("I was hitting N and m is next to
  * it. I think it might be too confusing", "lets unbind that key for now"): nothing said why they were quiet */
@@ -625,13 +678,23 @@ static void arm_tag(int y0, int y1, const short __far *ext, int ey0, int rows)
 /* "PRESS FIRE TO LAND" under the gunsight while the trigger would land (logic_autoland_ready: home, every waypoint
  * flown, nobody to fight, the carrier close) */
 static uint8_t __far g_autoland;
+static uint8_t __far g_cloak_said;      /* frames left of CLOAK CHARGING: Alt+C refused */
+static uint8_t __far g_auto_said;       /* frames left of why A was refused (logic_auto_why: the user, 2026-11-16, at the
+                                           edge of a field on the way home, "I couldn't auto there") */
 static uint8_t __far g_land_armed;      /* the trigger let go while the prompt shows: the next pull lands (one held
                                            through the last kill was a shot, and landed the player: the user, SHELTON2) */
 static void land_tag(int y0, int y1, const short __far *ext, int ey0, int rows)
 {
-    static const char s_land[] = "PRESS FIRE TO LAND", s_on[] = "CLOAKED", s_broken[] = "CLOAK DISRUPTED";
+    static const char s_land[] = "PRESS FIRE TO LAND", s_on[] = "CLOAKED", s_broken[] = "CLOAK DISRUPTED",
+        s_wait[] = "CLOAK CHARGING", s_enemy[] = "AUTOPILOT: ENEMIES NEAR", s_field[] = "AUTOPILOT: FLY THROUGH THE FIELD",
+        s_runf[] = "TARGET JUMPS IN %u", s_tunnel[] = "AUTOPILOT: FLY THROUGH THE TUNNEL";
+    static char run[24];                /* (a ship heard of the pilot and runs: logic_flee_left) */
     int c = CLOAK_OF(0), blink = (frameCounter >> 4) & 1, w, x, row = g_cam_cy + 14;
-    const char *s = g_autoland ? s_land : c == RV_CLOAK_ON ? s_on : c == RV_CLOAK_BROKEN ? s_broken : 0;
+    const char *s = g_autoland ? s_land : logic_flee_left ? (sprintf(run, s_runf, logic_flee_left), run)
+                    : c == RV_CLOAK_ON ? s_on : c == RV_CLOAK_BROKEN ? s_broken
+                    : g_cloak_said && logic_cloak_wait() ? s_wait
+                    : !g_auto_said ? 0 : logic_auto_why == AUTO_WHY_FIELD ? s_field : logic_auto_why == AUTO_WHY_ENEMY ? s_enemy
+                    : logic_auto_why == AUTO_WHY_TUNNEL ? s_tunnel : 0;
     if (!s || g_arm_warn || row < 0 || row + PANEL_TINY_H > SCR_H)
         return;
     w = panel_tiny_width(s);
@@ -640,7 +703,8 @@ static void land_tag(int y0, int y1, const short __far *ext, int ey0, int rows)
         return;
     if (ext && (row < ey0 || row >= ey0 + rows || x < ext[2 * (row - ey0)] || x + w > ext[2 * (row - ey0) + 1]))
         return;
-    (void)panel_tiny(x, row, s, s == s_on ? UI_HILITE : s == s_broken ? (blink ? UI_RED : UI_AMBER2)
+    (void)panel_tiny(x, row, s, s == s_on ? UI_HILITE : s == s_broken || s == s_wait || s == s_enemy || s == s_field || s == s_tunnel || s == run
+                                ? (blink ? UI_RED : UI_AMBER2)
                                 : blink ? UI_WHITE : UI_HILITE, y0, y1);
 }
 
@@ -728,6 +792,7 @@ static void rel_of(int s, LfVec *rel)   /* a slot's place from the camera's */
 
 static unsigned long g_t_flames, g_t_flames_set;   /* what the engines' flames cost: in all, and set up */
 static unsigned long g_t_plan;          /* the frame's plan (which ships, how drawn, their views, the flames set up) */
+static unsigned long g_t_planet, g_t_planet_draw;   /* a planet's picture made (the card asked, or RV.EXE's own), drawn */
 
 /* a ship's afterburner: faster than its type's top speed (the flames scene: every other ship) */
 static int burning(int s)
@@ -776,6 +841,8 @@ static void plan_draws(void)
         px[g_nplan] = ships_size_of(set, &rel, &cam, &ship, g_plan[g_nplan].scale, &p);
         if (!p.on_screen)
             continue;
+        if (planet_hides((const LfVec *)&gPositionVector[s]))
+            continue;                   /* (behind the ground: all or nothing, the user's rule) */
         g_plan[g_nplan].slot = (unsigned char)s;
         g_plan[g_nplan].set = (unsigned char)set;
         g_plan[g_nplan].depth = p.depth;
@@ -1049,25 +1116,7 @@ static void collide_report(void)
         rv_logf(s_r, r, g_cd_up[r], g_cd_coarse[r], g_cd_hits[r]);
 }
 
-/* a world point on the player's screen */
-static int to_screen(const LfVec *w, int *sx, int *sy)
-{
-    LfBasis cam;
-    long rx = (w->x - cam_pos()->x) >> 4, ry = (w->y - cam_pos()->y) >> 4,
-         rz = (w->z - cam_pos()->z) >> 4, X, Y, Z;
-    cam_basis(&cam);
-    X = (rx * cam.right.x + ry * cam.right.y + rz * cam.right.z) / 256;
-    Y = (rx * cam.up.x + ry * cam.up.y + rz * cam.up.z) / 256;
-    Z = (rx * cam.front.x + ry * cam.front.y + rz * cam.front.z) / 256;
-    if (Z < 16)
-        return 0;
-    X = SCR_W / 2 + X * FLIGHT_FOCAL / Z;
-    Y = g_cam_cy - Y * FLIGHT_FOCAL / Z;
-    *sx = (int)(X < -4000 ? -4000 : X > 4000 ? 4000 : X);
-    *sy = (int)(Y < -4000 ? -4000 : Y > 4000 ? 4000 : Y);
-    return 1;
-}
-
+static int to_screen(const LfVec *w, int *sx, int *sy);
 static void collide_overlay(void)
 {
     LfVec c[8], v[16];
@@ -1520,6 +1569,53 @@ static void hull_overlay(void)
 
 #endif /* RV_TESTS */
 
+/* a world point on the player's screen */
+static int to_screen(const LfVec *w, int *sx, int *sy)
+{
+    LfBasis cam;
+    RvVec3 r;
+    long X, Y, Z;
+    r = vec3((w->x - cam_pos()->x) >> 4, (w->y - cam_pos()->y) >> 4, (w->z - cam_pos()->z) >> 4);
+    cam_basis(&cam);
+    Z = vec_dot(&r, (const RvVec3 *)&cam.front) / 256;
+    if (Z < 16)
+        return 0;
+    X = SCR_W / 2 + vec_dot(&r, (const RvVec3 *)&cam.right) / 256 * FLIGHT_FOCAL / Z;
+    Y = g_cam_cy - vec_dot(&r, (const RvVec3 *)&cam.up) / 256 * FLIGHT_FOCAL / Z;
+    *sx = (int)(X < -4000 ? -4000 : X > 4000 ? 4000 : X);
+    *sy = (int)(Y < -4000 ? -4000 : Y > 4000 ? 4000 : Y);
+    return 1;
+}
+
+/* the air's heat (logic_heat) off the player's wings, seen from outside (the user: "orange heat effect ... Both
+ * behind the wings and maybe in the cockpit edges"): from behind each wing (half the hull's radius out, a third back) a plume
+ * back along the hull, as long as the heat and flickering: a fan of lines from the wing to a spread at its tail,
+ * yellow in the middle, orange, red outermost.  A cloaked ship shows none */
+static void heat_streaks(int y0, int y1)
+{
+    static const unsigned char __far hot[4] = { UI_AMBER4, UI_AMBER3, UI_AMBER2, UI_RED };
+    const int heat = (int)logic_heat();
+    const RvVec3 *f = &gOrientationFrontVector[0];
+    long rad;
+    int side, j;
+    if (!heat || g_view == VIEW_COCKPIT || CLOAK_OF(0) == RV_CLOAK_ON)
+        return;
+    rad = slot_type(0)->radius_km;
+    for (side = -1; side <= 1; side += 2) {
+        RvVec3 a, b;                    /* (the right and front vectors are 256 long: km x 256 = positions) */
+        int ax, ay, bx, by;
+        a = gPositionVector[0];
+        vec_madd(&a, &gOrientationRightVector[0], side * rad * 128);
+        vec_madd(&a, f, -rad * 85);
+        b = a;                          /* (its length: up to two radii and a quarter at the most heat) */
+        vec_madd(&b, f, -rad * heat * (6 + (int)((uint16_t)((frameCounter + side) * 25173U) >> 14)) * 8);
+        if (!to_screen((const LfVec *)&a, &ax, &ay) || !to_screen((const LfVec *)&b, &bx, &by))
+            continue;
+        for (j = -3; j <= 3; j++)
+            gfx_line(ax, ay, bx - (by - ay) * j / 16, by + (bx - ax) * j / 16, hot[j < 0 ? -j : j], 0, y0, y1);
+    }
+}
+
 static void draw_world(int y0, int y1)
 {
     int ey0, rows, i;
@@ -1536,6 +1632,9 @@ static void draw_world(int y0, int y1)
                                            over them (planets) */
     draw_stars(y0, y1);
     sky_draw(1, y0, y1, ext, ey0, rows);
+    t0 = clock240();
+    planet_band(y0, y1, ext, ey0, rows);   /* a planet's ground and air (the card's), over the sky */
+    g_t_planet_draw += clock240() - t0;
 #ifdef RV_TESTS
     if (g_lasers)
         lasers_draw_far(y0, y1, ext, ey0, rows);
@@ -1589,6 +1688,7 @@ static void draw_world(int y0, int y1)
         }
     }
     ships_stipple(0);
+    heat_streaks(y0, y1);               /* (the air's heat off the player's wing tips, in the outside views) */
     rocks_draw_rest(y0, y1, ext, ey0, rows);   /* the big rocks before every ship */
     explode_draw_rest(y0, y1, ext, ey0, rows);   /* and the explosions */
     if (g_lasers)                       /* the near bolts last: nearest of all */
@@ -1602,6 +1702,7 @@ static void draw_world(int y0, int y1)
         logic_hud();                    /* the game's own marks over the view (none from outside) */
         nav_tag(y0, y1, ext, ey0, rows);
         arm_tag(y0, y1, ext, ey0, rows);
+        alt_tag(y0, y1);
         land_tag(y0, y1, ext, ey0, rows);
         link_tag(y0, y1, ext, ey0, rows);
         if (g_sim && y0 < ey0 + 24 && y1 > ey0 + 6) {
@@ -2363,6 +2464,7 @@ static void system_action(int fn, int arg)
 }
 
 /* once a frame, before the cockpit's state: the systems from the slots, the keys held, the comms */
+#define CLOAK_DIM 22                    /* the cockpit's light cloaked, 64ths: about a third */
 static void systems_tick(void)
 {
     const RvShipType __far *t = g_my_type;
@@ -2433,6 +2535,12 @@ static void systems_tick(void)
     if (g_sys.signature > 100) g_sys.signature = 100;
     if (CLOAK_OF(0) == RV_CLOAK_ON)
         g_sys.signature = 2;            /* (cloaked: next to nothing to find it by; disrupted, the burner's heat shows) */
+    vid_dim(CLOAK_OF(0) != RV_CLOAK_OFF ? CLOAK_DIM : 64);
+    if (g_cloak_said)
+        g_cloak_said--;
+    if (g_auto_said)
+        g_auto_said--;   /* (the cloak's power: the cockpit dark but its E/M box, its
+                                           lamps out but the E/M's (panel.c); the user, 2026-11-15) */
     {   /* (the HEAT and SIGNATURE displays take theirs every 5 s: a sensor's sweep, the user's pick) */
         static unsigned long __far taken;
         if (frameCounter < 3 || clock240() - taken >= 5 * 240) {
@@ -2476,10 +2584,8 @@ static void systems_tick(void)
         int32_t km;
         g_sys.nav_km = logic_nav_km(g_sys.nav, &km) && sys_level(SYS_NAV) < 3 ? km : -1;   /* (the nav computer badly hurt: no distance) */
     }
-    g_sys.autopilot_ready = g_m != 0 && sys_level(SYS_NAV) < SYS_WRECKED;
-    for (s = 1; s <= RV_MAX_SHIP_SLOT; s++)
-        if (is_ship(s) && commAnimInfo[s] == 1 && player_km(s) < 16000)
-            g_sys.autopilot_ready = 0;
+    if ((frameCounter & 7) == 0)        /* (the logic's own answer, a field at hand too: the lamp had said yes there) */
+        g_sys.autopilot_ready = g_m != 0 && logic_autopilot_ready() >= 0;
 }
 
 /* the keys of the systems (a character typed): 1 if it was one */
@@ -2548,7 +2654,7 @@ static int radar_contact(int s, CockpitContact *c)
     /* (grey unidentified: without IFF or the radar emitting) */
     c->colour = !g_sys.iff || g_sys.emcon != EMCON_ACTIVE || sys_level(SYS_IFF) >= SYS_WRECKED
                 || (sys_level(SYS_IFF) && (frameCounter >> (5 - sys_level(SYS_IFF))) & 1) ? UI_GREY5
-                : commAnimInfo[s] == 0 ? UI_HILITE : commAnimInfo[s] == 1 ? UI_RED : UI_AMBER4;
+                : commAnimInfo[s] == 0 ? UI_HILITE : commAnimInfo[s] == 1 ? UI_RED : RADAR_THIRD;
     return 1;
 }
 
@@ -3347,6 +3453,55 @@ static void balls_report(void)
 #define STEER_FULL_X 120
 #define STEER_FULL_Y 80
 
+#ifdef RV_TESTS
+/* RVT.EXE /planet N: the test planet, 32,000 km round, its ground N km under the player (a pad), an arch 4,000 km
+ * ahead over a pad of its own */
+static void planet_test_setup(void)
+{
+    static TrPlanetRec __far pr;
+    static TrNavRec __far nav[2];
+    int k;
+    _fmemset(&pr, 0, sizeof pr);
+    _fmemset(nav, 0, sizeof nav);
+    pr.seed = 1;
+    pr.radius = 64000;
+    pr.x = gPositionVector[0].x / 256;
+    pr.y = gPositionVector[0].y / 256 - 64000 - g_planet_test;
+    pr.z = gPositionVector[0].z / 256;
+    pr.n = 3;
+    for (k = 0; k < 2; k++) {           /* nav 1 on the ground under the player, nav 2 4,000 km ahead */
+        nav[k].id = (uint8_t)(k + 1);
+        nav[k].x = pr.x;
+        nav[k].y = pr.y + 64000;
+        nav[k].z = pr.z + 4000 * k;
+    }
+    for (k = 0; k < 3; k++) {           /* under the player a pad; 4,000 km ahead a pad and the arch over it */
+        pr.g[k].kind = k == 2 ? TR_STAMP_ARCH : TR_STAMP_PAD;
+        pr.g[k].nav = (uint8_t)(k ? 2 : 1);
+    }
+    pr.g[0].size[0] = 1200;
+    pr.g[0].size[1] = 600;
+    pr.g[1].size[0] = 500;
+    pr.g[1].size[1] = 400;
+    pr.g[2].size[0] = 400;
+    pr.g[2].size[1] = 250;
+    pr.g[2].size[2] = 300;
+    pr.g[2].size[3] = 120;
+    if (planet_load(&pr, nav, 2) < 0)
+        return;
+    /* looking 20 degrees down, along +z */
+    gOrientationRightVector[0].x = 256;
+    gOrientationRightVector[0].y = gOrientationRightVector[0].z = 0;
+    gOrientationUpVector[0].x = 0;
+    gOrientationUpVector[0].y = 241;
+    gOrientationUpVector[0].z = 88;
+    gOrientationFrontVector[0].x = 0;
+    gOrientationFrontVector[0].y = -88;
+    gOrientationFrontVector[0].z = 241;
+    RV_LOG("planet: the test planet %d km under the player: made %d", g_planet_test, planet_make(0));
+}
+#endif
+
 void __far __cdecl flight_startup(void)
 {
     const RvMission __far *m = g_m;
@@ -3578,6 +3733,33 @@ void __far __cdecl flight_startup(void)
     g_cap_hailed = 0;
     missiles_init();
     sky_clear();
+#ifdef RV_TESTS
+    if (g_planet_test)
+        planet_test_setup();
+    else
+#endif
+    {
+        planet_ready();                 /* (a planet mission's: the rest of it made now, coloured as the flight is) */
+        planet_navs();
+#ifdef RV_TESTS
+        if (g_navat > 0 && g_navat < 15) {   /* (RVT.EXE /navat N: the player put at nav N, facing nav N + 1, at 250 kps: a
+                                           tunnel's inside, measured) */
+            const uint8_t *a = navPointTable + navPointTable_SIZE * g_navat, *b = a + navPointTable_SIZE;
+            RvVec3 *f = &gOrientationFrontVector[0];
+            long dx = NAV_REC_KM(b, 0) - NAV_REC_KM(a, 0), dy = NAV_REC_KM(b, 1) - NAV_REC_KM(a, 1),
+                 dz = NAV_REC_KM(b, 2) - NAV_REC_KM(a, 2), l = lf_sqrt((unsigned long)(dx / 16 * dx / 16 + dy / 16 * dy / 16 + dz / 16 * dz / 16)) * 16;
+            gPositionVector[0] = vec3(NAV_REC_KM(a, 0) * 256, NAV_REC_KM(a, 1) * 256, NAV_REC_KM(a, 2) * 256);
+            if (l) {
+                *f = vec3(dx * 256 / l, dy * 256 / l, dz * 256 / l);
+                gOrientationRightVector[0] = vec3(f->z, 0, -f->x);
+                ship_orthonormalise(0);
+            }
+            setSpeed[0] = speedLo[0] = 250;
+            gVelocityVector[0] = vec3(f->x * 250L * 256 / 20 / 256, f->y * 250L * 256 / 20 / 256, f->z * 250L * 256 / 20 / 256);
+            RV_LOG("flight: the player at nav %d facing nav %d", g_navat, g_navat + 1);
+        }
+#endif
+    }
     rocks_flight_start();
     if (g_m) {                          /* the mission's asteroid and mine fields */
         int fi;
@@ -3594,7 +3776,7 @@ void __far __cdecl flight_startup(void)
     if (g_sky_demo)
         sky_demo_setup();
 #endif
-    g_t_flames = g_t_flames_set = g_t_plan = 0;
+    g_t_flames = g_t_flames_set = g_t_plan = g_t_planet = g_t_planet_draw = 0;
     g_t_exact = g_t_sets = g_t_draw = g_t_wait = 0;
 }
 
@@ -3608,9 +3790,9 @@ unsigned short __far __cdecl flight_keys(void)
     in_poll(&in);
     if (in.key == KEY_F12)
         shot_save("RVSHOT");
-    if (in.key == KEY_F5 && g_view != VIEW_FLYBY)
+    if (in.key == KEY_F5 && g_view != VIEW_FLYBY && g_view != VIEW_DEATH)
         set_view(g_view == VIEW_CHASE ? VIEW_COCKPIT : VIEW_CHASE);
-    if (in.key == KEY_F1 && g_view != VIEW_FLYBY)
+    if (in.key == KEY_F1 && g_view != VIEW_FLYBY && g_view != VIEW_DEATH)
         set_view(VIEW_COCKPIT);
     if (in.key == KEY_ESC && (script_active() || g_sim))
         return 5;                       /* a test script ends the flight, and Esc leaves the simulator; the player's Esc in
@@ -3622,8 +3804,8 @@ unsigned short __far __cdecl flight_keys(void)
                                            the backspace key also sets desired speed to zero in space"; "and \ sets to full
                                            speed") */
     if (in.key == KEY_ALT && g_view != VIEW_FLYBY) {
-        if (in.ch == 'c')
-            logic_cloak_key();          /* Alt+C the cloak, a Schroedinger's (logic.c cloak_*) */
+        if (in.ch == 'c' && !logic_cloak_key())   /* Alt+C the cloak, a Schroedinger's (logic.c cloak_*) */
+            g_cloak_said = 90;          /* (refused, off under 30 s: CLOAK CHARGING a while) */
         else
             comm_hotkey(in.ch);         /* Alt+T a taunt */
     }
@@ -3681,6 +3863,7 @@ unsigned short __far __cdecl flight_keys(void)
         if (in.ch == '|') logic_test_kill_carrier();
         if (in.ch == '^') logic_test_jump_out();
         if (in.ch == '~') logic_test_kill_wingman();
+        if (in.ch == '!' && slot_is_ship(0)) shipAiState[0] = 9;   /* (the player's death: tests/death.txt) */
         if (in.ch == '$') logic_test_kill_enemies();   /* (a script's way to clear a nav point: tests/navmusic.txt) */
         if (in.ch == '*') logic_test_hurt((int16_t)g_sys.target);   /* (a script's look at the target page worn down) */
         if (in.ch == '%') logic_test_census();     /* (a script's look at who is where, the player unhurt after) */
@@ -3703,7 +3886,10 @@ unsigned short __far __cdecl flight_keys(void)
     if ((in_key_down(0x0C) || in_key_down(0x4A)) && setSpeed[0] >= 2) setSpeed[0] -= 2;
     /* steering: the arrows by their ramp (key_ramp), else the pointer's distance from the middle */
     shift = in_key_down(0x2A) || in_key_down(0x36);
-    g_steer_roll = key_ramp(g_steer_roll, ((arrows >> 5) & 1) - ((arrows >> 4) & 1), shift);
+    /* (the roll keys' left, Q, Ins, a pad's comma, is the logic's positive roll: the right wing raised, step_turn; they
+     * had it the other way round, so every one rolled the wrong way: the user, 2026-11-16, "the ins and del rotate in
+     * the wrong direction") */
+    g_steer_roll = key_ramp(g_steer_roll, ((arrows >> 4) & 1) - ((arrows >> 5) & 1), shift);
     g_key_x = key_ramp(g_key_x, dx, shift);
     g_key_y = key_ramp(g_key_y, dy, shift);
     if (dx || dy) {
@@ -3818,6 +4004,13 @@ void __far __cdecl flight_frame(void)
         }
     } else if (g_view == VIEW_FLYBY && !g_fly_jump && g_fly_t >= FLYBY_FRAMES + FLYBY_WAIT)
         set_view(g_view_back);          /* (another machine's flyby whose end never came) */
+    if (g_view == VIEW_DEATH)
+        g_death_t++;
+    else if (slot_is_ship(0) && shipAiState[0] == 9 && g_landing_t < 0) {   /* the player's ship dying: out of the body */
+        basis_of(0, &g_death_b);
+        g_death_t = 0;
+        set_view(VIEW_DEATH);
+    }
     view_frame();
 #ifdef RV_TESTS
     if (g_sky_demo)
@@ -3856,8 +4049,17 @@ void __far __cdecl flight_frame(void)
     stars_place();
     {
         LfBasis cam;
+        unsigned long tp;
         cam_basis(&cam);
         sky_place(&cam, g_cam_cx, g_cam_cy, FLIGHT_FOCAL);
+        tp = clock240();
+        planet_frame(cam_pos(), &cam, g_cam_cx, g_cam_cy, FLIGHT_FOCAL);   /* (the card makes the frame's ground now) */
+        g_t_planet += clock240() - tp;
+        if (planet_on()) {
+            long roof, over = planet_over((const LfVec *)&gPositionVector[0], &roof);
+            g_alt_km = over < 0 ? 0 : over < 20000L * 256 ? over / 256 : -1;
+        } else
+            g_alt_km = -1;
     }
     {
         unsigned long t0 = clock240();
@@ -3937,6 +4139,7 @@ void __far __cdecl flight_frame(void)
         missionStatus = 1;              /* landed */
     if (g_flames_demo && g_record && ++g_flames_frames >= FLAMES_FRAMES)
         missionStatus = 1;              /* (its recording is so many frames, however slowly they are made) */
+    planet_pace((unsigned)(clock240() - now));   /* (the frame's work: RV.EXE's own picture of a planet kept within it) */
     /* the frame rate capped at FPS_WANT: the simulation is per frame (a kps is 12.8 units a frame), so
      * without the cap a bare flight ran three times too fast natively (the adapting benchmark had been
      * holding it at 30 by loading it; off by default now) */
@@ -3968,8 +4171,10 @@ void __far __cdecl flight_autopilot(void)
         /* the camera's start through the thunk: in a shared flight the layer shows it on every machine at once (as the
          * old game's autopilot animation), each around its own ship */
         autoAnimation((uint16_t)gInstanceShipTypes[0], 1, FLYBY_FRAMES);
-    } else
+    } else {
         rv_notef(s_not);
+        g_auto_said = 90;               /* (why, under the gunsight a while: land_tag) */
+    }
 }
 
 /* the autopilot's camera, the autoAnimation thunk's body: (type, mode, frames) starts it, (0, 0, 0) ends it.  Our own
@@ -3995,6 +4200,9 @@ void __far __cdecl autoAnimation_c(unsigned short camShipType, unsigned short ca
 static void flight_over(unsigned short status)
 {
     memset(viewRect, 0, viewRect_SIZE);  /* (no steering pointer to rest now) */
+    vid_dim(64);
+    if (music_waited())                 /* (the rings ran dry: notes held back.  Never, with every frame polling) */
+        RV_LOG("music: %lu ticks waited for music_poll so far", music_waited());
 #ifdef RV_TESTS
     {
         int w, h, n = flight_bench_result(&w, &h);
@@ -4012,6 +4220,12 @@ static void flight_over(unsigned short status)
                 per_frame(g_t_draw, f) / 100, per_frame(g_t_draw, f) % 100, per_frame(g_t_exact, f) / 100,
                 per_frame(g_t_exact, f) % 100, per_frame(g_t_sets, f) / 100, per_frame(g_t_sets, f) % 100,
                 per_frame(frame, f) / 100, per_frame(frame, f) % 100);
+    }
+    planet_pace(PL_PACE_REPORT);
+    if (g_t_planet + g_t_planet_draw) {
+        static const char __far s_p[] = "flight: the planet's picture took %lu.%02lu ms a frame to make and %lu.%02lu to draw";
+        rv_logf(s_p, per_frame(g_t_planet, frameCounter) / 100, per_frame(g_t_planet, frameCounter) % 100,
+                per_frame(g_t_planet_draw, frameCounter) / 100, per_frame(g_t_planet_draw, frameCounter) % 100);
     }
     {
         static const char __far s_m[] = "flight: the missiles took %lu.%02lu ms a frame to place and %lu.%02lu to draw "
@@ -4106,6 +4320,8 @@ int flight_fly(const RvMission __far *m)
     g_m = m;
     g_view = g_view_back = VIEW_COCKPIT;
     g_fly_t = 0;
+    (void)planet_make(0);               /* (a planet mission's: the rest of it made before the launch, not after it, where
+                                           every other pilot's game would wait seconds for this one's frames) */
     uiMode(0);
     g_landing_t = -1;
     g_flying = 1;

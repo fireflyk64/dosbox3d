@@ -24,12 +24,14 @@ void tdm_tick();                                    // every ~1000 instructions
 bool tdm_found();                                   // TIEMISS.EXE loaded and known
 bool tdm_watching();                                // ... or the first release's Neon showroom (NEON.EXE) running
 bool tdm_check_hooks(Bit32u ip);                    // a watched IP came up: true when it was one of ours
+void watch_at(Bit16u seg, Bit16u ip);                // (wcnet_hooks.cpp: a place watched in its own code segment only)
 void tdm_watch_list(void (*watch)(Bit16u ip));      // our IPs, for the dispatcher's table
 bool tdm_script_item(const std::string &item, double t);   // key-script aids (!tdm...)
 bool tdm_key(int key, bool pressed);                // a key on its way to the game: true to keep it (Esc in TIEMISS)
 bool tdm_controls_key(int key, bool pressed);       // ... the flight's keys (wcnet_tiedemo_controls.cpp): arrows, Ins/Del, Space
 void tdm_controls_frame();                          // the top of each flight frame: the keys' mickeys
 bool tdm_controls_no_bank();                        // at the bank into a turn: true to step over it (point to aim)
+void tdm_controls_steer(const std::string &spec); // test aid (the video rig, !tdmsteer=): fly at a craft, fire
 void tdm_program_ended(Bit16u psp);                 // a program ended (its exit code still to be read: the showroom's)
 
 // The flight's tables: offsets in the data segment (DGROUP), and fields (docs/tiedemo.md section 4).
@@ -38,6 +40,10 @@ enum {
     kObjects = 0x67CA,          // FlightObject objects[116], 88 bytes each (the CD's layout: +4 ship_idx, +6 x y z ...)
     kObjectSize = 0x58,
     kObjectCount = 0x74,
+    // an object's fields (the names the room's code shares with X-Wing's build, wcnet_xw.h: wcnet_tdm_game.h)
+    kOId = 0x00, kOCat = 0x02, kOGenus = 0x03, kOType = 0x04, kOPos = 0x06, kOPrev = 0x12, kOHeading = 0x1E, kOPitch = 0x20,
+    kORoll = 0x22, kOSpeed = 0x26, kORadius = 0x2A, kODeath = 0x2C, kOAge = 0x2E, kOSelf = 0x30, kOSide = 0x33, kOFg = 0x35,
+    kOMove = 0x3A, kOAxes = 0x42, kOCraft = 0x54,
     kCraftSlots = 0x1C,         // NUM_CRAFTS: objects 0..27 are craft (each its CraftData, +0x54), from 28 projectiles
     kPlayer = 0xCD78,           // pstate: +0 the player's object (near), +2 its craft, +4 its object number,
     kPlayerObj = 0xCD7C,
@@ -48,6 +54,19 @@ enum {
     kSeed = 0x5372,             // math2_randomseed (0x2357 at first), and the second generator's state
     kSeed2 = 0x1A70,
     kWarheads = 0xBF9C,         // a projectile's record (+0x54): kWarheads + 4 * (its slot - 28)
+    // The collision test's bolt (collide_collisions, 05B3:0745: the CD's laserx.. and laserxold..), int32 each: where
+    // the bolt is and where it was a frame before; and the impact along that way, from its start (int16 each: the hit
+    // test's, 05B3:15BF; the CD's collidexoff..).  collide_laserhitcraft reads them, not the bolt: the side struck of
+    // the player's craft from the bolt's way, the flash put at the start plus the impact (05B3:1C02).
+    kLaserX = 0x65D8,
+    kLaserY = 0x65DE,
+    kLaserZ = 0x677A,
+    kLaserXOld = 0x620C,
+    kLaserYOld = 0x6218,
+    kLaserZOld = 0x6224,
+    kCollideXOff = 0xBF92,
+    kCollideYOff = 0xBF9A,
+    kCollideZOff = 0xC06A,
     kFgSeg = 0x5890,            // the mission's segment (a word): the flight groups from its 0xD0, 0x124 each
     kFgBase = 0xD0,
     kFgSize = 0x124,
@@ -78,7 +97,7 @@ double tdm_frame_ms();                  // a frame's length, measured
 // move_moveobjects's entry as the CD port's tie_queue_call makes its: the CPU's state kept, the arguments and the
 // place's own address pushed, CS:IP at the function; the place's hook, reached again by its return, gives the state
 // back and makes the next call or lets the frame go on.  CPU state only: no code is written.
-enum TdmFn { TDM_CREATE_PROJECTILE, TDM_LASER_HIT, TDM_DAMAGE, TDM_UPDATE_KILLS };
+enum TdmFn { TDM_CREATE_PROJECTILE, TDM_LASER_HIT, TDM_DAMAGE, TDM_UPDATE_KILLS, TDM_BOARD };
 // `before` runs just before the call is made (to write what it needs at that moment; it may change an argument);
 // false: the call is not made.  `done` with its result (AX).
 typedef bool (*TdmCallBefore)(int tag, Bit16u *args);
@@ -99,16 +118,21 @@ void tdm_session_before_move();         // move_moveobjects's entry: the others'
 void tdm_session_shot();                // laser_createprojectile's entry
 void tdm_session_laser_hit();           // collide_laserhitcraft's entry
 void tdm_session_damage();              // collide_damagecraft's entry
+void tdm_session_board();               // paiman_boardmaneuver's entry (a boarding craft's dock and transfer)
 void tdm_session_flight_ended();
 // ... for the campaign: who decides (a guest follows the host's go and verdicts; solo and host decide)
 enum TdmRole { TDM_SOLO, TDM_HOST, TDM_GUEST };
 TdmRole tdm_session_role();
+// A craft slot's identity in the room (its flight group << 8 | its arrival in the group; 0 none): the aids'.
+unsigned tdm_session_ident(int obj);
 int tdm_session_launch_mission();       // the mission the host's latest go launched
 bool tdm_session_room_ended();          // this flight ended by the room (a pilot down, the host's flight over)
 void tdm_session_verdict(int next, bool over);          // the host's verdict on its flight, sent
 bool tdm_session_verdict_wait(int *next, bool *over);   // a guest: true while the host's verdict on our flight is to come
-void tdm_notice(const std::string &text);               // the line drawn over the picture
+void tdm_notice(const std::string &text);               // a line for the log (the room's: never over the picture)
 bool tdm_session_fly_alone();             // a guest's launch held for a host already flying: fly alone (Esc)
+bool tdm_session_active();                // in a room (the comms prompt, the 0 key in flight, has somebody to tell)
+void tdm_session_chat(const std::string &text);   // a line typed at the prompt: to the room, and over our picture
 
 // The campaign (wcnet_tiedemo_campaign.cpp, docs/tiedemo.md section 8): after the demo's own mission, the missions of
 // scripts/tdmmissions.py, written over the mission the game has read; the flight ended by the layer once won or

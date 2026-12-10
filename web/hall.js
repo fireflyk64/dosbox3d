@@ -52,6 +52,7 @@
 // keeps the room private ({t: "room", n, code, game, free}; opts.openRoom
 // says).  The asking page picks one it can fly in (web/wc.js).
 import { checkMessage, checkName, sameName, makeBucket, lineEvery, splitCodes, whyText, lobbyCode, isLobbyCode, LOBBY_CODE, RATE, MAX_CHARS, MAX_NAME, GAME_TAGS } from "./chatfilter.js";
+import { buildFields, compareBuild, RELOAD_HOW } from "./build.js";
 
 const SEATS = 32;                 // asked for (what the public server gives a room; 32 pilots at a line every ten seconds are three lines a second); a server that gives fewer says how many
 const CLAIM_SEATS = 256;          // a full lobby is asked for seats up to here: another page may have made it bigger
@@ -85,6 +86,16 @@ function signalingUrl(server) {
   return u.toString();
 }
 const fail = (code, message) => Object.assign(new Error(message), { code });
+// The lobby server's "joined", checked as the lobbylink client checks it: whole numbers for the seats, ours one of
+// them, and the players the room's.
+const validJoined = (j) =>
+  Number.isInteger(j.maxPlayers) && j.maxPlayers >= 1 && j.maxPlayers <= 65535 &&
+  Number.isInteger(j.selfId) && j.selfId >= 0 && j.selfId < j.maxPlayers &&
+  (j.code === undefined || typeof j.code === "string") && (j.resumeToken === undefined || typeof j.resumeToken === "string") &&
+  (j.players === undefined || (Array.isArray(j.players) && j.players.length <= j.maxPlayers &&
+    j.players.every((p) => typeof p === "object" && p !== null && Number.isInteger(p.id) && p.id >= 0 && p.id < j.maxPlayers))) &&
+  (j.iceServers === undefined || (Array.isArray(j.iceServers) && j.iceServers.every((s) => typeof s === "object" && s !== null)));
+
 // The lobby server did not answer (these are the lobbylink client's codes
 // too), and what a pilot is told then: no page depends on that one server.
 export const serverDown = (code) => ["connection-failed", "connection-closed", "connection-lost", "connect-timeout", "invalid-server-url"].includes(code);
@@ -181,7 +192,8 @@ class HallNet {
           let r = this.token ? await seatIn(this.code, this.token) : full;
           // ... or the first of the row with a seat.
           for (let n = 0; n < this.lobbies && r.type !== "joined" && r.code === "room-full"; n++) r = await seatIn(lobbyCode(n, this.base), "");
-          if (r.type === "joined") done(null, r);
+          if (r.type === "joined" && validJoined(r)) done(null, r);
+          else if (r.type === "joined") done(fail("invalid-message", "the lobby server's answer was not one"));
           else done(fail(r.code || "error", r.code === "room-full" ? "every lobby is full" : r.message || "the lobby server refused"));
         } catch (e) { done(fail("connection-failed", String(e && e.message ? e.message : e))); }
       };
@@ -354,7 +366,8 @@ class HallNet {
       } else if (payload.kind === "ice") {
         const link = this.links.get(from);
         if (!link) return;
-        if (link.pending) link.pending.push(payload.candidate);
+        // (candidates wait for the offer's answer; a link has a few dozen at most, and no more than 256 wait)
+        if (link.pending) { if (link.pending.length < 256) link.pending.push(payload.candidate); }
         else await link.pc.addIceCandidate(payload.candidate || undefined).catch(() => { /* a candidate of an older attempt */ });
       }
     } catch (e) { this.log(`lobby: connecting to pilot ${from + 1}: ${e && e.message ? e.message : e}`); }
@@ -405,7 +418,10 @@ const store = (s, key, value) => { try { if (value == null) s.removeItem(key); e
 // advertisement, { code, offer } or null (the page joins the room of its
 // room form first when the pilot is in none), openRoom() the room offered to
 // a pilot who asks for an open game, { code, game, free } or null (none, or
-// private), log(line), code (another row of lobbies, for tests).
+// private), standingOffer() the line a pilot coming into the lobby is told of
+// this page's room whatever its age, or null (web/wc.js: an open room's
+// lowest seat present, its room public with a seat free), log(line), code
+// (another row of lobbies, for tests).
 export function initHall(opts) {
   const code = opts.code || LOBBY_CODE;
   // The lobbies' own codes, this row's and the public one's, are not rooms.
@@ -424,6 +440,7 @@ export function initHall(opts) {
   let asking = null;             // { n, asked, answers: seat -> answer, finish }: this page's question for open rooms
   let lastLine = null;           // { text, at }: this pilot's last line, for those who come later
   let noted = "";                // the hint line's own text (a refusal), until the next key
+  let staleSaid = false;         // this page told it is an older build than a pilot's here
 
   // The pilots in this lobby, this one included (the roster's count), and
   // how long a pilot waits between lines among so many: ten seconds from
@@ -518,7 +535,7 @@ export function initHall(opts) {
 
   const hello = (to, reply) => {
     // (since: when the given callsign was given, for a pilot called the same: givesWay)
-    const m = JSON.stringify({ t: "hello", name: myName(), game: myTag(), reply: !!reply, since: givenShown() ? opts.given().since : undefined });
+    const m = JSON.stringify({ t: "hello", name: myName(), game: myTag(), reply: !!reply, since: givenShown() ? opts.given().since : undefined, ...buildFields() });
     if (to != null) net.send(to, m);
     else for (const p of net.players) if (p.id !== net.selfId) net.send(p.id, m);
   };
@@ -534,6 +551,13 @@ export function initHall(opts) {
       if (!hellos.get(id).take(now)) return;
       const name = checkName(typeof m.name === "string" ? m.name : "");
       pilots.set(id, { name: name.ok ? name.text : fallbackName(id), tag: GAME_TAGS.includes(m.game) ? m.game : "" });
+      // A pilot here with a newer build of this very page: this one was left open across a deploy (build.js).  Said
+      // once; its rooms and its flights would not match theirs.
+      if (!staleSaid && compareBuild(m) === "newer") {
+        staleSaid = true;
+        sys(`A newer version of this page is out: ${RELOAD_HOW}.`);
+        log(`lobby: pilot ${id + 1}'s page is a newer build (${m.build})`);
+      }
       // Called as this page's given callsign: one of the two takes another.
       const was = myName();
       if (name.ok && givenShown() && sameName(name.text, was) && opts.clash && opts.clash(id, m.since, net.selfId)) {
@@ -619,7 +643,11 @@ export function initHall(opts) {
     if (!net) return;
     if (open) {
       hello(id, false);
-      if (lastLine && Date.now() - lastLine.at < REPLAY_AGE_MS) net.send(id, JSON.stringify({ t: "chat", text: lastLine.text, old: Date.now() - lastLine.at }));
+      // (one line a seat is taken by a newcomer: the room's standing offer before our last line -- the user,
+      // 2026-11-27: "people loading the page late after game start still see PRV-1212 open messages")
+      const standing = opts.standingOffer ? opts.standingOffer() : null;
+      if (standing && checkMessage(standing).ok) net.send(id, JSON.stringify({ t: "chat", text: standing, old: 0 }));
+      else if (lastLine && Date.now() - lastLine.at < REPLAY_AGE_MS) net.send(id, JSON.stringify({ t: "chat", text: lastLine.text, old: Date.now() - lastLine.at }));
     } else {
       pilots.delete(id);
     }

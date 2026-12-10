@@ -42,6 +42,7 @@
 
 #include "version.h"
 #include "dosbox.h"
+#include "wc_fprof.h"
 #include "video.h"
 #include "render.h"
 #include "mouse.h"
@@ -1663,6 +1664,7 @@ extern bool in_space();
 extern bool wc_net_overlay_chat();
 extern const char *wc_net_wait_note();
 extern bool wc_net_steer_marker(double *x, double *y);   // (wc_net.h: TIE Fighter's pointer, shares of the picture)
+extern bool wc_net_pointer_pixels(int *x0, int *y0, Bit16u rows[16]);   // (wc_net.h: Privateer's dark pointer, redrawn white)
 // (wc_net.h: Terminal Velocity's other pilots: where, in shares of the picture, a bracket's size, on screen or an
 // arrow at its edge, the label)
 extern bool wc_net_partner_marker(int i, double *x, double *y, double *size, bool *onScreen, const char **label);
@@ -1693,7 +1695,11 @@ static void DrawText(Bitu x,Bitu y,const char * text,Bit8u color, Bit8u *surface
                     break; // simple word wrap
                 }
             }
-		Bit8u * font=&int10_font_14[(*text)*14];
+        // The text is another player's (a chat line, a callsign): a wrap moves down a row
+        // that y never counts, so the glyph's own 14 rows are checked against the surface's
+        // end; and a byte over 0x7F is a font index, not a negative one.
+        if (draw + 13 * pitch + 8 * step > end_draw) break;
+		Bit8u * font=&int10_font_14[(Bit8u)(*text)*14];
 		Bitu i,j;Bit8u * draw_line=draw;
 		for (i=0;i<14;i++) {
 			Bit8u map=*font++;
@@ -1812,6 +1818,7 @@ void GFX_RedrawOverlay(void) {
 }
 
 void GFX_EndUpdate( const Bit16u *changedLines ) {
+    WcFprof prof(FP_PRESENT);
     Bit16u fakeChangedLines[2];
     if (true) {
         {
@@ -1862,6 +1869,41 @@ void GFX_EndUpdate( const Bit16u *changedLines ) {
                     DrawMarker(x, y, textPixels, textPitch);
                 } else if (lastX >= 0) {
                     lastX = lastY = -1;
+                    render.scale.clearCache = true;
+                }
+            }
+            {
+                // Privateer's options screen (Alt+O over a flight): the game's own pointer, black in that palette, white
+                static int lastX0 = -1000, lastY0 = -1000;
+                int x0 = 0, y0 = 0;
+                Bit16u rows[16];
+                if (wc_net_pointer_pixels(&x0, &y0, rows)) {
+                    if (x0 != lastX0 || y0 != lastY0) {
+                        lastX0 = x0;
+                        lastY0 = y0;
+                        render.scale.clearCache = true;
+                    }
+                    const int sx = sdl.draw.width >= 640 ? 2 : 1, height = (int)sdl.draw.height;
+                    const Bitu step = textPitch / sdl.draw.width;
+                    for (int r = 0; r < 16; r++) {
+                        // (the rows a row of the game's 200 is shown as: 2 at 400; 2 or 3 at Privateer's 480, as
+                        // wcnet_priv_hires.cpp's make_tables has them)
+                        const int top = (2 * (y0 + r) * height + 199) / 400, sy = (2 * (y0 + r + 1) * height + 199) / 400 - top;
+                        for (int k = 0; k < 16; k++) {
+                            if (!(rows[r] & (0x8000 >> k))) continue;
+                            for (int dy = 0; dy < sy; dy++) {
+                                for (int dx = 0; dx < sx; dx++) {
+                                    const int x = (x0 + k) * sx + dx, y = top + dy;
+                                    if (x < 0 || y < 0 || x >= (int)sdl.draw.width || y >= (int)sdl.draw.height) continue;
+                                    Bit8u *px = textPixels + y * textPitch + x * step;
+                                    if (step >= 3) { px[0] = 0xEE; px[1] = 0xEE; px[2] = 0xEE; }
+                                    else *px = 0xFF;
+                                }
+                            }
+                        }
+                    }
+                } else if (lastX0 > -1000) {
+                    lastX0 = lastY0 = -1000;
                     render.scale.clearCache = true;
                 }
             }
@@ -2564,16 +2606,21 @@ static void HandleMouseMotion(SDL_MouseMotionEvent * motion) {
 #if SDL_VERSION_ATLEAST(2,0,0)
 	/* A touch (SDL makes mouse events of a finger's): the pointer goes where the finger is, locked or not.  A
 	 * phone has no pointer lock, and without it the clicks only asked for one and the motion was dropped: the
-	 * games could not be worked by touch (RetroVega's bunk menu, 2026-10-26) */
-	if (motion->which == SDL_TOUCH_MOUSEID) {
+	 * games could not be worked by touch (RetroVega's bunk menu, 2026-10-26).  So too a mouse that is never
+	 * locked (a game's [sdl] autolock=false: Raptor's, its menus worked by the pointer where it is): the same place
+	 * over the picture */
+	const bool unlocked = motion->which != SDL_TOUCH_MOUSEID && !sdl.mouse.autoenable && !sdl.mouse.locked;
+	if (motion->which == SDL_TOUCH_MOUSEID || unlocked) {
 		float fx = (float)(motion->x-sdl.clip.x)/(sdl.clip.w-1), fy = (float)(motion->y-sdl.clip.y)/(sdl.clip.h-1);
 #ifdef EMSCRIPTEN
 		/* SDL measures a finger over the whole canvas; in full screen the page shows the picture letterboxed in it
 		 * (object-fit: contain), so the finger is taken over the picture: its share of the canvas's width
-		 * (pillarboxed, given negative) or of its height (letterboxed) */
+		 * (pillarboxed, given negative) or of its height (letterboxed).  A picture that fills its canvas, whatever
+		 * the two shapes (Privateer's 640 x 400 stretched to 4:3), has no bars */
 		double share = EM_ASM_DOUBLE({
 			var c = Module['canvas'];
 			if (!c || !c.width || !c.height) return 1;
+			if (getComputedStyle(c).objectFit !== 'contain') return 1;
 			var b = c.getBoundingClientRect();
 			if (!b.width || !b.height) return 1;
 			var a = c.width / c.height;     /* (no commas: they would split the macro's argument) */
@@ -2872,6 +2919,18 @@ void GFX_Events() {
 		case SDL_MOUSEBUTTONUP:
 			HandleMouseButton(&event.button);
 			break;
+#if SDL_VERSION_ATLEAST(2,0,0)
+		case SDL_MOUSEWHEEL: {
+			// (the layer's: Armada's strategy map zooms with it, wc_net.h)
+			extern bool wc_net_mouse_wheel(int dy);
+			int dy = event.wheel.y;
+#if SDL_VERSION_ATLEAST(2,0,4)
+			if (event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) dy = -dy;
+#endif
+			if (dy) wc_net_mouse_wheel(dy);
+			break;
+		}
+#endif
 #if !SDL_VERSION_ATLEAST(2,0,0)
 		case SDL_VIDEORESIZE:
 			//GFX_HandleVideoResize(event.resize.w, event.resize.h);

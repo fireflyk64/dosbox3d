@@ -11,6 +11,7 @@
 //        PLAYERS=3, the third page comes into the room and presses Fly that long after the start: it must come into
 //        the floor as it is), FALLEN (the fighters every page must have seen fall by the end)
 import { createRequire } from "node:module";
+import { optionalGamesOn } from "./web-optional-on.mjs";
 import path from "node:path";
 import fs from "node:fs";
 
@@ -33,6 +34,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function openPage(who, script, callsign, maker) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 1100 } });
+  await optionalGamesOn(page, process.env.DEMO ? zip : null);   // (the games are off in a default build: docs/optional-games.md)
   const logs = [], beats = [];
   const self = { page, logs, who, beats };
   page.on("console", (m) => {
@@ -61,7 +63,7 @@ async function openPage(who, script, callsign, maker) {
     u.searchParams.set("env." + kv.slice(0, i), kv.slice(i + 1));
   }
   await page.goto(u.toString());
-  if (process.env.DEMO) await page.click("#demoWolf"); else await page.setInputFiles("#gamefile", zip);
+  if (process.env.DEMO) await page.selectOption("#program", "wolf"); else await page.setInputFiles("#gamefile", zip);
   await page.waitForFunction(() => document.getElementById("sourceStatus").dataset.state === "error"
     || (document.getElementById("sourceStatus").dataset.state === "ready" && document.getElementById("program").value === "wolf"), null, { timeout: 180000 })
     .catch(() => {});

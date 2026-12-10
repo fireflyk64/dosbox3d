@@ -106,16 +106,17 @@ const padOf = (choice) => (isBuiltIn(choice) ? choice.slice(BUILT_IN.length) : c
 // stick asks for: 100%, the stick being analog anyway (it was 70%, which
 // stopped at step 5 of the game's 8).  Version 2 of the saved settings:
 // a sensitivity saved by version 1 was the old default, not a choice.
-// The dead zone is 5% (it was 15%): the system has one of its own before
-// the browser sees the stick (Linux: a sixteenth of the axis for most USB
-// sticks), and the two add up.  Version 3: a dead zone of 15% saved by an
-// earlier version was the old default.
+// The dead zone is 4% (it was 15%, then 5%: the user, 2026-11-23, "I think
+// 5% is too much dead air"): the system has one of its own before the browser
+// sees the stick (Linux: a sixteenth of the axis for most USB sticks), and the
+// two add up.  Version 3: a dead zone of 15% saved by an earlier version was
+// the old default; version 4: so was 5% saved by version 3.
 export function defaultConfig() {
   // (pointer: the game's own crosshair stays on the screen in flight.  It
   // is what a mouse steers by; a stick moves it too, for nothing.  curve:
   // the stick's travel past the dead zone squared, half stick a quarter of
   // the full turn: more of the travel for the slow turns.)
-  const cfg = { version: 3, buttons: {}, axes: {}, deadzone: 0.05, burner: 0.9, sensitivity: 1.0, pointer: false, curve: false };
+  const cfg = { version: 4, buttons: {}, axes: {}, deadzone: 0.04, burner: 0.9, sensitivity: 1.0, pointer: false, curve: false };
   for (const a of ACTIONS) cfg.buttons[a.id] = a.bind ? { ...a.bind } : null;
   for (const a of AXES) cfg.axes[a.id] = { ...a.bind };
   return cfg;
@@ -124,11 +125,11 @@ function loadConfig() {
   const cfg = defaultConfig();
   try {
     const saved = JSON.parse(localStorage.getItem(CONFIG_KEY) || "null");
-    if (saved && saved.version >= 1 && saved.version <= 3) {
+    if (saved && saved.version >= 1 && saved.version <= 4) {
       for (const a of ACTIONS) if (a.id in (saved.buttons || {})) cfg.buttons[a.id] = saved.buttons[a.id];
       for (const a of AXES) if (saved.axes && saved.axes[a.id]) cfg.axes[a.id] = saved.axes[a.id];
       for (const k of saved.version === 1 ? ["deadzone", "burner"] : ["deadzone", "burner", "sensitivity"]) if (typeof saved[k] === "number") cfg[k] = saved[k];
-      if (saved.version < 3 && saved.deadzone === 0.15) cfg.deadzone = defaultConfig().deadzone;
+      if ((saved.version < 3 && saved.deadzone === 0.15) || (saved.version === 3 && saved.deadzone === 0.05)) cfg.deadzone = defaultConfig().deadzone;
       for (const k of ["pointer", "curve"]) if (typeof saved[k] === "boolean") cfg[k] = saved[k];
     }
   } catch (e) { /* defaults */ }
@@ -190,15 +191,24 @@ export function stepped(v, steps, reach, edge, top) {
 //   fireByMouse(): the guns are the mouse's left button in flight
 //   stickKeys(): a game flown by its arrow keys, { left, right, up, down } (KEY names) and `at`, the share of the
 //              stick's travel that presses them: the stick presses them in flight and the D-pad everywhere (null: none)
+//              (the stick only when the pad is not on the game port, the D-pad always), `roll` true when the roll
+//              axis still presses host.rollKeys() (Terminal Velocity's Home and PgUp; Raptor has none)
+//   inFlight(M): whether the game is in flight, for a game the emulator's Wing Commander hook does not see
 //   builtIn(): whether the game reads a joystick itself (pads are offered
 //              "built in" too)
+//   builtInHint(): what a built-in pad does in this game, when not Wing Commander's (null: WC's)
+//   noneChoices(): the entries for no controller, [{ value, label, picked, title? }], when not the one "Keyboard + mouse"
+//              (Privateer's two: its pointer shown or not; Wing Commander 1's: its turns as the arrows say, or its own keyboard);
+//              pickNone(value): one of them picked
 //   joystickPort(): null before the launch, then whether it put the game
 //              port in (a built-in pad was chosen then)
 export function initControls(host) {
   const $ = (id) => document.getElementById(id);
   let cfg = loadConfig();
   let choice = null;            // padKey of this window's controller, NONE, or null (nothing chosen yet)
-  try { choice = sessionStorage.getItem(CHOICE_KEY); } catch (e) { /* per page load then */ }
+  // (host.storageSuffix: the split screen's two games share their tab's sessionStorage, each its own choice)
+  const choiceKey = CHOICE_KEY + (host.storageSuffix || "");
+  try { choice = sessionStorage.getItem(choiceKey); } catch (e) { /* per page load then */ }
   let capture = null;           // { kind: "button" | "axis", id, axes: [...], down: Set } while remapping
   let listed = "";              // the controllers the picker currently shows
   const held = new Map();       // action id -> true while its keys are down
@@ -224,6 +234,8 @@ export function initControls(host) {
   let told = { M: null, off: false, joyM: null, joy: false };   // what the emulator was last told: the crosshair, the port
 
   const selected = () => (choice && choice !== NONE ? pads().find((p) => padKey(p) === padOf(choice)) || null : null);
+  // (no controller: one entry, or a game's several, which differ in something else: Privateer's pointer)
+  const noneChoices = () => (host.noneChoices && host.noneChoices()) || [{ value: NONE, label: "Keyboard + mouse", picked: true }];
   const offered = () => !!(host.builtIn && host.builtIn());
   // Built in, and the port is there: the pad is the game's joystick.
   const onPort = () => isBuiltIn(choice) && offered() && !!host.joystickPort && host.joystickPort() === true;
@@ -234,7 +246,7 @@ export function initControls(host) {
     if (choice && choice !== NONE && channel && padOf(choice) !== padOf(key)) channel.postMessage({ t: "release", key: padOf(choice) });
     releaseAll();
     choice = key;
-    try { if (key) sessionStorage.setItem(CHOICE_KEY, key); else sessionStorage.removeItem(CHOICE_KEY); } catch (e) { /* fine */ }
+    try { if (key) sessionStorage.setItem(choiceKey, key); else sessionStorage.removeItem(choiceKey); } catch (e) { /* fine */ }
     capture = null;
     lastClaim = 0;
     listed = "";
@@ -249,7 +261,8 @@ export function initControls(host) {
     if (b.button !== undefined) return `${BUTTON_NAMES[b.button] || "Button " + b.button}`;
     return `${AXIS_NAMES[b.axis] || "Axis " + b.axis} ${b.dir < 0 ? "−" : "+"}`;
   }
-  const signatureOf = (list) => list.map(padKey).join("|") + "/" + choice + "/" + offered() + "/" + list.map((p) => usedElsewhere(padKey(p))).join("");
+  const signatureOf = (list) => list.map(padKey).join("|") + "/" + choice + "/" + offered() + "/" + list.map((p) => usedElsewhere(padKey(p))).join("") +
+    "/" + noneChoices().map((c) => c.value + (c.picked ? "*" : "")).join(",");
   const sameBind = (a, b) => !!a && !!b && (a.button !== undefined ? a.button === b.button : a.axis === b.axis && a.dir === b.dir);
   function render() {
     const sel = $("padSelect");
@@ -258,8 +271,8 @@ export function initControls(host) {
     if (signature !== listed) {
       listed = signature;
       sel.innerHTML = "";
-      const add = (value, text) => { const o = document.createElement("option"); o.value = value; o.textContent = text; sel.appendChild(o); };
-      add(NONE, "Keyboard + mouse");
+      const add = (value, text, title) => { const o = document.createElement("option"); o.value = value; o.textContent = text; if (title) o.title = title; sel.appendChild(o); };
+      for (const c of noneChoices()) add(c.value, c.label, c.title);
       for (const p of list) {
         const busy = usedElsewhere(padKey(p)) ? " (in use in another window)" : "";
         add(padKey(p), `${p.index + 1}: ${p.id}${busy}`);
@@ -271,7 +284,8 @@ export function initControls(host) {
       if (shown && shown !== NONE && !list.some((p) => padKey(p) === padOf(shown))) {
         add(shown, `${isBuiltIn(shown) ? "Built in: " : ""}${padOf(shown).slice(padOf(shown).indexOf(":") + 1)} (not connected)`);
       }
-      sel.value = shown || NONE;
+      const none = noneChoices().find((c) => c.picked) || noneChoices()[0];
+      sel.value = shown && shown !== NONE ? shown : none.value;
     }
     const pad = selected();
     const builtIn = isBuiltIn(choice) && offered();
@@ -279,7 +293,7 @@ export function initControls(host) {
       ? (builtIn && host.joystickPort && host.joystickPort() === false
           ? "Built in: the game looks for a joystick when it starts, so this pad is its joystick from the next launch; until then it is its mouse and keyboard."
           : builtIn
-          ? "Built in: the game reads this pad as the joystick on its game port, its own way: button 1 fires the guns, both buttons a missile; hold button 2 and move the stick to roll and change speed, double-click it for the afterburner. The other buttons still press their keys."
+          ? (host.builtInHint && host.builtInHint()) || "Built in: the game reads this pad as the joystick on its game port, its own way: button 1 fires the guns, both buttons a missile; hold button 2 and move the stick to roll and change speed, double-click it for the afterburner. The other buttons still press their keys."
           : pad.mapping === "standard" ? "Using the standard gamepad layout; change any button or axis below."
                                        : "This controller does not report the standard layout: check the buttons and axes below.")
       : (list.length ? "Pick a controller, or press one of its buttons while this window has the focus."
@@ -315,7 +329,15 @@ export function initControls(host) {
     $("padCurve").checked = cfg.curve;
   }
 
-  $("padSelect").addEventListener("change", (e) => choose(e.target.value, "selected"));
+  $("padSelect").addEventListener("change", (e) => {
+    const v = e.target.value;
+    if (noneChoices().some((c) => c.value === v)) {
+      if (host.pickNone) host.pickNone(v);
+      choose(NONE, "selected");
+      listed = "";
+      render();
+    } else choose(v, "selected");
+  });
   $("padRows").addEventListener("click", (e) => {
     const t = e.target;
     if (!(t instanceof HTMLElement)) return;
@@ -415,7 +437,8 @@ export function initControls(host) {
   }
 
   function drive(pad, M, now) {
-    const flying = M._wc_web_in_flight() !== 0;
+    // (a game whose flight the emulator's Wing Commander hook does not see says so: host.inFlight, Terminal Velocity's)
+    const flying = host.inFlight ? !!host.inFlight(M) : M._wc_web_in_flight() !== 0;
     const port = onPort() && !!M._wc_web_joy;
     const yaw = axisValue(pad, "yaw");
     // Pitch: positive raises the nose.  The game turns towards its pointer,
@@ -424,7 +447,9 @@ export function initControls(host) {
     const pitchOf = (id) => { const b = cfg.axes[id]; const v = shaped(pad.axes[b.axis] || 0); return b.invert ? v : -v; };
     const pitch = clamp(pitchOf("pitch") + pitchOf("pitch2"), -1, 1);
     const roll = axisValue(pad, "roll");
-    const sk = !port && host.stickKeys ? host.stickKeys() : null;
+    // (the arrows of a game flown by them: the stick's only off the game port, the D-pad's also on it)
+    const skAll = host.stickKeys ? host.stickKeys() : null;
+    const sk = port ? null : skAll;
     let x, y, refresh;
     if (port) {
       // The game port's stick, -1..1: right, and back (towards the pilot),
@@ -477,16 +502,16 @@ export function initControls(host) {
     // A game flown by its arrow keys (host.stickKeys: Raptor): in flight the stick holds them down past `at` of its
     // travel (right and down the screen positive, as in the menus), the D-pad (the standard layout's 12-15) everywhere.
     const arrows = new Set();
-    if (sk) {
+    if (skAll) {
       const dpad = (i) => !!(pad.buttons[i] && pad.buttons[i].pressed);
-      const sx = flying ? axisValue(pad, "yaw") : 0;
-      const sy = flying ? clamp(shaped(pad.axes[cfg.axes.pitch.axis] || 0) + shaped(pad.axes[cfg.axes.pitch2.axis] || 0), -1, 1) : 0;
-      if (sx < -sk.at || dpad(14)) arrows.add(sk.left); else if (sx > sk.at || dpad(15)) arrows.add(sk.right);
-      if (sy < -sk.at || dpad(12)) arrows.add(sk.up); else if (sy > sk.at || dpad(13)) arrows.add(sk.down);
+      const sx = flying && sk ? axisValue(pad, "yaw") : 0;
+      const sy = flying && sk ? clamp(shaped(pad.axes[cfg.axes.pitch.axis] || 0) + shaped(pad.axes[cfg.axes.pitch2.axis] || 0), -1, 1) : 0;
+      if (sx < -skAll.at || dpad(14)) arrows.add(skAll.left); else if (sx > skAll.at || dpad(15)) arrows.add(skAll.right);
+      if (sy < -skAll.at || dpad(12)) arrows.add(skAll.up); else if (sy > skAll.at || dpad(13)) arrows.add(skAll.down);
     }
     for (const k of Array.from(stickHeld)) if (!arrows.has(k)) { sendKeys(M, [k], false); stickHeld.delete(k); }
     for (const k of arrows) if (!stickHeld.has(k)) { sendKeys(M, [k], true); stickHeld.add(k); }
-    const wantRoll = flying && !sk && Math.abs(roll) > 0.5 ? (roll < 0 ? "left" : "right") : null;
+    const wantRoll = flying && (!skAll || skAll.roll) && Math.abs(roll) > 0.5 ? (roll < 0 ? "left" : "right") : null;
     if (wantRoll !== rollHeld) {
       if (rollHeld) sendKeys(M, [rollKeysOf(host)[rollHeld]], false);
       if (wantRoll) sendKeys(M, [rollKeysOf(host)[wantRoll]], true);
@@ -522,9 +547,13 @@ export function initControls(host) {
   function tick() {
     const now = performance.now();
     const list = pads();
-    // Nothing chosen in this window yet: the first controller that presses a
-    // button while the window has the focus becomes its controller.
-    if (choice === null && document.hasFocus()) {
+    // The page says which controller is this window's (the split screen's two games: the first pad the left
+    // pilot's, the second the right's -- host.autoPad), or nothing chosen in this window yet: the first controller
+    // that presses a button while the window has the focus becomes its controller.
+    const wanted = host.autoPad ? host.autoPad(list) : undefined;
+    if (wanted !== undefined) {
+      if (wanted !== choice) choose(wanted, "the split screen's");
+    } else if (choice === null && document.hasFocus()) {
       const p = list.find((q) => !usedElsewhere(padKey(q)) && q.buttons.some((b) => b.pressed));
       if (p) choose(padKey(p), "picked up from its button press");
     }

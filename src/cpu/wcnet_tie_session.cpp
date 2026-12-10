@@ -11,9 +11,11 @@
  *  everywhere.  In flight each machine sends its own craft every frame
  *  (best effort, a reliable one a second) and writes the others' craft into
  *  its own objects table (puppets); the host relays a guest's frames to the
- *  other guests.  What is not here yet: ownership of the AI craft by
- *  distance, shots and damage across, deaths and spawns (docs/tiefighter.md,
- *  sections 5 and 6).
+ *  other guests.  Ownership of the AI craft, shots, hits, deaths and the
+ *  mission's events: docs/tiefighter.md, sections 5 and 6.  Every message
+ *  names a craft by its identity (its flight group and its arrival in it,
+ *  wcnet_tie_ident.h, shared with the demo's session), not its object slot:
+ *  the slots part between machines as craft die and arrive a frame apart.
  */
 #include <stdio.h>
 #include <math.h>
@@ -23,10 +25,13 @@
 #include <sys/time.h>
 #include <string>
 #include <vector>
+#include <algorithm>
 #include "wcnet_tie_session.h"
 #include "keyboard.h"
 #include "mouse.h"
 #include "wcnet_tie.h"
+#include "wcnet_lab.h"
+#include "wcnet_tie_ident.h"
 #include "wcnet_transport.h"
 #include "wcnet_lobby.h"
 #include "wcnet_session.h"
@@ -72,7 +77,17 @@ struct Puppet {
     bool localAi;
     double ex, ey, ez;
     double blendTicks;
-    double localHitAt;          // a hit of ours shown on it here (its owner's next reports do not know it yet)
+};
+
+// A hit of ours shown on a craft another machine flies (its owner applies it for good): kept until the owner's
+// figures have it (show_hit, reshow).
+struct Shown {
+    Bit32u serial;              // its TieHit's (0: none)
+    Bit32u ident;               // the craft
+    long dmg;
+    int side;
+    bool ion;                   // (an ion bolt: nothing past the shields here)
+    double at;
 };
 
 // Where each pilot of the room is (its TiePresence), by seat.
@@ -85,7 +100,7 @@ struct Pilot {
     bool challenge = false;     // its mission flown as the Z-95 challenge (step 14)
     Pilot() : known(false), scene(-1), flying(false) {}
 };
-enum { kMaxSeats = 8, kPresenceEveryMs = 3000, kCallToActionEveryMs = 2000, kPaEveryMs = 20000 };
+enum { kMaxSeats = 8, kPresenceEveryMs = 3000, kPaEveryMs = 20000, kPaShownMs = 6000 };
 
 // Step 5 (docs/tiefighter.md): who flies each craft, and how often its owner reports it.  Distances in world units
 // (40,960 a km).
@@ -123,7 +138,10 @@ enum {
     kRoomEndMs = 3000,          // (a moment to see the explosion)           // a pairing's second flight group starts and flies 0.4 km to the side (waypoints: 160 a km)
     kFgStatus = 0xDEDCC,        // FGStatus fgstatus[48], 0x30 each: +6 its place's reference
     kFgStatusSize = 0x30,
-    kLocalHitHoldMs = 600,      // a hit of ours shown on another's craft: its owner's damage figures wait this long
+    kShownMaxMs = 2000,         // a hit of ours shown on another's craft is kept over its owner's figures until the
+    kShownOldPeerMs = 600,      //   owner has dealt with it (its frames' hit_acks), this long at most; an owner that
+                                //   sends none (a machine of before them): this long
+    kAckStuckMs = 1000,         // hits queued for the game's call and not come back this long: counted dealt with
 };
 const double kCorrectSpeed = 12288.0;       // a place pulled to its owner's at most this fast, units a second (300 m/s)
 const double kFarBlendS = 10.0;             // a craft our AI flies: its first report blended in over this many seconds,
@@ -185,21 +203,65 @@ struct TieNet {
     bool inspectKnown[kCraftSlots];     // each craft slot's last-seen state: there, its idnumber, inspected
     Bit16u inspectId[kCraftSlots];
     Bit8u inspectWas[kCraftSlots];
-    Bit8u lastType[kCraftSlots];        // each craft slot's ship index and flight group last frame (a death's explosion
-    Bit8u lastFg[kCraftSlots];          // changes the first), and whether its death was sent (by its idnumber)
-    int deathSentId[kCraftSlots];
+    // Which craft a message names: each craft slot's identity (wcnet_tie_ident.h, the demo's session's too), the one
+    // whose death was sent, the one a kill under way here is for
+    TieIdents ids;
+    bool identsBegun = false, identsOff = false;    // (this flight's first look made; a hyperspace arrival's: none)
+    // A carrier's drop-off: the drops made here this frame whose craft the scan has yet to see (their identities given),
+    // and the others' drops to make here
+    struct PendingDrop { int fg; Bit32u ident; };
+    std::vector<PendingDrop> pendingDrops;
+    struct DropIn { int fg, number; Bit32u anchor, ident; };
+    DropIn dropsIn[16];
+    int dropsInNext = 0;
+    Bit8u savedAi[0x34];                // (the game's AI context and globals around a drop made here)
+    Bit32u savedCraftPtr = 0;
+    Bit16u savedFgCnt = 0;
+    Bit8u savedLeader = 0;
+    unsigned dropsSent = 0, dropsMade = 0;
+    // Dockings (paiman_boardmaneuver, its owner's AI's): a craft of ours seen aligning at its dock point, checked at the
+    // next frame (its identity), the others' docks and transfers to make here (the AI's context saved around each), a
+    // pilot's call of a reload craft sent (its identity), each craft's tow seen last frame; on the host, the craft
+    // serving a guest's call: its seat, its identity, since when, when it had served (-1: not yet)
+    Bit32u dockWatch[kCraftSlots];
+    struct BoardIn { int kind; Bit32u boarder, target; int order; bool saved; Bit8u ai[0x34]; Bit32u craftPtr; };
+    BoardIn boardsIn[16];
+    int boardsInNext = 0;
+    Bit32u callSent[kCraftSlots];
+    bool towed[kCraftSlots];
+    int servingSeat[kCraftSlots];
+    Bit32u servingIdent[kCraftSlots];
+    double servingSince[kCraftSlots], servingDoneAt[kCraftSlots];
+    unsigned docksSent = 0, transfersSent = 0, boardsMade = 0, boardsLeft = 0;
+    Bit32u deathSent[kCraftSlots];
+    Bit32u killIdent[kCraftSlots];
     Bit8u exitCounts[48][2];            // each flight group's hyperspaced and hangar counts last frame
-    TieHit hitsIn[64];
+    TieHit hitsIn[64];                  // (target and shooter as this machine's slots)
+    Bit32u hitsInIdent[64];             // ... the target's identity, checked when the hit is applied
+    int hitsInFrom[64];                 // ... and the seat that sent it
     int hitsInNext;
+    // Our hits on the others' craft and theirs on ours, counted (TieHit.serial, TieFrame.hit_acks: the demo's session's
+    // way, docs/tiedemo.md section 5)
+    std::vector<Shown> shown;
+    Bit32u hitSerial;                   // the hits we have sent (never reset: a later flight's are higher)
+    int lastHitBolt, lastHitTarget;     // the hit just sent (collide_laserhitcraft's entry): its damage call follows
+    Bit32u ackLatest[kMaxSeats];        // by sender: the highest serial taken in here,
+    Bit32u ackDone[kMaxSeats];          //   and the highest dealt with (sent back with our frames)
+    int ackPending[kMaxSeats];          //   (hits queued for the game's call)
+    double ackPendingAt[kMaxSeats];
+    Bit32u ackSeen[kMaxSeats];          // by owner: the highest of our serials it says it has dealt with
+    bool ackKnown[kMaxSeats];           //   (it sends them)
+    Bit32u ammoIdent[kCraftSlots];      // the craft (its identity) seen with warheads: its reports carry their counts
     int killing[kCraftSlots];   // calls made to kill a copy whose owner reported it dying (0: none)
     int killer[kCraftSlots];    // a craft of ours: the shooter whose hit, applied here, began its death, + 1 (0: none)
     unsigned shotsSent, shotsMade, hitsSent, hitsApplied, damageSkipped, kills, credited;
     // far craft and hits shown here (the report)
-    unsigned localAiNow = 0, localAiStarts = 0, localAiEnds = 0, localShots = 0, farReports = 0, nearBlends = 0, hitsShown = 0;
+    unsigned localAiNow = 0, localAiStarts = 0, localAiEnds = 0, localShots = 0, farReports = 0, nearBlends = 0, hitsShown = 0, phantoms = 0;
     double farErrSum = 0, farErrMax = 0;
     TieNet() : host(false), self(-1), seats(2), listener(NULL), frame(0), lastReliableAt(0), playerFg(kPlayerFgNone),
                hostCraft(1), wasFlying(false), sentScene(-2), sentFlying(false), sentAt(-1e9), decidedAt(-1e9), ownersSentAt(-1e9),
                farCursor(0), sentCraft(0), sentNear(0), sentMid(0), sentFar(0), sentBytes(0), ownerChanges(0), hitsInNext(0),
+               hitSerial(0), lastHitBolt(-1), lastHitTarget(-1),
                shotsSent(0), shotsMade(0), hitsSent(0), hitsApplied(0), damageSkipped(0), kills(0), credited(0) {
         clear_flight();
     }
@@ -215,11 +277,19 @@ struct TieNet {
             puppets[o].localAi = false;
             puppets[o].ex = puppets[o].ey = puppets[o].ez = 0;
             puppets[o].blendTicks = 0;
-            puppets[o].localHitAt = -1e9;
+        }
+        shown.clear();
+        lastHitBolt = lastHitTarget = -1;
+        for (int k = 0; k < kMaxSeats; k++) {
+            ackLatest[k] = ackDone[k] = ackSeen[k] = 0;
+            ackPending[k] = 0;
+            ackPendingAt[k] = 0;
+            ackKnown[k] = false;
         }
         for (int o = 0; o < kCraftSlots; o++) {
             owner[o] = 0;
             ownerAt[o] = -1e9;
+            ammoIdent[o] = 0;
         }
         for (int k = 0; k < kMaxSeats; k++) {
             pilotObj[k] = -1;
@@ -233,9 +303,16 @@ struct TieNet {
         reinforcedKnown = false;
         for (int o = 0; o < kCraftSlots; o++) {
             inspectKnown[o] = false;
-            lastType[o] = 0;
-            lastFg[o] = 0;
-            deathSentId[o] = -1;
+            deathSent[o] = killIdent[o] = 0;
+        }
+        ids.clear();
+        identsBegun = identsOff = false;
+        pendingDrops.clear();
+        for (int o = 0; o < kCraftSlots; o++) {
+            dockWatch[o] = callSent[o] = servingIdent[o] = 0;
+            towed[o] = false;
+            servingSeat[o] = -1;
+            servingSince[o] = servingDoneAt[o] = -1;
         }
         memset(exitCounts, 0, sizeof(exitCounts));
         for (int o = 0; o < kCraftSlots; o++) {
@@ -257,11 +334,21 @@ double g_noticeAt = -1;
 
 void take_owners(const TieOwners &t);
 void begin_kill(int obj, int killer);
+int local(Bit32u id);
+Bit32u wire(int o);
+void scan_idents();
 void room_end(int seat, const char *what);
 void make_shot(const TieShot &shot, int owner);
-void take_hit(const TieHit &hit);
+void take_hit(const TieHit &hit, int from);
+bool old_figures();
 
+// What happens in the room: to the log.  Over the picture (show) only the PA's call, the pilots' own words and a launch
+// held for the host (the user, 2026-11-15: "We need to minimize the added output text using the overlay in the game
+// except for 'All pilots report to briefing'").
 void notice(const std::string &text) {
+    wclog(1, "TIE: %s", text.c_str());
+}
+void show(const std::string &text) {
     incoming_text = text;
     g_noticeAt = PIC_FullIndex();
     wclog(1, "TIE: %s", text.c_str());
@@ -319,10 +406,22 @@ bool start() {
         client = net_config.host && net_config.host[0];
         where = client ? std::string(net_config.host) + ":" + net_config.portstr : std::string("port ") + net_config.portstr;
     }
+    // (the room's seats, from the page's Players box or WCPLAYERS: 2 to kMaxSeats, the tables' size; the page lets TIE
+    // Fighter's rooms have 4, 3 and 4 in beta)
+    n->seats = std::max(2, std::min((int)kMaxSeats, n->seats));
     if (client) {
         Stream *s = NULL;
 #ifdef C_LOBBYLINK
         if (g_lobby) {
+            // (the wait for the host's channel, the emulator standing still, is made once: after it a host that is
+            // not connected is only looked for, or a guest whose host has gone would stop for 20 s out of every 30:
+            // the demo's session's, docs/tiedemo.md)
+            static bool waited = false;
+            if (waited && !g_lobby->peer_up(0)) {
+                delete n;
+                return false;
+            }
+            waited = true;
             s = g_lobby->open_peer(0, kHelloWaitMs);
         } else
 #endif
@@ -403,45 +502,64 @@ void take_frame(Peer *from, const TieFrame &f) {
     }
     // (a pilot flying another mission: its craft are not this mission's; the host still relays them)
     const bool sameMission = !f.has_mission() || !tie_in_flight() || f.mission() == tie_mission_name();
-    if (sameMission && f.flying() && owner >= 0 && owner < kMaxSeats && f.has_own() && f.own() < (Bit32u)kCraftSlots) {
-        g_net->pilotObj[owner] = (int)f.own();
-        g_net->pilotTarget[owner] = f.has_target() ? (int)f.target() : 0xFFFF;
+    // (craft by their identities: each its slot here, wcnet_tie_ident.h)
+    const int theirs = sameMission && f.has_own() && tie_in_flight() ? local(f.own()) : -1;    // (the pilot's own craft, here)
+    if (sameMission && f.flying() && owner >= 0 && owner < kMaxSeats && theirs >= 0) {
+        g_net->pilotObj[owner] = theirs;
+        const int target = f.has_target() ? local(f.target()) : -1;
+        g_net->pilotTarget[owner] = target >= 0 ? target : 0xFFFF;
         g_net->pilotSeenAt[owner] = PIC_FullIndex();
-        g_net->owner[f.own()] = owner;      // (a pilot's own craft is its own)
+        g_net->owner[theirs] = owner;       // (a pilot's own craft is its own)
     }
-    for (int i = 0; i < f.craft_size() && sameMission; i++) {
-        const TieCraft &c = f.craft(i);
-        if (c.obj() >= 120) {
-            continue;
+    // (how far this pilot's machine has dealt with our hits: this frame's figures have those)
+    if (owner >= 0 && owner < kMaxSeats && f.hit_acks_size() > 0) {
+        g_net->ackKnown[owner] = true;
+        if (g_net->self < f.hit_acks_size() && f.hit_acks(g_net->self) > g_net->ackSeen[owner]) {
+            g_net->ackSeen[owner] = f.hit_acks(g_net->self);
         }
-        if (c.obj() < (Bit32u)kCraftSlots && g_net->owner[c.obj()] != owner && !(f.has_own() && c.obj() == f.own())) {
+    }
+    // (a frame's lists: a game sends a craft for each of its kCraftSlots slots at most, 32 shots and 32 hits, and its
+    // events are a few; what a frame holds past kListMost of each is no game's, and is left -- each goes to the calls'
+    // queue, which drops what it cannot hold)
+    enum { kListMost = 8 * kCraftSlots };
+    for (int i = 0; i < f.craft_size() && i < kListMost && sameMission && tie_in_flight(); i++) {
+        const TieCraft &c = f.craft(i);
+        const int o = local(c.obj());
+        if (o < 0) {
+            continue;   // (not here: arrived only there so far, or gone here)
+        }
+        if (c.axes().size() > 18 || c.warheads_size() > 16) {
+            continue;   // (kept whole below: its axes are 18 bytes, its warheads a count for each of 16 weapon slots)
+        }
+        if (g_net->owner[o] != owner && o != theirs) {
             continue;   // (not its craft by the owners we have: a report of a former owner's, or ahead of the host's word)
         }
-        Puppet &p = g_net->puppets[c.obj()];
+        Puppet &p = g_net->puppets[o];
         p.used = true;
         p.owner = owner;
         p.fresh = true;
         p.state = c;
+        p.state.set_obj((Bit32u)o);         // (this machine's slot from here on)
         p.prevAt = p.at;
         p.at = PIC_FullIndex();
         // (a report's death only for the craft it was: once dying its owner's slot shows the explosion's type, and a new
         // craft may have this slot here by then, killed in the explosion's stead until 2026-11-07, as HG3M's B-wing was;
         // the death itself comes as an event, TieEvent kind 3, with the craft's type and group checked)
-        const bool same = c.type() == tie_r8(tie::kObjects + c.obj() * tie::kObjectSize + 4);
-        if (c.dying() && c.obj() < (Bit32u)kCraftSlots && tie_in_flight() && (same || (f.has_own() && c.obj() == f.own()))) {
-            begin_kill((int)c.obj(), c.has_killer() ? (int)c.killer() : -1);
-            if (f.has_own() && c.obj() == f.own()) {
+        const bool same = c.type() == tie_r8(tie::kObjects + (Bit32u)o * tie::kObjectSize + 4);
+        if (c.dying() && (same || o == theirs)) {
+            begin_kill(o, c.has_killer() ? local(c.killer()) : -1);
+            if (o == theirs) {
                 room_end(owner, " is down");
             }
         }
     }
-    for (int i = 0; i < f.shots_size() && sameMission && tie_in_flight(); i++) {
+    for (int i = 0; i < f.shots_size() && i < kListMost && sameMission && tie_in_flight(); i++) {
         make_shot(f.shots(i), owner);
     }
-    for (int i = 0; i < f.hits_size() && sameMission && tie_in_flight(); i++) {
-        take_hit(f.hits(i));
+    for (int i = 0; i < f.hits_size() && i < kListMost && sameMission && tie_in_flight(); i++) {
+        take_hit(f.hits(i), owner);
     }
-    for (int i = 0; i < f.events_size() && sameMission && tie_in_flight(); i++) {
+    for (int i = 0; i < f.events_size() && i < kListMost && sameMission && tie_in_flight(); i++) {
         take_event(f.events(i), owner);
     }
     if (g_net->host) {
@@ -554,11 +672,11 @@ void take_presence(const TiePresence &pr, int seat) {
     const bool landed = !pr.flying() && p.flying && !first;
     p.known = true;
     if (!pr.callsign().empty()) {
-        p.callsign = pr.callsign();
+        p.callsign = wc_shown_text(pr.callsign(), kWcCallsignMost);
     }
     p.scene = pr.scene();
     p.flying = pr.flying();
-    p.mission = pr.mission();
+    p.mission = wc_shown_text(pr.mission(), 14);     // (a mission's name as a game sends it: tie_mission_name's 14 at most)
     p.challenge = pr.challenge();
     if (launched) {
         notice(pilot_name(seat) + " launched: " + mission_words(p.mission));
@@ -602,34 +720,33 @@ void presence_tick(double now) {
     }
 }
 
-// The call to action: a guest out of the flight while the host flies, or is at a briefing, is told which mission to
-// launch, and the line stays (said again every few seconds) until it flies or the host is back.
+// The call to action: a guest out of the flight while the host flies, or is at a briefing, is called by the ship's
+// address system (RetroVega's call, every kPaEveryMs while the guest is not at a briefing itself), its line over the
+// picture while it speaks; which mission, in the log (any Combat Chamber launch flies the host's).
 void call_to_action(double now) {
     if (g_net->host) {
         return;
     }
     const Pilot &h = g_net->pilots[0];
-    std::string line;
     const bool briefing = h.known && ((h.scene >= 133 && h.scene <= 137) || (h.scene >= 179 && h.scene <= 183));
-    if (h.known && !tie_in_flight() && (h.flying || briefing)) {
-        line = pilot_name(0) + (h.flying ? " is flying " : " is at the briefing for ") + mission_words(h.mission) + ": launch a Combat Chamber mission to fly it together";
-    }
-    // (every kPaEveryMs while the guest is not at a briefing: the ship's address system, RetroVega's call, with its line)
+    const bool called = h.known && !tie_in_flight() && (h.flying || briefing);
     const int mine = tie_scene();
     const bool atBriefing = (mine >= 133 && mine <= 137) || (mine >= 179 && mine <= 183);
     static double paAt = -1e9;
-    if (!line.empty() && !atBriefing && now - paAt >= kPaEveryMs) {
-        paAt = now;
-        tie_pa_play();
-        line = "PA: All pilots, report to the briefing room. " + line;
-        g_net->callToAction.clear();    // (said now, with the PA's words)
-    } else if (!line.empty() && g_net->callToAction.compare(0, 4, "PA: ") == 0 && now - paAt < 6000) {
-        line = g_net->callToAction;     // (the PA's words stay up while it speaks)
-    }
-    if (line.empty()) {
+    std::string line;
+    if (!called) {
         paAt = -1e9;                    // (the next call comes at once)
+    } else if (!atBriefing) {
+        if (now - paAt >= kPaEveryMs) {
+            paAt = now;
+            tie_pa_play();
+            wclog(1, "TIE: PA: %s %s %s", pilot_name(0).c_str(), h.flying ? "is flying" : "is at the briefing for",
+                  mission_words(h.mission).c_str());
+        }
+        if (now - paAt < kPaShownMs) {
+            line = "PA: All pilots, report to the briefing room.";
+        }
     }
-    static double shownAt = -1e9;
     if (line.empty()) {
         if (!g_net->callToAction.empty() && incoming_text == g_net->callToAction) {
             incoming_text = "";
@@ -637,35 +754,33 @@ void call_to_action(double now) {
         g_net->callToAction.clear();
         return;
     }
-    if (line != g_net->callToAction || now - shownAt >= kCallToActionEveryMs) {
-        if (line != g_net->callToAction) {
-            wclog(1, "TIE: %s", line.c_str());
-        }
+    if (line != g_net->callToAction) {
         g_net->callToAction = line;
         incoming_text = line;
         g_noticeAt = now;
-        shownAt = now;
     }
 }
 
 void handle(Peer *p, NetworkMessage &msg) {
     if (msg.has_tie_hello()) {
         const TieHello &h = msg.tie_hello();
+        // (another player's bytes, of any length: kept, shown and logged as a callsign's printable characters)
+        const std::string callsign = wc_shown_text(h.callsign(), kWcCallsignMost);
         if (g_net->host) {
             if (p->hello) {
                 return;
             }
             int player = free_player();
             if (player < 0) {
-                wclog(1, "TIE: %s came in with no seat left: turned away", h.callsign().c_str());
+                wclog(1, "TIE: %s came in with no seat left: turned away", callsign.c_str());
                 p->conn.close();
                 return;
             }
             p->player = player;
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
             if (player < kMaxSeats) {
-                g_net->pilots[player].callsign = h.callsign();
+                g_net->pilots[player].callsign = callsign;
             }
             g_net->sentAt = -1e9;   // (our presence to the newcomer at once)
             NetworkMessage reply;
@@ -678,12 +793,17 @@ void handle(Peer *p, NetworkMessage &msg) {
                      g_net->seats);
             notice(line);
         } else {
-            p->callsign = h.callsign();
+            if (h.has_player() && (h.player() < 1 || h.player() >= (Bit32u)kMaxSeats)) {
+                wclog(1, "TIE: the host gave us seat %u, past the %d we keep: left", (unsigned)h.player(), (int)kMaxSeats);
+                p->conn.close();
+                return;
+            }
+            p->callsign = callsign;
             p->hello = true;
             g_net->self = h.has_player() ? (int)h.player() : 1;
-            g_net->pilots[0].callsign = h.callsign();
+            g_net->pilots[0].callsign = callsign;
             if (h.has_seats() && h.seats() >= 2) {
-                g_net->seats = (int)h.seats();
+                g_net->seats = (int)std::min((Bit32u)kMaxSeats, h.seats());   // (compared unsigned: none negative after a cast)
             }
             char line[160];
             snprintf(line, sizeof(line), "In %s's room as pilot %d of %d: fly the mission the host flies", p->callsign.c_str(), g_net->self + 1,
@@ -725,7 +845,10 @@ void handle(Peer *p, NetworkMessage &msg) {
         if (!p->hello) {
             return;
         }
-        notice(msg.chat().callsign() + ": " + msg.chat().message());
+        // (the line as the others get it too: printable, a callsign's and a chat line's length)
+        msg.mutable_chat()->set_callsign(wc_shown_text(msg.chat().callsign(), kWcCallsignMost));
+        msg.mutable_chat()->set_message(wc_shown_text(msg.chat().message(), kWcChatMost));
+        show(msg.chat().callsign() + ": " + msg.chat().message());
         if (g_net->host) {
             // (the other guests', as the presence is)
             for (size_t i = 0; i < g_net->peers.size(); i++) {
@@ -830,11 +953,15 @@ void release_ai(int obj) {
         mem_writew(craft + 0x2A, 0);
     }
     g_net->puppets[obj].used = false;
+    // (our hits shown on it are in its figures here, which are the craft's from now on)
+    const Bit32u id = obj < kCraftSlots ? g_net->ids.ident(obj) : 0;
+    std::vector<Shown> &sh = g_net->shown;
+    sh.erase(std::remove_if(sh.begin(), sh.end(), [id](const Shown &h) { return h.ident == id; }), sh.end());
 }
 
 // --- the guns (step 6) ---------------------------------------------------------------------------------------------
 
-enum { kShotReach = 2 * kReach, kKillCalls = 12 };
+enum { kShotReach = 2 * kReach, kKillCalls = 12, kUnknownToHostMs = 4000 };
 // The collision test's bolt segment (tie.c's laserx.. and laserxold..), which collide_laserhitcraft reads.
 enum { kLaserX = 0xEAB94, kLaserY = 0xEAB98, kLaserZ = 0xEAB90, kLaserXOld = 0xEABD4, kLaserYOld = 0xEABD8, kLaserZOld = 0xEABD0 };
 // The impact's place along the bolt's segment, from its start (laserxold..), as the collision test leaves it for
@@ -867,6 +994,24 @@ enum {
     kFgHangarCount = 0x08 + 4,
 };
 
+// The dockings' (below, paiman_boardmaneuver's): its address and the AI's, the static objects', a CraftData's fields
+enum { kFnBoard = 0x3B350, kFnSetupAiVars = 0x3591C, kStaticObjects = 0xEA6D4, kStaticSize = 18, kStaticRefs = 0x3800 };
+enum {
+    kCdOrder = 0x23,            // current_order (the plan: 28 a Board to Deliver's, a reload craft's)
+    kCdOrderLdr = 0x24,         // default_order_ldr: the boarding's kind (0x1C..0x22, 0x44)
+    kCdTarget = 0x2C,           // ai_target_ref: an object slot, or 0x3800 + a static object's index
+    kCdRadio = 0x3C,            // pending_radio_command: a called reload craft's caller (0xFF none)
+    kCdBoardCount = 0x49,
+    kCdMode = 0x61, kCdModeSub = 0x62, kCdTimer = 0x64, kCdPushX = 0x92,     // (+0x96, +0x9A the push's y and z)
+    kCdDockFlags = 0xB7,        // 0x80 captured, 0x40 towed (its group | ...)
+    kFgOrders = 0x68,           // a flight group's three orders, 18 bytes each (the order first)
+};
+// (a called reload craft serves its caller until 12 s after its transfer, or 20 minutes at most: HA1W's comes at some
+// 4.5 m/s, its 0.9 km in over 5 minutes)
+enum { kModeBoard = 18, kModeDropOff = 30, kOrderDeliver = 28, kServeAfterMs = 12000, kServeMostMs = 1200000 };
+const Bit32u kStaticWire = 0x40000000;
+void send_board(int kind, int b);
+
 // A departure made here as its owner's machine made it: the game's message, then its exit scoring (the counts), then the
 // object's slot freed (+4 = 0), each in turn through the call trampoline (the tag: the object, the exit kind above it).
 void exit_freed(int tag, Bit32u eax) {
@@ -881,7 +1026,138 @@ void exit_said(int tag, Bit32u eax) {
     tie_queue_call(kFnExitScoring, (Bit32u)o, tie_r8(tie::kObjects + (Bit32u)o * tie::kObjectSize + 0x35), (Bit32u)(tag >> 8), 0, NULL,
                    exit_freed, tag);
 }
+// A craft towed out by the craft that picked it up (paiman_intohyperspacemaneuver's and paiorder_enterhangarorder's
+// passenger): scored as carried (kind 7, its captured count), then its group's hyperspaced or hangar count raised by
+// hand, the special craft's too, as the game does; no message.  (The tag's exit: 5 hyperspace, 6 a hangar.)
+enum { kExitCarried = 7, kFgSpecialCounts = 0x1A };
+void exit_carried(int tag, Bit32u eax) {
+    (void)eax;
+    const int o = tag & 0xFF, kind = (tag >> 8) == 6 ? 4 : 3;
+    const Bit32u b = tie_linear(tie::kObjects + (Bit32u)o * tie::kObjectSize);
+    const int fg = mem_readb(b + 0x35);
+    const Bit32u craft = mem_readd(b + 0x54);
+    if (fg < 48) {
+        const Bit32u st = tie_linear(kFgStatus + (Bit32u)fg * kFgStatusSize);
+        mem_writeb(st + 0x08 + (Bit32u)kind, (Bit8u)(mem_readb(st + 0x08 + (Bit32u)kind) + 1));
+        if (craft >= 0x100000 &&
+            (Bit8s)tie_r8(tie::kFlightGroups + (Bit32u)fg * tie::kFlightGroupSize + kFgSpecialCraft) == (Bit8s)mem_readb(craft + kCraftIndexInFg)) {
+            mem_writeb(st + kFgSpecialCounts + (Bit32u)kind, 1);
+        }
+    }
+    exit_freed(tag, 0);     // (logged as its exit: 5, 6)
+}
 
+// --- which craft: the identities (wcnet_tie_ident.h, the demo's session's too) ----------------------------------------
+
+// A craft of ours gone from its slot without its death sent: through hyperspace or into a hangar (its group's count of
+// those risen since the last frame) is gone everywhere, sent with its identity.
+void departed(int o) {
+    const Bit32u id = g_net->ids.ident(o);
+    if (!id || g_net->deathSent[o] == id || o == tie_player_object() || owner_of(o) != g_net->self) {
+        return;
+    }
+    const int fg = g_net->ids.fg(o);
+    const Bit32u st = tie_linear(kFgStatus + (Bit32u)fg * kFgStatusSize);
+    int exit = fg < 48 && mem_readb(st + kFgHyperspacedCount) > g_net->exitCounts[fg][0] ? 3
+             : fg < 48 && mem_readb(st + kFgHangarCount) > g_net->exitCounts[fg][1] ? 4 : 0;
+    if (!exit) {
+        return;
+    }
+    if (g_net->towed[o]) {
+        exit += 2;      // (towed out by the craft that picked it up: 5, 6)
+    }
+    TieEvent e;
+    e.set_kind(4);
+    e.set_obj(id);
+    e.set_type((Bit32u)g_net->ids.type(o));
+    e.set_fg((Bit32u)fg);
+    e.set_exit((Bit32u)exit);
+    g_net->eventsOut.push_back(e);
+    wclog(1, "TIE: obj %d (type %d, flight group %d) of ours left (exit %d): sent", o, g_net->ids.type(o), fg, exit);
+}
+
+// Each craft slot as the game has it now: a new craft there (another object id) is given its identity, and nothing of
+// the slot's last craft is kept (its owner the host's until the host says, its report, a kill under way).  Only where
+// the game is between its own steps (the frame's top, a hooked call's entry), never from the clock's tick: a craft
+// half made has its type and not yet its group.
+//   A hyperspace arrival's scene holds only this machine's own pilot's craft, each machine's in its own slot, until the
+// mission is made again (clear_flight begins the identities anew): no identities in it (measured, HG3M's opening: the
+// host's craft in slot 0 and the guest's in slot 1, each counted its group's first).  Such a world is made with
+// hyperspaceflag 2 (tie.c's create_createhyperin, before its first frame), 3 to 6 once in hyperspace; a pilot's own
+// jump out passes 1 and 2 in the real world (it can be called off in 1), and 3 to 6 always ends in the mission made
+// again.  So: a flight whose first look finds the flag at 2 or more is an arrival's, and 3 or more forgets them all.
+void scan_idents() {
+    const double now = PIC_FullIndex();
+    const int hyper = tie_r8(tie::kHyperspaceFlag);
+    if (hyper >= 3 || (hyper >= 2 && !g_net->identsBegun)) {
+        if (!g_net->identsOff) {
+            g_net->identsOff = true;
+            g_net->ids.clear();
+            wclog(2, "TIE: a hyperspace arrival's scene (flag %d): no craft named until the mission is made again", hyper);
+        }
+        return;
+    }
+    if (g_net->identsOff) {
+        return;         // (until clear_flight)
+    }
+    g_net->identsBegun = true;
+    for (int o = 0; o < kCraftSlots; o++) {
+        const Bit32u b = obj_base(o);
+        const Bit8u type = tie_r8(b + 4);
+        TieSlotNow slot;
+        slot.id = type ? (int)tie_r16(b) : -1;
+        slot.type = type;
+        slot.fg = type ? tie_r8(b + 0x35) : -1;
+        slot.arrival = type && tie_r8(b + 2) == 0 && type < 127;     // (a ship: not debris, not an explosion)
+        if (!g_net->ids.changed(o, slot)) {
+            continue;       // (the same object: a craft dying keeps its id through its explosion)
+        }
+        departed(o);
+        bool given = false;
+        for (size_t k = 0; slot.arrival && k < g_net->pendingDrops.size(); k++) {
+            if (g_net->pendingDrops[k].fg == slot.fg) {
+                // (a dropped-off craft: the identity its dropper's machine gave it, not an arrival of its group)
+                g_net->ids.takeAs(o, slot, now, g_net->pendingDrops[k].ident);
+                g_net->pendingDrops.erase(g_net->pendingDrops.begin() + (long)k);
+                given = true;
+                wclog(1, "TIE: obj %d is the dropped-off craft of flight group %d (identity %08X)", o, slot.fg, (unsigned)g_net->ids.ident(o));
+                break;
+            }
+        }
+        if (!given) {
+            g_net->ids.take(o, slot, now);
+        }
+        g_net->owner[o] = 0;
+        g_net->ownerAt[o] = -1e9;
+        Puppet &p = g_net->puppets[o];
+        p.used = p.fresh = p.localAi = false;
+        p.owner = -1;
+        p.state.Clear();
+        p.at = p.prevAt = 0;
+        p.ex = p.ey = p.ez = p.blendTicks = 0;
+        g_net->killing[o] = g_net->killer[o] = 0;
+    }
+    if (!g_net->pendingDrops.empty()) {
+        wclog(1, "TIE: %d drop-off(s) made no craft slot's craft (a static group's: mines, probes; or its group full)", (int)g_net->pendingDrops.size());
+        g_net->pendingDrops.clear();    // (the game's call made its craft at once, or none: the next arrival is no drop)
+    }
+}
+
+// A craft named for the others (TieIdents::kNone: not a craft, or none known).
+Bit32u wire(int o) {
+    return o >= 0 && o < kCraftSlots ? g_net->ids.wire(o) : TieIdents::kNone;
+}
+
+// A craft another machine names: our slot for it (-1: none here, or its slot taken by another since the last scan).
+int local(Bit32u id) {
+    return g_net->ids.local(id, kCraftSlots, [](int o) {
+        const Bit32u b = obj_base(o);
+        return tie_r8(b + 4) ? (int)tie_r16(b) : -1;
+    });
+}
+
+// The mission's events of ours: reinforcements called, a craft inspected, a craft's death begun (sent once, reliably;
+// a craft's exit: departed, at the scan).
 void watch_events() {
     const Bit32u m = tie_linear(kMission);
     if (!g_net->reinforcedKnown && mem_readb(m + kPenaltyFlag)) {
@@ -897,10 +1173,11 @@ void watch_events() {
         const Bit16u id = mem_readw(b);
         const Bit32u craft = mem_readd(b + 0x54);
         const Bit8u inspected = there && craft >= 0x100000 ? mem_readb(craft + kInspected) : 0;
-        if (there && g_net->inspectKnown[o] && g_net->inspectId[o] == id && !g_net->inspectWas[o] && inspected) {
+        const Bit32u ident = g_net->ids.ident(o);
+        if (there && ident && g_net->inspectKnown[o] && g_net->inspectId[o] == id && !g_net->inspectWas[o] && inspected) {
             TieEvent e;
             e.set_kind(2);
-            e.set_obj((Bit32u)o);
+            e.set_obj(ident);
             e.set_type(mem_readb(b + 4));
             e.set_fg(mem_readb(b + 0x35));
             g_net->eventsOut.push_back(e);
@@ -909,45 +1186,47 @@ void watch_events() {
         g_net->inspectKnown[o] = there;
         g_net->inspectId[o] = id;
         g_net->inspectWas[o] = inspected;
+        // (towed: its exit, if it comes next, is its tug's; a reload craft another machine flies, called by our pilot
+        // with Shift-B: the call sent, for the host to give it to us)
+        g_net->towed[o] = there && craft >= 0x100000 && (mem_readb(craft + kCdDockFlags) & 0x40) != 0;
+        if (there && craft >= 0x100000 && ident && (int)mem_readw(craft + kCdRadio) == tie_player_object() &&
+            mem_readb(craft + kCdOrder) == kOrderDeliver) {
+            if (!mine(o) && g_net->callSent[o] != ident) {
+                g_net->callSent[o] = ident;
+                TieEvent e;
+                e.set_kind(8);
+                e.set_obj(ident);
+                e.set_type(mem_readb(b + 4));
+                e.set_fg(mem_readb(b + 0x35));
+                g_net->eventsOut.push_back(e);
+                wclog(1, "TIE: our pilot called obj %d (flight group %u) to reload: sent", o, mem_readb(b + 0x35));
+            }
+        } else {
+            g_net->callSent[o] = 0;
+        }
+        // (a craft of ours seen aligning at its dock point last frame, docked since: sent)
+        if (g_net->dockWatch[o]) {
+            if (there && craft >= 0x100000 && g_net->dockWatch[o] == ident && mem_readb(craft + kCdMode) == kModeBoard &&
+                mem_readb(craft + kCdModeSub) == 2) {
+                send_board(6, o);
+            }
+            g_net->dockWatch[o] = 0;
+        }
         // (a death of a craft of ours begun: sent once, reliably)
         const Bit8u type = mem_readb(b + 4);
         const bool dying = there && (mem_readw(b + 0x2C) != 0 || type >= 127);
-        if (dying && mine(o) && o != tie_player_object() && g_net->deathSentId[o] != (int)id && g_net->lastType[o] && g_net->lastType[o] < 127) {
-            g_net->deathSentId[o] = (int)id;
+        if (dying && ident && mine(o) && o != tie_player_object() && g_net->deathSent[o] != ident) {
+            g_net->deathSent[o] = ident;
             TieEvent e;
             e.set_kind(3);
-            e.set_obj((Bit32u)o);
-            e.set_type(g_net->lastType[o]);
-            e.set_fg(g_net->lastFg[o]);
+            e.set_obj(ident);
+            e.set_type((Bit32u)g_net->ids.type(o));
+            e.set_fg((Bit32u)g_net->ids.fg(o));
             if (g_net->killer[o]) {
-                e.set_killer((Bit32u)(g_net->killer[o] - 1));
+                e.set_killer(wire(g_net->killer[o] - 1));
             }
             g_net->eventsOut.push_back(e);
-            wclog(2, "TIE: obj %d (type %u) of ours dying: sent", o, g_net->lastType[o]);
-        }
-        // (a craft of ours gone without dying: through hyperspace or into a hangar, by its group's count that rose)
-        if (!there && g_net->lastType[o] && g_net->lastType[o] < 127 && g_net->deathSentId[o] != (int)id && owner_of(o) == g_net->self &&
-            o != tie_player_object()) {
-            const int fg = g_net->lastFg[o];
-            const Bit32u st = tie_linear(kFgStatus + (Bit32u)fg * kFgStatusSize);
-            const int exit = fg < 48 && mem_readb(st + kFgHyperspacedCount) > g_net->exitCounts[fg][0] ? 3
-                           : fg < 48 && mem_readb(st + kFgHangarCount) > g_net->exitCounts[fg][1] ? 4 : 0;
-            if (exit) {
-                TieEvent e;
-                e.set_kind(4);
-                e.set_obj((Bit32u)o);
-                e.set_type(g_net->lastType[o]);
-                e.set_fg((Bit32u)fg);
-                e.set_exit((Bit32u)exit);
-                g_net->eventsOut.push_back(e);
-                wclog(1, "TIE: obj %d (type %u, flight group %d) of ours left (exit %d): sent", o, g_net->lastType[o], fg, exit);
-            }
-        }
-        if (there && type < 127) {
-            g_net->lastType[o] = type;
-            g_net->lastFg[o] = mem_readb(b + 0x35);
-        } else if (!there) {
-            g_net->lastType[o] = 0;
+            wclog(2, "TIE: obj %d (type %d) of ours dying: sent", o, g_net->ids.type(o));
         }
     }
     const int numFg = (Bit16s)tie_r16(tie::kMissionHeader);
@@ -956,6 +1235,303 @@ void watch_events() {
         g_net->exitCounts[i][0] = mem_readb(st + kFgHyperspacedCount);
         g_net->exitCounts[i][1] = mem_readb(st + kFgHangarCount);
     }
+}
+
+// --- a carrier's drop-off ---------------------------------------------------------------------------------------
+// paiman_dropoffmaneuver (0x3CA94): a carrier at its drop point makes a craft of the group it drops off with
+// create_startflightgroup(the drop's number), fgcnt (0xD3576) the group, leaderflag (0xD3586) the group's leader it is
+// placed by, the AI context (0xEB104, 52 bytes; its first word the carrier's slot) and craftptr (0xEB28C) saved around
+// it.  That runs where the carrier's AI runs: its owner's machine, or one that flies it far off.  The owner's call is
+// sent (TieEvent kind 5) and the others make the craft with the same call, their own carrier's drop left out.
+enum { kFgCnt = 0xD3576, kLeaderFlag = 0xD3586, kAi = 0xEB104, kAiSize = 0x34, kCraftPtr = 0xEB28C, kFnStartGroup = 0x1706C,
+       kDropOffFrom = 0x3CA94, kDropOffTo = 0x3CD04 };
+
+bool drop_before(int tag) {
+    const TieNet::DropIn &d = g_net->dropsIn[tag];
+    if (local(d.ident) >= 0) {
+        return false;       // (made here already)
+    }
+    const int anchor = local(d.anchor);
+    for (int i = 0; i < kAiSize; i++) {
+        g_net->savedAi[i] = tie_r8(kAi + (Bit32u)i);
+    }
+    g_net->savedCraftPtr = tie_r32(kCraftPtr);
+    g_net->savedFgCnt = tie_r16(kFgCnt);
+    g_net->savedLeader = tie_r8(kLeaderFlag);
+    tie_w16(kFgCnt, (Bit16u)d.fg);
+    tie_w8(kLeaderFlag, (Bit8u)(anchor >= 0 ? anchor : 0xFF));
+    TieNet::PendingDrop pd = { d.fg, d.ident };
+    g_net->pendingDrops.push_back(pd);
+    return true;
+}
+void drop_done(int tag, Bit32u eax) {
+    for (int i = 0; i < kAiSize; i++) {
+        tie_w8(kAi + (Bit32u)i, g_net->savedAi[i]);
+    }
+    tie_w32(kCraftPtr, g_net->savedCraftPtr);
+    tie_w16(kFgCnt, g_net->savedFgCnt);
+    tie_w8(kLeaderFlag, g_net->savedLeader);
+    g_net->dropsMade++;
+    const TieNet::DropIn &d = g_net->dropsIn[tag];
+    wclog(1, "TIE: craft %d of flight group %d dropped off as on its carrier's machine (returned %u)", d.number, d.fg, (unsigned)eax);
+}
+void take_drop(const TieEvent &e, int from) {
+    if (!e.has_ident() || !e.has_fg() || e.fg() >= 48 || local(e.ident()) >= 0) {
+        return;
+    }
+    // (a group of this mission's, the header's count of them; the craft's number a word, as the game's call has it and
+    // the sender sends it)
+    const int numFg = (Bit16s)tie_r16(tie::kMissionHeader);
+    if ((int)e.fg() >= numFg || e.craft() > 0xFFFF) {
+        wclog(1, "TIE: pilot %d's drop-off of craft %u of flight group %u: no group or craft of this mission's (%d groups), left", from + 1,
+              e.craft(), e.fg(), numFg);
+        return;
+    }
+    const int tag = g_net->dropsInNext;
+    g_net->dropsInNext = (g_net->dropsInNext + 1) % 16;
+    TieNet::DropIn &d = g_net->dropsIn[tag];
+    d.fg = (int)e.fg();
+    d.number = (int)e.craft();
+    d.anchor = e.has_anchor() ? e.anchor() : TieIdents::kNone;
+    d.ident = e.ident();
+    wclog(1, "TIE: pilot %d's carrier dropped off craft %d of flight group %d: made here", from + 1, d.number, d.fg);
+    tie_queue_call(kFnStartGroup, (Bit32u)d.number, 0, 0, 0, drop_before, drop_done, tag);
+}
+
+// --- dockings: boarding, pick-ups, a reload craft's call ----------------------------------------------------------
+// paiman_boardmaneuver (0x3B350, OpenTIE's paiman.c; MODE_Board, CraftData +0x61 = 18) flies a craft that boards
+// another (the mission's orders 12 to 17, 31 and 32: Board to Deliver, Take, Exchange, Capture, Destroy, Pick Up, and
+// two more; a reload craft a pilot called with Shift-B, "Board me to reload and repair", is a Board to Deliver whose
+// pending_radio_command, +0x3C, is that pilot's craft).  Its step, +0x62: 0 to the dock point, 1 aligning there, docked
+// within 16 units ("[*] has docked with [*]", the boarder's voice), 2 its delay (+0x64 counting down; a called reload
+// craft rearms and repairs the pilot who called it meanwhile, a round at a time, the delay drawn out while it does), and
+// at the delay's end the transfer: the cargo moved, the target captured (its side, its plan, the captured counts),
+// picked up (towed: +0x3E tow_slave_ref, the target's dock flags +0xB7 |= 0xC0, moved with its tug from then on, and
+// gone with it through hyperspace or into a hangar), repaired, set to blow; the inspected, boarded and docked counts
+// the goals read.  Then 3, backing off.  All of it runs where the boarder's AI runs: its owner's machine (or one
+// flying it far off).  So the owner sends its dock (kind 6) and its transfer (kind 7), and the others make the same
+// call on their copy: the AI's context set up by the game's pai_setupcraftaivars, the copy's step, target and order
+// written first (a dock: a first call finds the dock point, the copy is put there, a second docks).  A copy another
+// machine flies neither docks nor transfers by itself here.
+//   And the host flies every craft that docks, drops off or is docked (the user, 2026-11-16: "only the host can ever own
+// ships that are doing docking operations or dropping or picking up craft ... most docking craft are in particularly
+// predictable paths"), and the craft such a craft boards, but for one exception: a reload craft a guest called serves
+// that guest from the guest's machine (the rearming is the caller's own craft's, on its machine alone), from the call
+// (kind 8) until 12 s after its transfer.
+
+Bit32u craft_of(int o) { return o >= 0 && o < kCraftSlots ? tie_r32(obj_base(o) + 0x54) : 0; }
+
+// What a boarder boards, named for the others (a craft's identity; a static object by its index, the same everywhere),
+// and our object reference for it (-1: none here).
+Bit32u board_wire(int ref) {
+    if (ref >= 0 && ref < kCraftSlots) {
+        return wire(ref);
+    }
+    if (ref >= kStaticRefs && ref < kStaticRefs + 64) {
+        return kStaticWire | (Bit32u)(ref - kStaticRefs);
+    }
+    return TieIdents::kNone;
+}
+int board_local(Bit32u w) {
+    if ((w & 0xFFFF0000u) == kStaticWire) {
+        const int i = (int)(w & 0xFFFF);
+        return i < 64 && tie_r8(kStaticObjects + (Bit32u)i * kStaticSize + 3) ? kStaticRefs + i : -1;
+    }
+    return local(w);
+}
+
+// A craft the host alone flies: one docking or dropping off now, captured or towed, or of a group whose orders board,
+// pick up or drop off.
+bool docking_craft(int o) {
+    const int fg = tie_r8(obj_base(o) + 0x35);
+    for (int k = 0; fg < 48 && k < 3; k++) {
+        const int order = tie_r8(tie::kFlightGroups + (Bit32u)fg * tie::kFlightGroupSize + kFgOrders + 18 * (Bit32u)k);
+        if ((order >= 12 && order <= 18) || order == 31 || order == 32) {
+            return true;
+        }
+    }
+    const Bit32u craft = craft_of(o);       // (its record: none yet, just arrived)
+    if (craft < 0x100000) {
+        return false;
+    }
+    const int mode = mem_readb(craft + kCdMode);
+    return mem_readb(craft + kCdDockFlags) || mode == kModeBoard || mode == kModeDropOff;
+}
+
+// The host: the guest a called reload craft serves now (-1: none; its service over once the guest is gone, the craft
+// another, 12 s after its transfer or after 20 minutes).
+int serving_seat(int o, double now) {
+    if (o < 0 || o >= kCraftSlots || !g_net->servingIdent[o]) {
+        return -1;
+    }
+    const int k = g_net->servingSeat[o];
+    if (g_net->ids.ident(o) != g_net->servingIdent[o] || !pilot_present(k, now) || now - g_net->servingSince[o] > kServeMostMs ||
+        (g_net->servingDoneAt[o] >= 0 && now - g_net->servingDoneAt[o] > kServeAfterMs)) {
+        wclog(1, "TIE: obj %d's service of pilot %d over (%s)", o, k + 1, g_net->servingDoneAt[o] >= 0 ? "served" : "not served");
+        g_net->servingIdent[o] = 0;
+        g_net->servingSeat[o] = -1;
+        return -1;
+    }
+    return k;
+}
+
+// A dock or transfer of a craft of ours, for the others.
+void send_board(int kind, int b) {
+    const Bit32u craft = craft_of(b);
+    TieEvent e;
+    e.set_kind((Bit32u)kind);
+    e.set_obj(g_net->ids.ident(b));
+    e.set_type(tie_r8(obj_base(b) + 4));
+    e.set_fg(tie_r8(obj_base(b) + 0x35));
+    e.set_target(board_wire(mem_readw(craft + kCdTarget)));
+    e.set_order(mem_readb(craft + kCdOrderLdr));
+    g_net->eventsOut.push_back(e);
+    if (kind == 6) {
+        g_net->docksSent++;
+    } else {
+        g_net->transfersSent++;
+    }
+    wclog(1, "TIE: obj %d (ours, flight group %u) %s obj %d (order %02X): sent", b, e.fg(), kind == 6 ? "docked with" : "transferred to",
+          (int)mem_readw(craft + kCdTarget), e.order());
+}
+
+// The others' dock or transfer, made here: three calls in turn (or two), the AI's context put back after the last.
+void board_restore(TieNet::BoardIn &d) {
+    if (!d.saved) {
+        return;
+    }
+    for (int i = 0; i < kAiSize; i++) {
+        tie_w8(kAi + (Bit32u)i, d.ai[i]);
+    }
+    tie_w32(kCraftPtr, d.craftPtr);
+    d.saved = false;
+}
+bool board_setup(int tag) {
+    TieNet::BoardIn &d = g_net->boardsIn[tag];
+    d.saved = false;
+    const int b = local(d.boarder), t = board_local(d.target);
+    const Bit32u craft = craft_of(b);
+    if (b < 0 || t < 0 || craft < 0x100000 || !is_craft(b)) {
+        g_net->boardsLeft++;
+        wclog(1, "TIE: a %s of another machine's not made here (boarder obj %d, target %d)", d.kind == 6 ? "dock" : "transfer", b, t);
+        return false;
+    }
+    reg_eax = (Bit32u)b;    // (pai_setupcraftaivars(the boarder): ai, its context, from its object)
+    for (int i = 0; i < kAiSize; i++) {
+        d.ai[i] = tie_r8(kAi + (Bit32u)i);
+    }
+    d.craftPtr = tie_r32(kCraftPtr);
+    tie_w32(kCraftPtr, craft);
+    d.saved = true;
+    return true;
+}
+bool board_step(int tag) {
+    TieNet::BoardIn &d = g_net->boardsIn[tag];
+    if (!d.saved) {
+        return false;
+    }
+    const Bit32u craft = tie_r32(kCraftPtr);
+    mem_writew(craft + kCdTarget, (Bit16u)board_local(d.target));
+    mem_writeb(craft + kCdOrderLdr, (Bit8u)d.order);
+    if (d.kind == 7) {
+        mem_writeb(craft + kCdModeSub, 2);      // (the delay run out: the transfer)
+        mem_writed(craft + kCdTimer, 0);
+    } else {
+        mem_writeb(craft + kCdModeSub, 1);      // (aligning: this call finds the dock point, +0x92.. the way there)
+    }
+    return true;
+}
+bool board_dock(int tag) {
+    TieNet::BoardIn &d = g_net->boardsIn[tag];
+    if (!d.saved) {
+        return false;
+    }
+    const Bit32u craft = tie_r32(kCraftPtr);
+    if (mem_readb(craft + kCdModeSub) != 1) {
+        const int b = tie_r16(kAi);
+        board_restore(d);       // (docked at the first call: near enough already)
+        g_net->boardsMade++;
+        wclog(1, "TIE: obj %d docked as on its owner's machine (at the first call)", b);
+        return false;
+    }
+    const Bit32u ob = obj_base(tie_r16(kAi));
+    for (int k = 0; k < 3; k++) {   // (put at the dock point: the second call docks)
+        tie_w32(ob + 6 + 4 * (Bit32u)k, tie_r32(ob + 6 + 4 * (Bit32u)k) + mem_readd(craft + kCdPushX + 4 * (Bit32u)k));
+    }
+    return true;
+}
+void board_done(int tag, Bit32u eax) {
+    (void)eax;
+    TieNet::BoardIn &d = g_net->boardsIn[tag];
+    const int b = tie_r16(kAi);
+    const Bit32u craft = tie_r32(kCraftPtr);
+    const int step = craft >= 0x100000 ? mem_readb(craft + kCdModeSub) : -1;
+    board_restore(d);
+    g_net->boardsMade++;
+    wclog(1, "TIE: obj %d %s as on its owner's machine (order %02X, its step now %d)", b, d.kind == 6 ? "docked" : "transferred", d.order, step);
+}
+void take_board(const TieEvent &e, int from) {
+    const int b = local(e.obj());
+    const int t = e.has_target() ? board_local(e.target()) : -1;
+    if (b < 0 || t < 0) {
+        g_net->boardsLeft++;
+        wclog(1, "TIE: pilot %d's craft (flight group %u) %s: boarder or target not here (obj %d, target %d)", from + 1, e.fg(),
+              e.kind() == 6 ? "docked" : "transferred", b, t);
+        return;
+    }
+    // (the boarder's order is a byte of the game's, the boarding's kind: any byte the sender's game held is taken --
+    // kCdOrderLdr names 0x1C..0x22 and 0x44, and no list here is proven complete -- and nothing that is no byte)
+    if (e.order() > 0xFF) {
+        g_net->boardsLeft++;
+        wclog(1, "TIE: pilot %d's obj %d %s with an order that is no boarding's (%02X): left", from + 1, b,
+              e.kind() == 6 ? "docked" : "transferred", (unsigned)e.order());
+        return;
+    }
+    if (e.kind() == 7 && g_net->host && g_net->servingIdent[b] == e.obj() && g_net->servingSeat[b] == from) {
+        g_net->servingDoneAt[b] = PIC_FullIndex();      // (it has served the guest who called it)
+    }
+    const int tag = g_net->boardsInNext;
+    g_net->boardsInNext = (g_net->boardsInNext + 1) % 16;
+    TieNet::BoardIn &d = g_net->boardsIn[tag];
+    d.kind = (int)e.kind();
+    d.boarder = e.obj();
+    d.target = e.target();
+    d.order = (int)e.order();
+    d.saved = false;
+    wclog(1, "TIE: pilot %d's obj %d %s obj %d (order %02X): made here", from + 1, b, d.kind == 6 ? "docked with" : "transferred to", t, d.order);
+    tie_queue_call(kFnSetupAiVars, (Bit32u)b, 0, 0, 0, board_setup, NULL, tag);
+    if (d.kind == 7) {
+        tie_queue_call(kFnBoard, 0, 0, 0, 0, board_step, board_done, tag);
+    } else {
+        tie_queue_call(kFnBoard, 0, 0, 0, 0, board_step, NULL, tag);
+        tie_queue_call(kFnBoard, 0, 0, 0, 0, board_dock, board_done, tag);
+    }
+}
+
+// The host: a guest called a reload craft (Shift-B on its copy): the guest's machine flies it until it has served,
+// unless it serves another already (the host's own call: its pending_radio_command here is the host's craft).
+void take_call(const TieEvent &e, int from) {
+    if (!g_net->host) {
+        return;
+    }
+    const int o = local(e.obj());
+    const double now = PIC_FullIndex();
+    const Bit32u craft = craft_of(o);
+    if (o < 0 || craft < 0x100000 || from <= 0 || from >= kMaxSeats) {
+        wclog(1, "TIE: pilot %d called a reload craft not here", from + 1);
+        return;
+    }
+    const int busy = serving_seat(o, now);
+    if ((busy >= 0 && busy != from) || (mine(o) && mem_readw(craft + kCdRadio) == tie_player_object())) {
+        wclog(1, "TIE: pilot %d called obj %d: it serves %s already", from + 1, o, busy >= 0 ? "another pilot" : "the host");
+        return;
+    }
+    g_net->servingSeat[o] = from;
+    g_net->servingIdent[o] = e.obj();
+    g_net->servingSince[o] = now;
+    g_net->servingDoneAt[o] = -1;
+    g_net->decidedAt = -1e9;        // (the owners decided again at once)
+    wclog(1, "TIE: pilot %d called obj %d (flight group %u) to reload: flown by its machine until it has served", from + 1, o, e.fg());
 }
 
 void take_event(const TieEvent &e, int from) {
@@ -969,8 +1545,24 @@ void take_event(const TieEvent &e, int from) {
         }
         return;
     }
-    if (e.kind() == 4 && e.obj() < (Bit32u)kCraftSlots) {
-        const int o = (int)e.obj();
+    if (e.kind() == 5) {
+        take_drop(e, from);
+        return;
+    }
+    if (e.kind() == 6 || e.kind() == 7) {
+        take_board(e, from);
+        return;
+    }
+    if (e.kind() == 8) {
+        take_call(e, from);
+        return;
+    }
+    const int o = e.kind() >= 2 ? local(e.obj()) : -1;
+    if (e.kind() >= 2 && o < 0) {
+        wclog(2, "TIE: event %u on pilot %d's machine for a craft not here (flight group %u, type %u)", e.kind(), from, e.fg(), e.type());
+        return;
+    }
+    if (e.kind() == 4) {
         const Bit32u b = tie_linear(tie::kObjects + (Bit32u)o * tie::kObjectSize);
         const Bit32u craft = mem_readd(b + 0x54);
         if (mem_readb(b + 4) != e.type() || mem_readb(b + 0x35) != e.fg() || mem_readw(b + 0x2C) != 0 || craft < 0x100000) {
@@ -978,25 +1570,28 @@ void take_event(const TieEvent &e, int from) {
                   mem_readb(b + 4), mem_readb(b + 0x35));
             return;
         }
+        if (e.exit() == 5 || e.exit() == 6) {
+            // (towed out by its tug: no message, scored as carried, then the hyperspace's or the hangar's count)
+            tie_queue_call(kFnExitScoring, (Bit32u)o, e.fg(), kExitCarried, 0, NULL, exit_carried, o | ((int)e.exit() << 8));
+            return;
+        }
         const int exit = e.exit() == 4 ? 4 : 3;
         tie_queue_call(kFnCraftMessage, (Bit32u)o, craft, exit == 4 ? kMsgHangar : kMsgHyperspaced, 0, NULL, exit_said, o | (exit << 8));
         return;
     }
-    if (e.kind() == 3 && e.obj() < (Bit32u)kCraftSlots) {
-        const int o = (int)e.obj();
+    if (e.kind() == 3) {
         const Bit32u b = tie_linear(tie::kObjects + (Bit32u)o * tie::kObjectSize);
         if (mem_readb(b + 4) != e.type() || mem_readb(b + 0x35) != e.fg()) {
             wclog(1, "TIE: obj %d dying on pilot %d's machine: not the same craft here (type %u, flight group %u)", o, from,
                   mem_readb(b + 4), mem_readb(b + 0x35));
             return;
         }
-        begin_kill(o, e.has_killer() ? (int)e.killer() : -1);
+        begin_kill(o, e.has_killer() ? local(e.killer()) : -1);
         return;
     }
-    if (e.kind() != 2 || e.obj() >= (Bit32u)kCraftSlots) {
+    if (e.kind() != 2) {
         return;
     }
-    const int o = (int)e.obj();
     const Bit32u b = tie_linear(tie::kObjects + (Bit32u)o * tie::kObjectSize);
     const Bit32u craft = mem_readd(b + 0x54);
     const int fg = mem_readb(b + 0x35);
@@ -1040,9 +1635,18 @@ void shot_made(int tag, Bit32u eax) {
     }
 }
 void make_shot(const TieShot &shot, int owner) {
-    const int obj = (int)shot.obj();
-    if (obj < 0 || obj >= kCraftSlots || owner_of(obj) != owner || !is_craft(obj) || tie_r16(obj_base(obj) + 0x2C) != 0) {
+    const int obj = local(shot.obj());
+    if (obj < 0 || owner_of(obj) != owner || !is_craft(obj) || tie_r16(obj_base(obj) + 0x2C) != 0) {
         return;
+    }
+    // (the call's arguments as a game sends them: the hardpoint and the projectile's type, a word each)
+    if (shot.hardpoint() > 0xFFFF || shot.type() > 0xFFFF) {
+        return;
+    }
+    if (wclab_on) {
+        char buf[120];
+        snprintf(buf, sizeof(buf), "{\"t\":\"tieshot-in\",\"obj\":%d,\"hp\":%u,\"owner\":%d}", obj, (unsigned)shot.hardpoint(), owner);
+        lab_event(buf);
     }
     tie_queue_call(kFnCreateProjectile, (Bit32u)obj, shot.hardpoint(), shot.type(), 0, NULL, shot_made, obj);
 }
@@ -1051,9 +1655,34 @@ void make_shot(const TieShot &shot, int owner) {
 // the collision test's globals, then the game's own collide_laserhitcraft (damage, shields, components, messages,
 // the flash where it struck).
 int standin_slot = -1;
+// A hit of a seat's dealt with (applied, or left): once none of its hits waits for the game's call, every one taken in
+// so far is in our craft's figures, and our frames say so (hit_acks).
+void hit_finished(int tag) {
+    const int from = g_net->hitsInFrom[tag];
+    if (from < 0 || from >= kMaxSeats) {
+        return;
+    }
+    if (g_net->ackPending[from] > 0) {
+        g_net->ackPending[from]--;
+    }
+    if (g_net->ackPending[from] == 0) {
+        g_net->ackDone[from] = g_net->ackLatest[from];
+    }
+}
+bool hit_before_inner(int tag);
 bool hit_before(int tag) {
+    if (hit_before_inner(tag)) {
+        return true;
+    }
+    hit_finished(tag);          // (not made: dealt with all the same)
+    return false;
+}
+bool hit_before_inner(int tag) {
     const TieHit &h = g_net->hitsIn[tag];
     standin_slot = -1;
+    if (g_net->ids.ident((int)h.target()) != g_net->hitsInIdent[tag]) {
+        return false;       // (another craft in its slot since)
+    }
     for (int s = 32; s < 80; s++) {
         if (tie_r8(obj_base(s) + 4) == 0) {
             standin_slot = s;
@@ -1082,7 +1711,7 @@ bool hit_before(int tag) {
     tie_w16(b + 0x2A, (Bit16u)h.bolt_radius());
     tie_w16(b + 0x2E, 1);                           // age
     tie_w16(b + 0x30, (Bit16u)h.shooter());
-    tie_w8(b + 0x33, tie_r8(obj_base((int)h.shooter() < 120 ? (int)h.shooter() : 0) + 0x33));   // the shooter's side
+    tie_w8(b + 0x33, tie_r8(obj_base((int)h.shooter()) + 0x33));      // the shooter's side
     tie_w32(b + 0x54, tie_linear(kWarheads + 8 * (Bit32u)(standin_slot - 32)));
     tie_w32(kLaserX, (Bit32u)h.x());
     tie_w32(kLaserY, (Bit32u)h.y());
@@ -1118,22 +1747,51 @@ void hit_done(int tag, Bit32u eax) {
         g_net->hitsApplied++;
     }
     standin_slot = -1;
+    hit_finished(tag);
     const int t = (int)h.target();
     if (t < kCraftSlots && !g_net->killer[t] && h.shooter() < 120 && (tie_r16(obj_base(t) + 0x2C) != 0 || tie_r8(obj_base(t) + 4) >= 127)) {
         g_net->killer[t] = (int)h.shooter() + 1;    // (the hit that began its death: its shooter's machine credits the kill)
         wclog(2, "TIE: obj %d dying of obj %u's hit, applied here", t, h.shooter());
     }
 }
-void take_hit(const TieHit &hit) {
-    const int target = (int)hit.target();
-    if (!is_craft(target) || !mine(target) || hit.shooter() >= 120) {
-        wclog(2, "TIE: a hit on obj %d from obj %u not ours to apply (craft %d, ours %d)", target, hit.shooter(), (int)is_craft(target),
+void take_hit(const TieHit &hit, int from) {
+    // (counted, whether it is ours to apply or not: with none of this seat's hits waiting for the game's call, all of
+    // them so far are dealt with)
+    if (from >= 0 && from < kMaxSeats) {
+        if (hit.serial() > g_net->ackLatest[from]) {
+            g_net->ackLatest[from] = hit.serial();
+        }
+        if (g_net->ackPending[from] == 0) {
+            g_net->ackDone[from] = g_net->ackLatest[from];
+        }
+    }
+    // (the bolt's figures as a game sends them: its genus and type bytes, its radius and the hit's offset words)
+    if (hit.offset() > 0xFFFF || hit.bolt_type() > 0xFF || hit.bolt_genus() > 0xFF || hit.bolt_radius() > 0xFFFF) {
+        return;
+    }
+    const int target = local(hit.target()), shooter = local(hit.shooter());
+    if (target < 0 || shooter < 0 || !is_craft(target) || !mine(target)) {
+        wclog(2, "TIE: a hit on obj %d from obj %d not ours to apply (craft %d, ours %d)", target, shooter, (int)is_craft(target),
               is_craft(target) ? (int)mine(target) : -1);
         return;
     }
     const int tag = g_net->hitsInNext;
     g_net->hitsInNext = (g_net->hitsInNext + 1) % 64;
+    g_net->hitsInFrom[tag] = from;
+    if (from >= 0 && from < kMaxSeats) {
+        if (g_net->ackPending[from]++ == 0) {
+            g_net->ackPendingAt[from] = PIC_FullIndex();
+        }
+    }
     g_net->hitsIn[tag] = hit;
+    g_net->hitsIn[tag].set_target((Bit32u)target);      // (this machine's slots from here on)
+    g_net->hitsIn[tag].set_shooter((Bit32u)shooter);
+    g_net->hitsInIdent[tag] = hit.target();
+    if (wclab_on) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "{\"t\":\"tiehit-in\",\"target\":%d,\"shooter\":%d,\"offset\":%u}", target, shooter, (unsigned)hit.offset());
+        lab_event(buf);
+    }
     tie_queue_call(kFnLaserHit, 0, (Bit32u)target, hit.offset(), 0, hit_before, hit_done, tag);
 }
 
@@ -1142,6 +1800,9 @@ void take_hit(const TieHit &hit) {
 // with its flight flag (CraftData +0x60) clear: a copy whose AI was held here can still have its hyperspace arrival's
 // (6, cleared by its own AI when the arrival ends), so a flag other than a death's (3, 4) is cleared first.
 bool kill_before(int tag) {
+    if (g_net->ids.ident(tag) != g_net->killIdent[tag]) {
+        return false;       // (another craft in its slot since: left be)
+    }
     const Bit32u craft = tie_r32(obj_base(tag) + 0x54);
     if (craft >= 0x100000) {
         const Bit8u flag = mem_readb(craft + 0x60);
@@ -1154,6 +1815,9 @@ bool kill_before(int tag) {
 void kill_done(int tag, Bit32u eax) {
     (void)eax;
     const int obj = tag;
+    if (g_net->ids.ident(obj) != g_net->killIdent[obj]) {
+        return;
+    }
     if (!is_craft(obj) || tie_r16(obj_base(obj) + 0x2C) != 0 || g_net->killing[obj] >= kKillCalls) {
         if (g_net->killing[obj] > 0) {
             g_net->kills++;
@@ -1170,6 +1834,9 @@ void kill_done(int tag, Bit32u eax) {
 // kill the shooter's machine did not apply is not scored there"): the game's own collide_updatekills(shooter, victim,
 // 1), as its damage does for a kill of its own (the craft's kills, the player's kills by species, the congratulations,
 // a friendly kill's message), before the copy is killed.
+bool credit_before(int tag) {
+    return g_net->ids.ident(tag) == g_net->killIdent[tag];
+}
 void credit_done(int tag, Bit32u eax) {
     (void)eax;
     g_net->credited++;
@@ -1180,8 +1847,9 @@ void begin_kill(int obj, int killer) {
         return;
     }
     g_net->killing[obj] = 1;
+    g_net->killIdent[obj] = g_net->ids.ident(obj);     // (the calls go to this craft alone: checked as each is made)
     if (killer >= 0 && killer == tie_player_object()) {
-        tie_queue_call(kFnUpdateKills, (Bit32u)killer, (Bit32u)obj, 1, 0, NULL, credit_done, obj);
+        tie_queue_call(kFnUpdateKills, (Bit32u)killer, (Bit32u)obj, 1, 0, credit_before, credit_done, obj);
     }
     tie_queue_call(kFnDamage, (Bit32u)obj, 0xFFFF, 0xFFFF, 0, kill_before, kill_done, obj);
 }
@@ -1190,7 +1858,11 @@ void send_owners() {
     NetworkMessage msg;
     TieOwners *t = msg.mutable_tie_owners();
     for (int o = 0; o < kCraftSlots; o++) {
+        if (!is_craft(o) || !g_net->ids.ident(o)) {
+            continue;
+        }
         t->add_owner((Bit32u)g_net->owner[o]);
+        t->add_craft(g_net->ids.ident(o));      // (each craft by its identity: wcnet_tie_ident.h)
     }
     t->set_mission(tie_mission_name());
     for (size_t i = 0; i < g_net->peers.size(); i++) {
@@ -1200,22 +1872,44 @@ void send_owners() {
     }
 }
 
-// A guest: the host's table.  A craft that becomes ours is released to our AI; one that leaves us is a puppet from the
-// next report on (its AI held from the next frame).
+// A guest: the host's table, by the craft's identities.  A craft that becomes ours is released to our AI; one that
+// leaves us is a puppet from the next report on (its AI held from the next frame).  A craft here that the host's table
+// has gone without for a while (arrived only here, or gone there unseen here) is ours to fly: held for an owner who
+// never reports it, it would fly on straight forever.
+bool pilot_flies(int obj);
 void take_owners(const TieOwners &t) {
-    if (!tie_in_flight() || (t.has_mission() && t.mission() != tie_mission_name())) {
+    if (!tie_in_flight() || (t.has_mission() && t.mission() != tie_mission_name()) || t.craft_size() != t.owner_size()) {
         return;
     }
+    if (t.craft_size() > 8 * kCraftSlots) {
+        return;     // (the host names a craft a slot at most: a longer table is no game's)
+    }
     const int own = tie_player_object();
-    for (int o = 0; o < kCraftSlots && o < t.owner_size(); o++) {
-        const int now = (int)t.owner(o);
-        if (o == own || now == g_net->owner[o]) {
+    const double now = PIC_FullIndex();
+    bool named[kCraftSlots] = { false };
+    for (int i = 0; i < t.craft_size(); i++) {
+        const int o = local(t.craft(i));
+        if (o < 0) {
             continue;
         }
-        if (now == g_net->self) {
+        named[o] = true;
+        const int who = (int)t.owner(i);
+        if (o == own || who == g_net->owner[o]) {
+            continue;
+        }
+        if (who == g_net->self) {
             release_ai(o);
         }
-        g_net->owner[o] = now;
+        g_net->owner[o] = who;
+    }
+    for (int o = 0; o < kCraftSlots; o++) {
+        if (named[o] || o == own || !g_net->ids.ident(o) || !is_craft(o) || g_net->owner[o] == g_net->self || pilot_flies(o) ||
+            now - g_net->ids.arrivedAt(o) < kUnknownToHostMs) {
+            continue;
+        }
+        g_net->owner[o] = g_net->self;
+        release_ai(o);
+        wclog(1, "TIE: obj %d (flight group %d) not in the host's game: flown here", o, g_net->ids.fg(o));
     }
 }
 
@@ -1262,18 +1956,31 @@ void decide_owners(double now) {
     }
     const int hostObj = tie_player_object();
     const int hostTarget = tie_r16(tie::kPstate + 0x12);
+    // (the craft a craft we fly is boarding: ours too, while it boards)
+    bool boarded[kCraftSlots] = { false };
+    for (int o = 0; o < kCraftSlots; o++) {
+        const Bit32u craft = craft_of(o);
+        if (is_craft(o) && g_net->owner[o] == g_net->self && craft >= 0x100000 && mem_readb(craft + kCdMode) == kModeBoard &&
+            mem_readw(craft + kCdTarget) < kCraftSlots) {
+            boarded[mem_readw(craft + kCdTarget)] = true;
+        }
+    }
     bool changed = false;
     for (int o = 0; o < kCraftSlots; o++) {
         bool someonesOwn = o == hostObj;
         for (int i = 0; i < n; i++) {
             someonesOwn = someonesOwn || pilot_object(guests[i]) == o;
         }
-        if (someonesOwn || !is_craft(o)) {
+        if (someonesOwn || !is_craft(o) || tie_r16(obj_base(o) + 0x2C) != 0 || tie_r8(obj_base(o) + 4) >= 127) {
+            // (a dying craft stays its owner's: its death is sent once)
             continue;
         }
         const int cur = g_net->owner[o];
-        int want = 0;
-        if (o != hostTarget) {
+        // a reload craft serving the guest who called it; else a craft that docks, drops off or is docked: ours at once
+        const int serving = serving_seat(o, now);
+        const bool hostOnly = serving < 0 && (docking_craft(o) || boarded[o]);
+        int want = serving >= 0 ? serving : 0;
+        if (serving < 0 && !hostOnly && o != hostTarget) {
             int bestScore = -1;
             double bestDist = 1e30;
             for (int i = 0; i < n; i++) {
@@ -1294,7 +2001,7 @@ void decide_owners(double now) {
         for (int i = 0; i < n; i++) {
             curPresent = curPresent || guests[i] == cur;
         }
-        if (want != cur && (now - g_net->ownerAt[o] >= kOwnerHoldMs || !curPresent)) {
+        if (want != cur && (now - g_net->ownerAt[o] >= kOwnerHoldMs || !curPresent || serving >= 0 || hostOnly)) {
             g_net->owner[o] = want;
             g_net->ownerAt[o] = now;
             g_net->ownerChanges++;
@@ -1313,7 +2020,7 @@ void decide_owners(double now) {
 
 void fill_craft(TieCraft *c, int obj) {
     const Bit32u o = tie::kObjects + obj * tie::kObjectSize;
-    c->set_obj((Bit32u)obj);
+    c->set_obj(wire(obj));
     c->set_owner((Bit32u)g_net->self);
     c->set_type(tie_r8(o + 4));
     c->set_x((Bit32s)tie_r32(o + 6));
@@ -1334,7 +2041,7 @@ void fill_craft(TieCraft *c, int obj) {
     if (tie_r16(o + 0x2C) != 0 || tie_r8(o + 4) >= 127) {
         c->set_dying(true);     // (its death timer running, or already its explosion)
         if (obj < kCraftSlots && g_net->killer[obj]) {
-            c->set_killer((Bit32u)(g_net->killer[obj] - 1));
+            c->set_killer(wire(g_net->killer[obj] - 1));
         }
     } else if (obj < kCraftSlots) {
         g_net->killer[obj] = 0;
@@ -1345,6 +2052,93 @@ void fill_craft(TieCraft *c, int obj) {
         c->set_shield_front((Bit16s)mem_readw(craft + 0xCA));
         c->set_shield_rear((Bit16s)mem_readw(craft + 0xCC));
         c->set_systems(mem_readw(craft + 0xAE));
+        if (mem_readb(craft + kCdBoardCount)) {
+            c->set_boarded(mem_readb(craft + kCdBoardCount));    // (its owner's AI counts the boardings)
+        }
+        // Its warheads (CraftData +0x142: 16 weapon slots of 6 bytes, +0 the type, +2 the count, none for a laser): the
+        // count of every slot in use, for a craft seen with any (from then on: an emptied launcher's 0 too)
+        const Bit32u id = g_net->ids.ident(obj);
+        bool any = false;
+        for (int k = 0; k < 16 && !any; k++) {
+            any = mem_readb(craft + 0x142 + 6 * (Bit32u)k) != 0 && mem_readb(craft + 0x142 + 6 * (Bit32u)k + 2) != 0;
+        }
+        if (any && id) {
+            g_net->ammoIdent[obj] = id;
+        }
+        if (id && g_net->ammoIdent[obj] == id && !old_figures()) {
+            for (int k = 0; k < 16; k++) {
+                if (mem_readb(craft + 0x142 + 6 * (Bit32u)k) != 0) {
+                    c->add_warheads(mem_readb(craft + 0x142 + 6 * (Bit32u)k + 2));
+                }
+            }
+        }
+    }
+}
+
+// WCNET_TIE_OLD_FIGURES=1: a copy's damage figures and warheads kept as before 2026-11-19 (the rigs' comparison): its
+// owner's figures left out for 0.6 s after a hit of ours, no warheads in the reports.
+bool old_figures() {
+    static int on = -1;
+    if (on < 0) {
+        const char *env = getenv("WCNET_TIE_OLD_FIGURES");
+        on = env && env[0] == '1' ? 1 : 0;
+    }
+    return on != 0;
+}
+
+// A hit of ours shown on another machine's craft, summed into our copy: the game's own sums (the struck side's shield
+// first, then the hull), never its death or its systems here.
+void apply_shown(int target, long dmg, int side, bool ion) {
+    const Bit32u craft = tie_r32(obj_base(target) + 0x54);
+    if (craft < 0x100000 || side < 0 || side > 1) {
+        return;
+    }
+    const Bit32u shieldAt = craft + 0xCA + 2 * (Bit32u)side;
+    const long shield = (Bit16s)mem_readw(shieldAt);
+    if (shield > dmg) {
+        mem_writew(shieldAt, (Bit16u)(Bit16s)(shield - dmg));
+    } else {
+        const long over = dmg - shield;
+        mem_writew(shieldAt, 0);
+        if (over > 0 && !ion) {                                     // (an ion bolt's overflow goes to systems: the owner's)
+            const long hullMax = mem_readw(craft + 0xA6);
+            long hull = (long)mem_readw(craft + 0xA2) + over;
+            if (hullMax > 0 && hull >= hullMax) {
+                hull = hullMax - 1;                                 // (its death is its owner's to say)
+            }
+            mem_writew(craft + 0xA2, (Bit16u)hull);
+        }
+    }
+}
+// A craft's figures just written from its owner's report: our hits on it the owner has not dealt with yet (its frames'
+// hit_acks say how far it has; 2 s at most) summed over them again.  Until 2026-11-19 the owner's figures were left
+// out for 0.6 s after any hit of ours instead: under fire from here (a hit every half second) the copy ran on this
+// machine's sums alone for as long as the fire lasted, without the owner's recharging shields or anybody else's hits,
+// and a machine that took the craft over went on from them (found in the demo's session, the same code: docs/tiedemo.md
+// section 5, the sync test).
+void reshow(int obj, int owner) {
+    const Bit32u id = obj < kCraftSlots ? g_net->ids.ident(obj) : 0;
+    if (!id || owner < 0 || owner >= kMaxSeats) {
+        return;
+    }
+    const double now = PIC_FullIndex();
+    const double keep = g_net->ackKnown[owner] && !old_figures() ? kShownMaxMs : kShownOldPeerMs;
+    std::vector<Shown> &sh = g_net->shown;
+    for (size_t i = 0; i < sh.size();) {
+        if (sh[i].ident != id) {
+            i++;
+        } else if (old_figures()) {
+            if (now - sh[i].at > keep) {
+                sh.erase(sh.begin() + (long)i);
+            } else {
+                i++;
+            }
+        } else if ((sh[i].serial && sh[i].serial <= g_net->ackSeen[owner]) || now - sh[i].at > keep) {
+            sh.erase(sh.begin() + (long)i);
+        } else {
+            apply_shown(obj, sh[i].dmg, sh[i].side, sh[i].ion);
+            i++;
+        }
     }
 }
 
@@ -1395,12 +2189,26 @@ void write_puppet(Puppet &p) {
                 g_net->nearBlends++;
             }
         }
-        // its damage, its owner's (unless a hit of ours here is newer than this report can know)
-        if (craft >= 0x100000 && c.has_hull() && PIC_FullIndex() - p.localHitAt > kLocalHitHoldMs) {
+        // its damage, its owner's, and over it our own hits its owner has not dealt with yet
+        bool held = false;      // (the rigs' old way: nothing of its owner's while a hit of ours is under 0.6 s old)
+        for (size_t i = 0; old_figures() && i < g_net->shown.size() && !held; i++) {
+            held = g_net->shown[i].ident == g_net->ids.ident((int)c.obj()) && PIC_FullIndex() - g_net->shown[i].at <= kShownOldPeerMs;
+        }
+        if (craft >= 0x100000 && c.has_hull() && !held) {
             mem_writew(craft + 0xA2, (Bit16u)c.hull());
             mem_writew(craft + 0xCA, (Bit16u)(Bit16s)c.shield_front());
             mem_writew(craft + 0xCC, (Bit16u)(Bit16s)c.shield_rear());
             mem_writew(craft + 0xAE, (Bit16u)c.systems());
+            reshow((int)c.obj(), p.owner);
+        }
+        // (its warheads, its owner's count: a shot made here from a report takes none off the copy's)
+        for (int k = 0, i = 0; craft >= 0x100000 && k < 16 && i < c.warheads_size(); k++) {
+            if (mem_readb(craft + 0x142 + 6 * (Bit32u)k) != 0) {
+                mem_writeb(craft + 0x142 + 6 * (Bit32u)k + 2, (Bit8u)c.warheads(i++));
+            }
+        }
+        if (craft >= 0x100000 && c.has_boarded()) {
+            mem_writeb(craft + kCdBoardCount, (Bit8u)c.boarded());
         }
         p.fresh = false;
     }
@@ -1456,7 +2264,7 @@ bool far_ai() {
 // damage, for precise aiming): the game's own sums (collide_damagecraft: the bolt's radius as the damage, a quarter on a
 // freighter, a sixteenth on a starship or platform; the struck side's shield first, then the hull), but never its death
 // or its systems here: its owner applies the hit for good (sent with our frame) and its reports bring its damage.
-void show_hit(int target, int bolt, int side) {
+void show_hit(int target, int bolt, int side, Bit32u serial) {
     const Bit32u craft = tie_r32(obj_base(target) + 0x54);
     if (craft < 0x100000 || side < 0 || side > 1) {
         return;
@@ -1467,23 +2275,17 @@ void show_hit(int target, int bolt, int side) {
     if (genus == 3) dmg >>= 2;
     if (genus == 14) dmg = 0;
     if (dmg >= 0x7FFF) dmg = 32766;
-    const Bit32u shieldAt = craft + 0xCA + 2 * (Bit32u)side;
-    const long shield = (Bit16s)mem_readw(shieldAt);
-    if (shield > dmg) {
-        mem_writew(shieldAt, (Bit16u)(Bit16s)(shield - dmg));
-    } else {
-        const long over = dmg - shield;
-        mem_writew(shieldAt, 0);
-        if (over > 0 && boltType != 141 && boltType != 142) {      // (an ion bolt's overflow goes to systems: the owner's)
-            const long hullMax = mem_readw(craft + 0xA6);
-            long hull = (long)mem_readw(craft + 0xA2) + over;
-            if (hullMax > 0 && hull >= hullMax) {
-                hull = hullMax - 1;                                 // (its death is its owner's to say)
-            }
-            mem_writew(craft + 0xA2, (Bit16u)hull);
-        }
+    Shown h;
+    h.serial = serial;
+    h.ident = target < kCraftSlots ? g_net->ids.ident(target) : 0;
+    h.dmg = dmg;
+    h.side = side;
+    h.ion = boltType == 141 || boltType == 142;
+    h.at = PIC_FullIndex();
+    apply_shown(target, h.dmg, h.side, h.ion);
+    if (h.ident && g_net->shown.size() < 256) {
+        g_net->shown.push_back(h);      // (kept over its owner's figures until they have it: reshow)
     }
-    g_net->puppets[target].localHitAt = PIC_FullIndex();
     g_net->hitsShown++;
 }
 
@@ -1591,19 +2393,27 @@ void report_frame(double now) {
                      (int)tie_r32(ob + 0xE), tie_r16(ob + 0x1E), tie_r16(ob + 0x20), tie_r16(ob + 0x22), (Bit16s)tie_r16(ob + 0x26), tie_r8(ob + 4));
             line += one;
         }
-        char sums[400];
-        snprintf(sums, sizeof(sums), " owners %d/%d/%d; sent %u craft (%u near, %u mid, %u far) in %u bytes, %u owner changes; guns: %u shots"
-                 " sent, %u made, %u hits sent, %u applied, %u damage skipped, %u kills, %u credited;", owned[0], owned[1], owned[2],
+        std::string owners;
+        for (int k = 0; k < g_net->seats && k < kMaxSeats; k++) {
+            owners += (k ? "/" : "") + std::to_string(owned[k]);
+        }
+        char sums[480];
+        snprintf(sums, sizeof(sums), " owners %s; sent %u craft (%u near, %u mid, %u far) in %u bytes, %u owner changes; guns: %u shots"
+                 " sent, %u made, %u hits sent, %u applied, %u damage skipped, %u kills, %u credited; dockings %u/%u sent, %u made, %u not here;",
+                 owners.c_str(),
                  g_net->sentCraft, g_net->sentNear, g_net->sentMid, g_net->sentFar, g_net->sentBytes, g_net->ownerChanges, g_net->shotsSent,
-                 g_net->shotsMade, g_net->hitsSent, g_net->hitsApplied, g_net->damageSkipped, g_net->kills, g_net->credited);
+                 g_net->shotsMade, g_net->hitsSent, g_net->hitsApplied, g_net->damageSkipped, g_net->kills, g_net->credited,
+                 g_net->docksSent, g_net->transfersSent, g_net->boardsMade, g_net->boardsLeft);
         g_net->sentCraft = g_net->sentNear = g_net->sentMid = g_net->sentFar = g_net->sentBytes = g_net->ownerChanges = 0;
         g_net->shotsSent = g_net->shotsMade = g_net->hitsSent = g_net->hitsApplied = g_net->damageSkipped = g_net->kills = g_net->credited = 0;
-        char far[240];
+        char far[300];
         snprintf(far, sizeof(far), " far: %u flown by our AI (%u began, %u ended), %u of their shots here, %u reports pulled in (error mean %.0f, worst "
-                 "%.0f), %u near ones blended; %u hits of ours shown here;", g_net->localAiNow, g_net->localAiStarts, g_net->localAiEnds,
-                 g_net->localShots, g_net->farReports, g_net->farReports ? g_net->farErrSum / g_net->farReports : 0.0, g_net->farErrMax,
-                 g_net->nearBlends, g_net->hitsShown);
+                 "%.0f), %u near ones blended; %u hits of ours shown here, %u others' shots passed through ours;", g_net->localAiNow,
+                 g_net->localAiStarts, g_net->localAiEnds, g_net->localShots, g_net->farReports,
+                 g_net->farReports ? g_net->farErrSum / g_net->farReports : 0.0, g_net->farErrMax, g_net->nearBlends, g_net->hitsShown,
+                 g_net->phantoms);
         g_net->localAiStarts = g_net->localAiEnds = g_net->localShots = g_net->farReports = g_net->nearBlends = g_net->hitsShown = 0;
+        g_net->phantoms = 0;
         g_net->farErrSum = g_net->farErrMax = 0;
         wclog(2, "TIE: wall %.0f frame %llu as pilot %d, %u peers;%s%s%s", wall_ms(), (unsigned long long)g_net->frame, g_net->self + 1,
               (unsigned)g_net->peers.size(), sums, far, line.c_str());
@@ -1756,10 +2566,183 @@ void room_end_frame() {
 
 }  // namespace
 
+void tie_session_start_group() {
+    if (!g_net || g_net->self < 0 || !tie_in_flight() || tie_in_call()) {
+        return;
+    }
+    const Bit32u ret = mem_readd(SegPhys(ss) + reg_esp);
+    if (ret < tie_linear(kDropOffFrom) || ret >= tie_linear(kDropOffTo)) {
+        return;             // (a group's own arrival, the mission's triggers: every machine's)
+    }
+    scan_idents();
+    const int dropper = tie_r16(kAi), fg = tie_r16(kFgCnt), number = (int)(reg_eax & 0xFFFF), anchor = tie_r8(kLeaderFlag);
+    if (dropper >= kCraftSlots || fg >= 48) {
+        return;
+    }
+    if (!mine(dropper)) {
+        // (a carrier another machine flies, flown here by our AI far off: its own machine's word makes the craft here)
+        tie_skip_call(1);
+        wclog(2, "TIE: obj %d's drop-off of craft %d of flight group %d left to its owner's machine", dropper, number, fg);
+        return;
+    }
+    const Bit32u by = g_net->ids.ident(dropper);
+    if (!by) {
+        return;             // (no identity: a hyperspace arrival's scene; the game's own, here alone)
+    }
+    const Bit32u id = TieIdents::drop(by, fg, number);
+    TieNet::PendingDrop pd = { fg, id };
+    g_net->pendingDrops.push_back(pd);
+    TieEvent e;
+    e.set_kind(5);
+    e.set_obj(by);
+    e.set_fg((Bit32u)fg);
+    e.set_craft((Bit32u)number);
+    e.set_anchor(anchor < kCraftSlots ? wire(anchor) : TieIdents::kNone);
+    e.set_ident(id);
+    g_net->eventsOut.push_back(e);
+    g_net->dropsSent++;
+    wclog(1, "TIE: obj %d (ours) drops off craft %d of flight group %d, placed by obj %d: sent", dropper, number, fg, anchor);
+}
+
+// paiman_boardmaneuver's entry (the AI's context: ai's first word the boarder, craftptr its record): a craft of ours
+// aligning at its dock point is looked at again at the next frame (docked: sent then), its transfer is sent now (it is
+// made in this call); a copy another machine flies is kept from both here (its owner's word makes them).
+void tie_session_board() {
+    if (!g_net || g_net->self < 0 || !tie_in_flight() || tie_in_call()) {
+        return;
+    }
+    const int b = tie_r16(kAi);
+    const Bit32u craft = tie_r32(kCraftPtr);
+    if (b >= kCraftSlots || craft < 0x100000 || craft != craft_of(b) || b == tie_player_object()) {
+        return;
+    }
+    const int step = mem_readb(craft + kCdModeSub);
+    const bool transfer = step == 2 && mem_readd(craft + kCdTimer) == 0;
+    if (step != 1 && !transfer) {
+        return;             // (on its way, its delay running, backing off: its own business here)
+    }
+    scan_idents();
+    if (!mine(b)) {
+        tie_skip_call(0);   // (not docked yet: its owner's dock and transfer come over)
+        return;
+    }
+    const Bit32u by = g_net->ids.ident(b);
+    if (!by) {
+        return;             // (no identity: the game's own, here alone)
+    }
+    if (transfer) {
+        send_board(7, b);
+    } else {
+        g_net->dockWatch[b] = by;
+    }
+}
+
+// Test aid (!tieammo=<n>): our own craft's warhead slots (those holding any) set to n each, as if fired (a called
+// reload craft's rearming then measured).  Returns the slots set.
+int tie_session_set_ammo(int n) {
+    const int own = tie_player_object();
+    const Bit32u craft = own >= 0 && own < kCraftSlots ? tie_r32(tie::kObjects + (Bit32u)own * tie::kObjectSize + 0x54) : 0;
+    int set = 0;
+    for (int k = 0; craft >= 0x100000 && k < 16; k++) {
+        const Bit32u slot = craft + 0x142 + 6 * (Bit32u)k;
+        if (mem_readb(slot + 2)) {
+            mem_writeb(slot + 2, (Bit8u)n);
+            set++;
+        }
+    }
+    return set;
+}
+
+std::string tie_session_craft_list() {
+    std::string out;
+    const double kUnitsPerKm = 40960.0;
+    for (int o = 0; o < kCraftSlots; o++) {
+        const Bit32u b = obj_base(o);
+        const Bit8u type = tie_r8(b + 4);
+        if (!type) {
+            continue;
+        }
+        const Bit32u id = g_net ? g_net->ids.ident(o) : 0;
+        char one[224], name[16] = "-";
+        if (id) {
+            if (TieIdents::dropped(id)) {
+                snprintf(name, sizeof(name), "drop%05X", (unsigned)(id & 0xFFFFFF));
+            } else {
+                snprintf(name, sizeof(name), "%d.%d", (int)((id >> 8) & 0xFF), TieIdents::arrival(id));
+            }
+        }
+        // (a boarding: its step and target; docked or towed, captured; boarded; and its owner, the host's word)
+        char dock[128] = "";
+        const Bit32u craft = tie_r32(b + 0x54);
+        if (craft >= 0x100000 && type < 127) {
+            int n = 0;
+            if (mem_readb(craft + kCdMode) == kModeBoard) {
+                n += snprintf(dock + n, sizeof(dock) - (size_t)n, " board%d>%d", mem_readb(craft + kCdModeSub), (int)mem_readw(craft + kCdTarget));
+            }
+            if (mem_readb(craft + kCdDockFlags)) {
+                n += snprintf(dock + n, sizeof(dock) - (size_t)n, " dock%02X", mem_readb(craft + kCdDockFlags));
+            }
+            if (mem_readw(craft + 0x3E) != 0xFFFF) {
+                n += snprintf(dock + n, sizeof(dock) - (size_t)n, " tows%d", (int)mem_readw(craft + 0x3E));
+            }
+            if (mem_readb(craft + kCdBoardCount)) {
+                n += snprintf(dock + n, sizeof(dock) - (size_t)n, " boarded%d", mem_readb(craft + kCdBoardCount));
+            }
+            {
+                // (its hull's damage of its most, its shields, its warheads left: CraftData +0x142's 16 slots of 6
+                // bytes, +2 the count; our own craft's always, another's when it has any)
+                int ammo = 0;
+                for (int k = 0; k < 16; k++) {
+                    ammo += mem_readb(craft + 0x142 + 6 * (Bit32u)k + 2);
+                }
+                n += snprintf(dock + n, sizeof(dock) - (size_t)n, " hull%u/%u sh%d", (unsigned)mem_readw(craft + 0xA2), (unsigned)mem_readw(craft + 0xA6),
+                              (int)(Bit16s)mem_readw(craft + 0xCA) + (int)(Bit16s)mem_readw(craft + 0xCC));
+                if (ammo || o == tie_player_object()) {
+                    n += snprintf(dock + n, sizeof(dock) - (size_t)n, " ammo%d", ammo);
+                }
+            }
+            if (g_net) {
+                snprintf(dock + n, sizeof(dock) - (size_t)n, " p%d", g_net->owner[o] + 1);
+            }
+        }
+        snprintf(one, sizeof(one), " [%d id%s fg%u t%u (%.2f %.2f %.2f)%s%s]", o, name, tie_r8(b + 0x35), type, (Bit32s)tie_r32(b + 6) / kUnitsPerKm, (Bit32s)tie_r32(b + 0xA) / kUnitsPerKm,
+                 (Bit32s)tie_r32(b + 0xE) / kUnitsPerKm, tie_r16(b + 0x2C) != 0 || type >= 127 || tie_r8(b + 2) != 0 ? " dying" : "", dock);
+        out += one;
+    }
+    // the static objects (mines, probes, satellites: _staticobjects at 0xEA6D4, 64 of 18 bytes; +3 the species, 0 free;
+    // +4.. the place / 256; +0x0D the flight group): what a minelayer's drop-off makes
+    std::string statics;
+    for (int i = 0; i < 64; i++) {
+        const Bit32u b = 0xEA6D4 + (Bit32u)i * 18;
+        if (!tie_r8(b + 3)) {
+            continue;
+        }
+        char one[96];
+        snprintf(one, sizeof(one), " [S%d fg%u sp%u (%.2f %.2f %.2f)]", i, tie_r8(b + 0x0D), tie_r8(b + 3), (Bit16s)tie_r16(b + 4) * 256 / kUnitsPerKm,
+                 (Bit16s)tie_r16(b + 6) * 256 / kUnitsPerKm, (Bit16s)tie_r16(b + 8) * 256 / kUnitsPerKm);
+        statics += one;
+    }
+    // the flight groups' counts the goals read, where any is not 0 (FGStatus +8: hyperspaced, hangar, captured,
+    // inspected, boarded, docked)
+    std::string counts;
+    const int numFg = (Bit16s)tie_r16(tie::kMissionHeader);
+    for (int i = 0; i < numFg && i < 48; i++) {
+        const Bit32u st = kFgStatus + (Bit32u)i * kFgStatusSize + 8;
+        const int h = tie_r8(st + 3), g = tie_r8(st + 4), c = tie_r8(st + 7), in = tie_r8(st + 9), bo = tie_r8(st + 11), d = tie_r8(st + 13);
+        if (h || g || c || in || bo || d) {
+            char one[64];
+            snprintf(one, sizeof(one), " fg%d:h%d/g%d/c%d/i%d/b%d/d%d", i, h, g, c, in, bo, d);
+            counts += one;
+        }
+    }
+    return out + (statics.empty() ? "" : " statics:" + statics) + (counts.empty() ? "" : " counts:" + counts);
+}
+
 void tie_session_frame() {
     if (!g_net || g_net->self < 0 || !tie_in_flight()) {
         return;
     }
+    scan_idents();      // (before the messages: the craft that arrived since named)
     poll_peers();       // (what came in since the last frame: written before this frame's move)
     room_end_frame();
     map_group();
@@ -1778,8 +2761,28 @@ void tie_session_frame() {
     f->set_ticks(tie_r16(tie::kFrameticks));
     f->set_flying(true);
     f->set_mission(tie_mission_name());
-    f->set_own((Bit32u)own);
-    f->set_target(tie_r16(tie::kPstate + 0x12));
+    f->set_own(wire(own));
+    f->set_target(wire(tie_r16(tie::kPstate + 0x12)));
+    {
+        // how far we have dealt with each seat's hits (to the last seat with any; one count at least: we send them)
+        int last = 0;
+        for (int k = 0; k < kMaxSeats; k++) {
+            // (hits queued for the game's call that never came back, the calls given up: counted dealt with)
+            if (g_net->ackPending[k] > 0 && now - g_net->ackPendingAt[k] > kAckStuckMs) {
+                g_net->ackPending[k] = 0;
+                g_net->ackDone[k] = g_net->ackLatest[k];
+            }
+            if (g_net->ackDone[k]) {
+                last = k;
+            }
+        }
+        for (int k = 0; k <= last; k++) {
+            f->add_hit_acks(g_net->ackDone[k]);
+        }
+        // (our shown hits on craft gone since: forgotten)
+        std::vector<Shown> &sh = g_net->shown;
+        sh.erase(std::remove_if(sh.begin(), sh.end(), [now](const Shown &h) { return now - h.at > 2 * kShownMaxMs; }), sh.end());
+    }
     fill_craft(f->add_craft(), own);
     g_net->sentCraft++;
     // The craft we fly for the others, each as often as its distance from the nearest other pilot asks: near every
@@ -1791,6 +2794,10 @@ void tie_session_frame() {
         }
     }
     bool far = false;
+    char sentAs[kCraftSlots + 1];       // (the walkthrough recorder's: each slot's report this frame, N/M/F, P our pilot)
+    memset(sentAs, '.', kCraftSlots);
+    sentAs[kCraftSlots] = 0;
+    sentAs[own < kCraftSlots ? own : 0] = own < kCraftSlots ? 'P' : sentAs[0];
     if (n > 0) {
         int farPick = -1;
         if (g_net->frame % kFarEvery == 0) {
@@ -1822,10 +2829,13 @@ void tie_session_frame() {
             }
             if (d < kReach) {
                 g_net->sentNear++;
+                sentAs[o] = 'N';
             } else if (d < kMidReach && (g_net->frame + o) % kMidEvery == 0) {
                 g_net->sentMid++;
+                sentAs[o] = 'M';
             } else if (o == farPick) {
                 g_net->sentFar++;
+                sentAs[o] = 'F';
                 far = true;
             } else {
                 continue;
@@ -1902,6 +2912,20 @@ void tie_session_frame() {
             hold_ai(o);
         }
     }
+    if (wclab_on) {
+        // (the walkthrough recorder: who flies each slot, what was reported of it, which our AI flies; '-' no craft)
+        char owners[kCraftSlots + 1], ai[kCraftSlots + 1];
+        for (int o = 0; o < kCraftSlots; o++) {
+            const bool craft = is_craft(o);
+            owners[o] = craft ? (char)('0' + (g_net->owner[o] >= 0 && g_net->owner[o] < 10 ? g_net->owner[o] : 9)) : '-';
+            ai[o] = craft && o != own && !mine(o) && g_net->puppets[o].localAi ? 'A' : '.';
+        }
+        owners[kCraftSlots] = ai[kCraftSlots] = 0;
+        char buf[240];
+        snprintf(buf, sizeof(buf), "{\"t\":\"tienet\",\"self\":%d,\"frame\":%u,\"own\":\"%s\",\"sent\":\"%s\",\"ai\":\"%s\",\"bytes\":%u}",
+                 g_net->self, (unsigned)g_net->frame, owners, sentAs, ai, bytes);
+        lab_event(buf);
+    }
 }
 
 void tie_session_before_move() {
@@ -1940,9 +2964,15 @@ void tie_session_shot() {
         logged++;
         wclog(2, "TIE: our shot from obj %d: hardpoint %u, projectile type %u", shooter, (unsigned)(reg_edx & 0xFFFF), (unsigned)(reg_ebx & 0xFFFF));
     }
-    if (g_net->shotsOut.size() < 32 && someone_near(shooter, kShotReach)) {
+    scan_idents();
+    if (g_net->shotsOut.size() < 32 && wire(shooter) != TieIdents::kNone && someone_near(shooter, kShotReach)) {
+        if (wclab_on) {
+            char buf[120];
+            snprintf(buf, sizeof(buf), "{\"t\":\"tieshot-out\",\"obj\":%d,\"hp\":%u}", shooter, (unsigned)(reg_edx & 0xFFFF));
+            lab_event(buf);
+        }
         TieShot shot;
-        shot.set_obj((Bit32u)shooter);
+        shot.set_obj(wire(shooter));
         shot.set_hardpoint(reg_edx & 0xFFFF);
         shot.set_type(reg_ebx & 0xFFFF);
         g_net->shotsOut.push_back(shot);
@@ -1951,7 +2981,7 @@ void tie_session_shot() {
 
 // collide_laserhitcraft(eax bolt, edx target, ebx offset).  A hit by a bolt of a craft we fly on a craft another machine
 // flies is that machine's to apply: sent with our next frame (the flash still shows here; the damage is skipped at
-// collide_damagecraft).
+// collide_damagecraft).  A bolt of another machine's craft on a craft we fly passes (its machine says if it hit).
 void tie_session_laser_hit() {
     if (!g_net || g_net->self < 0 || !tie_in_flight() || tie_in_call()) {
         return;
@@ -1962,16 +2992,28 @@ void tie_session_laser_hit() {
     }
     const Bit32u b = obj_base(bolt);
     const int shooter = tie_r16(b + 0x30);
+    if (!mine(shooter) && mine(target)) {
+        // (a shot made here from another machine's report, on a craft we fly: whether it hit is its shooter's machine's
+        // to say, and its word (take_hit) brings the hit and its flash.  Here it passes: no flash on our craft for a hit
+        // that never was, the user: "blast animations on my ship ... they didn't originate from anywhere")
+        g_net->phantoms++;
+        tie_skip_call(0);
+        return;
+    }
     if (!mine(shooter) || mine(target) || g_net->hitsOut.size() >= 32) {
         return;
     }
+    scan_idents();
+    if (wire(target) == TieIdents::kNone || wire(shooter) == TieIdents::kNone) {
+        return;     // (a craft not named yet, or the shot a mine's: its hit is nobody's to send)
+    }
     TieHit h;
-    h.set_target((Bit32u)target);
+    h.set_target(wire(target));
     h.set_offset(reg_ebx & 0xFFFF);
     h.set_bolt_type(tie_r8(b + 4));
     h.set_bolt_genus(tie_r8(b + 3));
     h.set_bolt_radius(tie_r16(b + 0x2A));
-    h.set_shooter((Bit32u)shooter);
+    h.set_shooter(wire(shooter));
     h.set_x((Bit32s)tie_r32(kLaserX));
     h.set_y((Bit32s)tie_r32(kLaserY));
     h.set_z((Bit32s)tie_r32(kLaserZ));
@@ -1981,7 +3023,15 @@ void tie_session_laser_hit() {
     h.set_cx((Bit32s)tie_r32(kCollideXOff));
     h.set_cy((Bit32s)tie_r32(kCollideYOff));
     h.set_cz((Bit32s)tie_r32(kCollideZOff));
+    h.set_serial(++g_net->hitSerial);
+    g_net->lastHitBolt = bolt;      // (its damage call comes next: shown on our copy under this serial)
+    g_net->lastHitTarget = target;
     g_net->hitsOut.push_back(h);
+    if (wclab_on) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "{\"t\":\"tiehit-out\",\"target\":%d,\"shooter\":%d,\"offset\":%u}", target, shooter, (unsigned)(reg_ebx & 0xFFFF));
+        lab_event(buf);
+    }
 }
 
 // collide_damagecraft(eax target, edx component, ebx attacker, ecx side).  This game damages only the craft it flies,
@@ -1998,12 +3048,15 @@ void tie_session_damage() {
     }
     const int target = (int)(reg_eax & 0xFFFF), attacker = (int)(reg_ebx & 0xFFFF);
     bool skip = target < kCraftSlots && !mine(target);
-    if (skip && attacker >= 32 && attacker < 120 && mine(tie_r16(obj_base(attacker) + 0x30))) {
-        // (a starship's or platform's part has its own sums, starship_damagecomponent's: left to its owner)
+    if (skip && attacker >= 32 && attacker < 120 && mine(tie_r16(obj_base(attacker) + 0x30)) && attacker == g_net->lastHitBolt &&
+        target == g_net->lastHitTarget) {
+        // (a hit just sent to the craft's owner: shown here meanwhile; one not sent is not shown either.  A starship's
+        // or platform's part has its own sums, starship_damagecomponent's: left to its owner)
         const int genus = tie_r8(obj_base(target) + 3);
         if ((reg_edx & 0xFFFF) == 0xFFFF || (genus != 4 && genus != 5)) {
-            show_hit(target, attacker, (int)(reg_ecx & 0xFFFF));
+            show_hit(target, attacker, (int)(reg_ecx & 0xFFFF), g_net->hitSerial);
         }
+        g_net->lastHitBolt = g_net->lastHitTarget = -1;
     }
     if (!skip && attacker >= 32 && attacker < 120) {
         skip = !mine(tie_r16(obj_base(attacker) + 0x30));
@@ -2049,7 +3102,7 @@ bool tie_session_mission_wait() {
     }
     if (now - g_net->waitSaidAt >= 3000) {
         g_net->waitSaidAt = now;
-        notice("Waiting for " + pilot_name(0) + (intoFlight ? " to fly" : " to launch") + ": you fly the host's mission (Esc: fly yours alone)");
+        show("Waiting for " + pilot_name(0) + " to launch (Esc: fly alone)");
     }
     return true;
 }
@@ -2091,7 +3144,7 @@ bool tie_session_click(int button, bool pressed) {
         g_net->heldY = y;
     }
     wclog(1, "TIE: our launch click (scene %d at %d,%d) waits: the host is not flying", scene, x, y);
-    notice(pilot_name(0) + " has not launched yet: you take off together once " + pilot_name(0) + " is flying");
+    show("Waiting for " + pilot_name(0) + " to launch");
     return true;
 }
 
@@ -2734,7 +3787,7 @@ void tie_session_chat(const std::string &text) {
         }
     }
     wclog(1, "TIE: comms: a line to %d pilot%s", told, told == 1 ? "" : "s");
-    notice(g_net->callsign + ": " + text);
+    show(g_net->callsign + ": " + text);
 }
 
 bool tie_is_puppet(int obj) {

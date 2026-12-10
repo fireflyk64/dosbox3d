@@ -228,24 +228,56 @@ void host_hello(Peer *to) {
     to->conn.send(msg);
 }
 
+// The host's arguments for the game, as a guest takes them: DOOM's own options of a network game with their numbers
+// (what the page's mission menu and a host's command line give: -skill 4 -warp 1 3), nothing else.  They become our
+// DOOM.EXE's command line, and DOOM has options that read and write files of the host's naming (-file, -config, @).
+std::string game_args(const std::string &theirs) {
+    static const char *const kOptions[] = { "-skill", "-warp", "-episode", "-deathmatch", "-altdeath", "-nomonsters", "-respawn", "-fast",
+                                            "-timer", "-avg", "-turbo" };
+    std::string out, word;
+    bool option = false;
+    for (size_t i = 0; i <= theirs.size() && i < 256; i++) {
+        const char c = i < theirs.size() ? theirs[i] : ' ';
+        if (c != ' ') {
+            word += c;
+            continue;
+        }
+        if (word.empty()) continue;
+        bool ok = false;
+        if (word[0] == '-') {
+            for (size_t k = 0; k < sizeof(kOptions) / sizeof(kOptions[0]) && !ok; k++) ok = word == kOptions[k];
+            option = ok;
+        } else {
+            ok = option && word.size() <= 3 && word.find_first_not_of("0123456789") == std::string::npos;
+        }
+        if (ok && out.size() + word.size() + 1 <= 100) out += (out.empty() ? "" : " ") + word;
+        else if (!ok) wclog(1, "DOOM: the host's argument \"%s\" is not one of a network game's: left out", wc_shown_text(word, 40).c_str());
+        word.clear();
+    }
+    return out;
+}
+
+enum { kDoomNoteMost = 200 };
+
 void handle(Peer *p, NetworkMessage &msg) {
     const double now = PIC_FullIndex();
     if (msg.has_doom_hello()) {
         const DoomHello &h = msg.doom_hello();
+        const std::string theirName = wc_shown_text(h.callsign(), kWcCallsignMost);
         if (g_net->host) {
             if (!p->hello) {
                 if (p->seat <= 0) p->seat = free_seat();
                 if (p->seat <= 0 || p->seat >= 32) {
-                    wclog(1, "DOOM: %s came in with no seat left: turned away", h.callsign().c_str());
+                    wclog(1, "DOOM: %s came in with no seat left: turned away", theirName.c_str());
                     p->conn.close();
                     return;
                 }
                 p->hello = true;
-                wclog(1, "DOOM: %s is in the room (seat %d)", h.callsign().c_str(), p->seat);
+                wclog(1, "DOOM: %s is in the room (seat %d)", theirName.c_str(), p->seat);
             }
             const bool was = p->ready;
-            p->callsign = h.callsign();
-            p->game = h.game();
+            p->callsign = theirName;
+            p->game = wc_shown_text(h.game(), kDoomNoteMost);
             p->ready = h.ready();
             p->heardAt = now;
             if (p->ready != was) {
@@ -258,13 +290,13 @@ void handle(Peer *p, NetworkMessage &msg) {
             }
         } else {
             p->hello = true;
-            p->callsign = h.callsign();
+            p->callsign = theirName;
             p->heardAt = now;
-            if (h.has_player()) g_net->self = (int)h.player();
+            if (h.has_player() && h.player() < 32) g_net->self = (int)h.player();
             if (h.has_seats() && h.seats() >= 2) g_net->seats = std::min((int)kDoomMaxPlayers, (int)h.seats());
             g_hostPlaying = h.playing();
             g_hostReady = h.ready();
-            g_hostNote = h.note();
+            g_hostNote = wc_shown_text(h.note(), kDoomNoteMost);
         }
     } else if (msg.has_doom_start()) {
         if (g_net->host) return;
@@ -282,12 +314,12 @@ void handle(Peer *p, NetworkMessage &msg) {
         g_dgame.serial = st.serial();
         g_dgame.players = std::min((int)kDoomMaxPlayers, st.seat_size());
         g_dgame.self = self;
-        g_dgame.args = st.args();
+        g_dgame.args = game_args(st.args());
         g_dgame.ticdup = st.has_ticdup() ? std::max(1, std::min(5, (int)st.ticdup())) : 1;
         g_dgame.extratics = st.has_extratics() ? std::min(1, (int)st.extratics()) : 1;
         for (int i = 0; i < g_dgame.players; i++) {
             g_seatOf[i] = (int)st.seat(i);
-            g_dgame.names[i] = i < st.callsign_size() ? st.callsign(i) : std::string("Player");
+            g_dgame.names[i] = i < st.callsign_size() ? wc_shown_text(st.callsign(i), kWcCallsignMost) : std::string("Player");
             g_gone[i] = false;
         }
         g_in.clear();

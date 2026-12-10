@@ -58,9 +58,9 @@ async function openPage(who, script, callsign) {
     u.searchParams.set("env." + kv.slice(0, i), kv.slice(i + 1));
   }
   await page.goto(u.toString());
-  // (DEMO=1: the page's own "Free to play now" button, the site's copy, not a dropped file)
+  // (DEMO=1: picked in the Game menu, the site's copy, not a dropped file)
   // (GUEST_ZIP: the guest's own file, the shareware beside the host's registered game)
-  if (process.env.DEMO) await page.click("#demoTv");
+  if (process.env.DEMO) await page.selectOption("#program", "tv");
   else await page.setInputFiles("#gamefile", who === "guest" && process.env.GUEST_ZIP ? process.env.GUEST_ZIP : zip);
   // (ready for the dropped files: the page's built-in game is ready before them on a page that has one)
   await page.waitForFunction(() => document.getElementById("sourceStatus").dataset.state === "error"
@@ -106,8 +106,10 @@ const all = (p, re) => p.logs.filter((l) => re.test(l));
 check(all(host, /Terminal Velocity's settings: .*VOX\.INI: 640 x 480/).length > 0, "host: the settings written (640 x 480)");
 check(all(host, /Terminal Velocity: the program's code at/).length > 0, "host: the hooks found the program");
 check(all(guest, /Terminal Velocity: the program's code at/).length > 0, "guest: the hooks found the program");
-check(all(host, /Terminal Velocity: GUEST(PILOT)? joined|joined as pilot 2/).length > 0, "host: the guest joined the game's room");
-check(all(guest, /Flying .* with /).length > 0, "guest: flew the host's level");
+// (open rooms, docs/terminalvelocity.md section 9: everybody linked to everybody; the second in a level takes the
+// other's)
+check(all(host, /Terminal Velocity: GUEST(PILOT)? joined|joined as pilot 2|is in the room as pilot 2/).length > 0, "host: the guest joined the game's room");
+check(all(guest, /(Flying|Joining) .* with /).length + all(host, /(Flying|Joining) .* with /).length > 0, "one level flown together (the other's taken)");
 check(all(guest, /the model icebrd\.bin loaded/).length > 0 || hostCraft !== "icebrd.bin", "guest: the host's craft (the IceRider) loaded");
 check(all(host, /the model snowftr\.bin loaded/).length > 0 || guestCraft !== "snowftr.bin", "host: the guest's craft (the SnowScout) loaded");
 const lastSeat = (p) => { const l = all(p, /seat \d .*hits sent/); return l.length ? l[l.length - 1] : ""; };

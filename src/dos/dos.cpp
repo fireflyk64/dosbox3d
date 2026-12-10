@@ -29,6 +29,8 @@
 #include "setup.h"
 #include "support.h"
 #include "serialport.h"
+#include "../cpu/wcnet_priv_native.h"
+#include "../cpu/wcnet_priv.h"
 
 DOS_Block dos;
 DOS_InfoBlock dos_infoblock;
@@ -256,6 +258,7 @@ static Bitu DOS_21Handler(void) {
 		break;
 	case 0x0c:		/* Flush Buffer and read STDIN call */
 		{
+			wc::priv_dos_keyboard_poll();	// (Privateer's bases wait round it: idled there, wcnet_priv_native.cpp)
 			/* flush buffer if STDIN is CON */
 			Bit8u handle=RealHandle(STDIN);
 			if (handle!=0xFF && Files[handle] && Files[handle]->IsName("CON")) {
@@ -609,6 +612,12 @@ static Bitu DOS_21Handler(void) {
 		break;
 	case 0x3c:		/* CREATE Create of truncate file */
 		MEM_StrCopy(SegPhys(ds)+reg_dx,name1,DOSNAMEBUF);
+		if (wc::priv_crew_launch_waits(name1)) {
+			// (Privateer's crew: a gunner's launch held at the pad till its pilot flies, wcnet_priv_crew.cpp -- the
+			// callback made again, every register as it was: the 4 bytes of the callback instruction before IP)
+			reg_ip-=4;
+			break;
+		}
 		if (DOS_CreateFile(name1,reg_cx,&reg_ax)) {
 			CALLBACK_SCF(false);
 		} else {

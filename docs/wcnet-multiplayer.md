@@ -472,10 +472,24 @@ trip gave 12 frames a second with the host's emulator at 85% of real time
   `Frame.ack`, the number of the last server frame the client had applied;
   only when a client is more than `kWindow` (6) frames behind does the
   server wait for it (`ClientLagJob`), so a client that has stopped still
-  stops the game instead of being left behind -- however long: a client
+  stops the game instead of being left behind -- for a good while: a client
   in flight that is in a scene of its own (a comm answer, a mission's
   cutscene) comes back, and a host that ran ahead would part the games (a
-  time limit was considered and refused on 2026-10-14).  What the server
+  time limit was considered and refused on 2026-10-14).  Each side sends a
+  `Presence` every 3 s whatever its game is doing (2026-12-05), saying
+  whether its game stands still in the flight (paused, a menu, a scene of
+  its own: its loop's top has not run for 2 s), and the host relays a
+  guest's to the others with its callsign.  A client that keeps its link
+  alive so is waited for as long as it does, and the host's picture says
+  "CALLSIGN paused" across its middle while its game stands still (a guest
+  waiting for the host says the same of whoever it is); one that has sent
+  nothing for 30 s has gone with its link up (its page closed, its machine
+  asleep) and is let go (`gone_quiet`).  The user: "it should be able to
+  pause indefinitely since these games are usually 2 or 3 players tops ...
+  As long as they didn't exit the page"; "If they did exit the page
+  probably 30 seconds is already a lot".  A client of an older build, which
+  sends no `Presence`, is let go after five minutes with nothing from it
+  (from 2026-12-04, the second review of wc1-re#56).  What the server
   waits for is a client *in the flight loop*: a client whose loop has
   returned (a landing, a death, the debriefing, the barracks, the DOS
   prompt) says so at once on the reliable channel (`Frame.flying` =
@@ -488,7 +502,10 @@ trip gave 12 frames a second with the host's emulator at 85% of real time
   game landed and went on to the debriefing while the host waited.
 * **A wingman whose host is lost in flight flies on alone** (2026-10-15).
   A wingman's game that loses the server in the middle of a mission (the
-  link failed, the host's game went away) closes the session (`drop`) and
+  link failed, the host's game went away, or the host has sent nothing in
+  flight or at the launch with its link still up: 30 s from a host that
+  sends `Presence`, five minutes with no frame from an older one,
+  `host_gone_quiet`) closes the session (`drop`) and
   flies the rest of the mission by itself: its own copy of the game has the
   other ships and their AI.  No connection is sought until that flight is
   over (`g_aloneThisFlight` in wcnet_hooks.cpp, cleared when the flight
@@ -900,6 +917,7 @@ shell command still starts/stops the server or connects.  Useful environment:
 | `WCNET_LOG=0..3` | log verbosity (1 default; 2 per event; 3 full protocol) |
 | `MIS=<n> SERIES=<n>` | jump straight into a campaign mission (series 1.., mission 0.. within it; setting either variable is enough, so `MIS=0 SERIES=1` forces the first mission) |
 | `WCCALLSIGN`, `WCLASTNAME` | override the pilot identity |
+| `WCPASSWORD` | the game's password, for a room or a TCP game (none by default): each link's first message (`Auth` in `src/wc.proto`), sent as it is; a side with one takes nothing from a link until the other side's has come, the same, and a link with another, or with none, is told and closed ("wrong password" in both logs). The page sets it from the box beside **Private** |
 | `WCHOSTPILOT=0..7` | on a client: which of the eight named pilots the host's ship appears as (default: 3, Iceman; never the mission's wingman, who is the client's own player) |
 | `WCHOSTCALLSIGN` | on a client: the host's callsign, the name his ship goes by in the targeting computer (the page sets it from the room's roster; without it the host's first typed line brings it) |
 | `WCHELMETNAME=1` | on a client: leave the stand-in pilot's name on the helmet of the comm picture while the host's line is shown |
@@ -1163,8 +1181,9 @@ top-level README for the workflow).  What differs:
   game's steps, half a step more before step 1; built in, the game's own
   dead zone (`joy_init`'s 1: `seg019:0390`, a reading of one step is none),
   a fifth of the rest, and the first turn step 2 of 9.  Now the slider
-  starts at 5% (and goes to 0; a 15% saved by an earlier version, the old
-  default, is dropped), a stick past it is step 1 at least in the
+  starts at 4% (and goes to 0; a 15% or 5% saved by an earlier version, an
+  old default, is dropped; the user, 2026-11-23: "I think 5% is too much
+  dead air"), a stick past it is step 1 at least in the
   mouse-style mode (`stepped`), and a built-in pad's game has no dead zone
   of its own (`joyDead` zeroed while the stick is the page's, given back
   with none) and gets the stick in whole steps, an equal share of the
@@ -1369,8 +1388,118 @@ top-level README for the workflow).  What differs:
   `?game=` picks the page's game when no room's link names one ("rv", "tv",
   "raptor"/"rap", "tf": the CD's when this browser has it, else the 1994
   demo; the user: "if they pass in a game=tv or game=tf or game=raptor or
-  game=rv flag it defaults to those games").  scripts/web-together.sh
-  checks it all with a local lobby server (TOGETHER OK).
+  game=rv flag it defaults to those games").
+  **One Game menu, three room buttons (2026-11-17)** replaced the row of
+  free games' buttons and "Join room" (the user: "it now gets really
+  confusing to figure out which game you've selected. Sometimes I click tie
+  fighter demo but somehow I'm still pinned to wing commander when I join the
+  room"; three things had decided the game: a button that did nothing in a
+  room, a code left in the box whose prefix switched the game back at "Join
+  room", and "Join open game" taking any game's room).  The Game menu
+  (`renderPrograms`) lists every game the page plays: those this browser
+  holds, the free ones (fetched when picked: installing is no step of its
+  own), and greyed the ones that need the pilot's files; `#gameList` names
+  them all beside it (a click picks; the user: "people may not realize the
+  set of games avail").  The pick is the pilot's and nothing but a room
+  joined changes it.  A visit with no link's game starts with Wing Commander
+  where this browser has it (then Wing Commander II), else RetroVega (the
+  user, 2026-11-19: "Make the normal dosbox entry point default to wing
+  commander if installed or retro Vega if not.  Only tf should default to tie
+  fighter"; the last pick, `wc:game`, had been the next visit's).  `?tf=1`, `?tv=1`, `?rv=1`, `?wc1=1`, ... are `?game=`'s short
+  forms (`askedGame`).  **Host <game>** makes the room of the game picked:
+  the code box empty, a code of the game's prefix and four digits is made
+  (the user: "when the user really doesn't bother to type a room code it
+  should generate the room code based on the game"); a code typed is the
+  room's name and never switches the host's game.  **Join** (and Enter in
+  the box) joins the room of the code typed and makes none; the code's prefix
+  is a hint (the game got first, as for a link), the host's hello decides,
+  and a free game the host plays is fetched (`followHost`).  **Join open
+  game** asks the lobby and takes a room of the game picked first, else one
+  of any game this browser has or can fetch (the user: "the join prefers the
+  game they want but if none is available they join any room where they have
+  the install files available (eg tie demo) or they have it actually
+  installed"); it says so in the room's chat, and the menu shows the room's
+  game.  That is the top button's; the room panel's "Join open <series>"
+  keeps to the picked game's series (`seriesOf`: Wing Commander and II with
+  their mission disks, TIE Fighter and its demo, every other game its own;
+  the user: "can join TFD or TF, can join WC1 or WC2 but not willy nilly").
+  **On a phone** (2026-11-19, the user: "there's a lot to scroll through.
+  Can there be a "Fly Solo" button that starts a 1 player room and joins it
+  and then scrolls down to the game part ... a flashing button for next steps
+  ... eg host tie fighter scrolls down to the room which has the glowing fly
+  game. and click that and it scrolls down to the controls ... was hard for me
+  to find it otherwise"): the page is one long column there (`phoneLike`: no
+  pointer but a finger; `html.phone`).  The top has "Fly Solo" beside "Join
+  open game" until there is a room (`#topSolo`: Fly Alone's code, a room of
+  one made and the game started).  The next button to press pulses, two flat
+  colours in turn (`.next-step`: Fly Solo with no room, then the room's Fly
+  and the top's), and nothing pulses once the game runs (the emulator's
+  time).  A room joined scrolls to its Fly button (`scrollToFly`; the chat's
+  box is not given the focus there: it would raise the keyboard); the game
+  started scrolls its picture to the window's top, the touch controls under
+  it, again as the page grows (`scrollToGame`).  `node
+  scripts/web-phone-steps.mjs PAGE_URL ZIP` (a Pixel 7, the TIE demo
+  dropped): Fly Solo shown and pulsing at the top; Host pressed, the page at
+  the room's pulsing Fly; Fly pressed, the game running with its picture 7 px
+  from the window's top and nothing pulsing; and Fly Solo pressed, a room of
+  one and the same: PHONE STEPS OK.
+  **The game's sound begins in the pilot's touch** (2026-11-19, the user:
+  "I'm no longer hearing sound happening on my mobile...  I can hear sound on
+  youtube").  A browser starts a page's sound only from a touch or a key.
+  The emulator makes its sound some seconds after Fly, and then asks for it
+  from a timer (SDL's way where the browser has `navigator.userActivation`):
+  Chrome takes that, an iPhone's Safari does not, and in flight the page keeps
+  the picture's touches from the emulator.  Now the page makes the sound's
+  context in the touch that starts the game (`unlockAudio`: Fly, Fly Solo,
+  the top's button, a touch of the picture), hands it to the emulator
+  (`SDL2.audioContext` in the module's settings) and starts it again at any
+  touch or key that finds it stopped.  An iPhone's ringer switch also
+  silences a page's sound though not a video's: where the browser has
+  `navigator.audioSession` (iOS 17) the page says "playback" while Voice is
+  off.  Checked in the phone test with the browser's own rule for sound
+  (no flag): the context running and its blocks asked for.  No iPhone was at
+  hand: that part is by the browsers' documented rules, not measured.
+  **A room's connection to the lobby server is kept, and made again**
+  (2026-11-19, the user: "I just hosted a game on my browser--I waited like
+  20 minutes and tried to join on another browser... but it said the game
+  was not available. Is there some kind of hidden timeout in the system? I
+  had a stable connection the whole time").  Two, one after the other.  A
+  room's connection says nothing while nobody comes or goes, and the public
+  server's web proxy closes a connection silent for 300 s; the page said
+  "Lost the lobby server" in the room's chat and did nothing more.  The
+  server then ends a room 5 minutes after its last connection went
+  (`room-empty-ttl`).  Measured on the live site with a private room left
+  idle: the host's page lost the server at 302 s, and at 852 s a second
+  browser was told "Room TFD-4970 is not open".
+  * The page now says a line to the server every 25 s from any room that is
+    not a room of one (`roomBeat` in web/wc.js: `{"type":"ping"}` on the
+    room's socket, as the lobby chat's page has from the start, web/hall.js).
+    The server knows no such line and answers so; `onLobbyEvent` leaves that
+    answer out of the chat.  The beat is a worker's clock: a hidden tab's own
+    timers are slowed to one a minute.  No change to lobbylink or the server.
+  * A connection lost all the same (the network gone a while, a computer
+    asleep, the server restarted) is made again while no game runs with it
+    (`resumeRoom`): the same seat by the tab's token, the room made anew by
+    its host if the server has ended it, offered in the lobby again if Host
+    had offered it, tried again every 20 s.  With a game running the
+    players' links stay up as before and nobody new can join: the emulator
+    holds that connection.
+  * `node scripts/web-room-keep.mjs PAGE_URL LOBBY_PORT LOBBY_BIN ZIP` (a
+    lobby server of the script's own, stopped and started): a host waiting
+    60 s says its lines and none shows in the chat; the server stopped, the
+    page says it is making the connection again; the server back 8 s later,
+    its rooms gone, the page is in its room again within 20 s; a second
+    browser joins it by its code, two pilots on both rosters, the first
+    still the host: ROOM KEEP OK.
+  Host offers its room in the lobby as Advertise does, Fly Alone kept
+  (`hostRoom`, `hostOffered`) unless Private is ticked or Players is 1 (the
+  user: "the non-private one advertises in the lobby unless players was
+  bumped down to 1"; "there's already a private checkbox ... It should
+  advertise unless they check that private box").  `?advertise=off` is the page tests' (rooms said by
+  hand).  A code the page put in the box leaves it with its room.  The site's
+  /wc, /wc2, /tf, /tfd, /tv, /raptor, /privateer redirect to the page with
+  that game asked for (scripts/site-shortcuts.sh).  scripts/web-pick.sh
+  checks it with a local lobby server (PICK OK).
   **The callsign** has a strip of its own at the page's top, above the game
   files and the lobby (the user, 2026-11-15: "promote the callsign part above
   everything ... then we can perhaps save a line in the room"): Callsign,

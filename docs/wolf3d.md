@@ -90,9 +90,11 @@ The work is on the branch `doom`, with DOOM's: not merged, not deployed until th
 
 * **The registry** (web/gamefiles.js, `wolf`): detected by WOLF3D.EXE; 25,000 cycles; a click captures the mouse.
 * **The shareware archive**, Apogee's 1wolf14.zip as released: INSTALL.EXE and W3D1_BBS._1, which is a zip of the
-  game's files behind 335 bytes of the installer's own (read by `expandSplitZips` as it is). In web/demos byte for
-  byte (765,063 bytes, sha256 309eaa5d...): its VENDOR.DOC allows free unchanged distribution, any description to
-  name Apogee. A "Wolfenstein 3-D" button in "Free to play now".
+  game's files behind 335 bytes of the installer's own (read by `expandSplitZips` as it is). 765,063 bytes, sha256
+  309eaa5d...: its VENDOR.DOC allows free unchanged distribution, any description to name Apogee.
+* **Optional** (docs/optional-games.md): the page offers Wolfenstein 3-D only on a site whose `web/site.js` names
+  it; the archive is not in the repository: `scripts/fetch-shareware.sh wolf` puts it into web/demos, and the game is
+  then under "Free: fetched when picked" in the Game menu.
 * **The full game**: GOG's installer (setup_wolfenstein_3d_1.4_(58806).exe) dropped as it is: WOLF3D.EXE and the
   .WL6 files are in it (the rest is GOG's own launcher).
 * **The mission menu**: four skills, sixty floors (the full game's; the shareware plays the same floor of episode

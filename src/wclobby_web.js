@@ -41,7 +41,7 @@ addToLibrary({
     hub(h) { return WCLOBBY.hubs[h]; },
 
     newPeer() {
-      return { occupied: false, link: WCLOBBY.LINK_DOWN, gen: 0, attached: false, inbox: [], beInbox: [] };
+      return { occupied: false, link: WCLOBBY.LINK_DOWN, gen: 0, attached: false, inbox: [], inboxBytes: 0, beInbox: [] };
     },
     live(p) {
       return p.occupied && (p.link === WCLOBBY.LINK_UP || p.link === WCLOBBY.LINK_FLAKY);
@@ -57,6 +57,7 @@ addToLibrary({
       p.gen = (p.gen + 1) >>> 0;
       p.attached = false;
       p.inbox.length = 0;
+      p.inboxBytes = 0;
       p.beInbox.length = 0;
     },
 
@@ -130,6 +131,19 @@ addToLibrary({
       // Data can only flow over an open channel; if we have not heard
       // "connected" yet, this is as good as that.
       WCLOBBY.linkUp(hub, from);
+      // What a peer has sent that the game has not read: so many messages
+      // and bytes at most while the game holds its link, and fewer of a peer
+      // whose link nobody has taken (another guest's, which no guest reads).
+      // A peer that sends more has its link dropped: reliable messages
+      // cannot lose one.  (wclobby/src/lib.rs: INBOX_MOST and the rest.)
+      var most = p.attached ? 65536 : 4096, mostBytes = p.attached ? (64 << 20) : (16 << 20);
+      if (p.inbox.length >= most || p.inboxBytes + data.length > mostBytes) {
+        WCLOBBY.log(1, 'player ' + from + ' sent more than is kept unread: its link dropped');
+        WCLOBBY.newGeneration(p);
+        WCLOBBY.notify(hub);
+        return;
+      }
+      p.inboxBytes += data.length;
       p.inbox.push(data);
       WCLOBBY.notify(hub);
     },
@@ -140,6 +154,41 @@ addToLibrary({
       WCLOBBY.linkUp(hub, from);
       if (p.beInbox.length >= 64) p.beInbox.shift();
       p.beInbox.push(data);
+    },
+    // The page's room connection, if it is another of the same room now (the page joined the room again: web/wc.js
+    // resumeRoom): taken; every link of the old one is gone (a new generation each: the game's streams close, and its
+    // session makes them again as the new connection's links come up).  A connection ended that the page has not
+    // replaced in 15 s ends the room for us.
+    follow(hub) {
+      if (hub.closed) { clearInterval(hub.watch); return; }
+      var live = typeof Module['lobbyGame'] === 'function' ? Module['lobbyGame']() : Module['lobbyGame'];
+      if (live && live !== hub.game && live.code === hub.code && !live.closedFlag) {
+        if (hub.unsub) hub.unsub();
+        hub.game = live;
+        hub.selfId = live.selfId;
+        hub.signaling = true;
+        hub.endedAt = 0;
+        for (var i = 0; i < hub.peers.length; i++) {
+          WCLOBBY.linkGone(hub, i, 'the room joined again');
+          hub.peers[i].link = WCLOBBY.LINK_DOWN;
+          hub.peers[i].occupied = false;
+        }
+        live.players.forEach((p) => { if (p.occupied && hub.peers[p.id]) hub.peers[p.id].occupied = true; });
+        hub.unsub = live.onEvent((ev) => WCLOBBY.handleEvent(hub, ev));
+        // (a link of the new connection already up -- its "connected" told before we listened -- is up for us too; the
+        // page calls lobbyFollowNow as it takes the connection, so this is only the backstop)
+        try {
+          if (live.peers && typeof live.peers.forEach === 'function') live.peers.forEach((link, id) => {
+            if (link && link.pc && link.pc.connectionState === 'connected' && hub.peers[id] && hub.peers[id].occupied) WCLOBBY.linkUp(hub, id);
+          });
+        } catch (e) { /* (the client's insides: only a backstop) */ }
+        WCLOBBY.log(0, 'room ' + hub.code + ' joined again as player ' + live.selfId + ': every link made anew');
+        WCLOBBY.notify(hub);
+      } else if (hub.endedAt && Date.now() - hub.endedAt > 15000) {
+        WCLOBBY.log(0, 'the page did not join room ' + hub.code + ' again: it is over for us');
+        hub.endedAt = 0;
+        WCLOBBY.closeAll(hub);
+      }
     },
     closeAll(hub) {
       hub.closed = true;
@@ -191,10 +240,20 @@ addToLibrary({
           WCLOBBY.log(1, 'player ' + ev.playerId + ': path ' + ev.local + '/' + ev.remote);
           break;
         case 'lobby-error':
+          // (the server's answer to the page's keepalive line, web/wc.js roomBeat: a server from before it knows no
+          // "ping" and says so every 25 s; no error of ours, and not said)
+          if (ev.code === 'invalid-message' && /ping/.test(ev.message || '')) break;
           WCLOBBY.log(0, 'lobby error ' + ev.code + ': ' + ev.message);
           break;
         case 'signaling-closed':
-          if (ev.code === 'replaced' || ev.code === 'session-superseded' || ev.code === 'room-expired') {
+          if (hub.adopted && typeof Module['lobbyRejoins'] === 'function' && Module['lobbyRejoins']() && ev.code !== 'connection-lost') {
+            // (a page that manages rooms joins the room again itself -- web/wc.js resumeRoom, after a sleep or a lost
+            // connection; its own new connection supersedes this one -- and `follow` takes the new one; if none comes,
+            // the room is over for us)
+            WCLOBBY.log(1, 'lobby connection ended (' + ev.code + '); waiting for the page to join the room again');
+            hub.signaling = false;
+            hub.endedAt = Date.now();
+          } else if (ev.code === 'replaced' || ev.code === 'session-superseded' || ev.code === 'room-expired') {
             WCLOBBY.log(0, 'lobby session over (' + ev.code + ': ' + ev.message + ')');
             WCLOBBY.closeAll(hub);
           } else {
@@ -273,7 +332,12 @@ addToLibrary({
         // A link the page already brought up is live for us as well.
         if (p.connected && p.id !== game.selfId && hub.peers[p.id] && how === 'adopted') hub.peers[p.id].link = WCLOBBY.LINK_UP;
       });
-      game.onEvent((ev) => WCLOBBY.handleEvent(hub, ev));
+      hub.unsub = game.onEvent((ev) => WCLOBBY.handleEvent(hub, ev));
+      if (how === 'adopted') {
+        hub.watch = setInterval(() => WCLOBBY.follow(hub), 500);
+        // (the page calls this the moment it has a new connection, before any of its events: none missed)
+        Module['lobbyFollowNow'] = () => { for (var k in WCLOBBY.hubs) if (WCLOBBY.hubs[k].adopted) WCLOBBY.follow(WCLOBBY.hubs[k]); };
+      }
       var h = WCLOBBY.nextHandle++;
       WCLOBBY.hubs[h] = hub;
       WCLOBBY.log(1, how + ' room ' + code + ' as player ' + game.selfId + ' of ' + game.maxPlayers);
@@ -428,6 +492,7 @@ addToLibrary({
     if (p.beInbox.length) {
       var bytes = p.beInbox.shift();
       var ptr = _malloc(bytes.length || 1);
+      if (!ptr) return 0;  // no memory for it: a best-effort message is lost, and nothing is written at address 0
       HEAPU8.set(bytes, ptr);
       HEAPU32[out >> 2] = ptr;
       HEAPU32[(out + 4) >> 2] = bytes.length;
@@ -448,7 +513,9 @@ addToLibrary({
       if (p.gen !== (gen >>> 0)) return -1;
       if (p.inbox.length) {
         var bytes = p.inbox.shift();
+        p.inboxBytes -= bytes.length;
         var ptr = _malloc(bytes.length || 1);
+        if (!ptr) return -1;  // no memory for it: the link is lost, and nothing is written at address 0
         HEAPU8.set(bytes, ptr);
         HEAPU32[out >> 2] = ptr;
         HEAPU32[(out + 4) >> 2] = bytes.length;
