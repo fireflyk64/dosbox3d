@@ -179,7 +179,10 @@ function noticeWaiting(line) {
   if (/^wcnet: (wrong password|no password from)/.test(line)) {
     // (src/cpu/wcnet_transport.cpp take_auth: a game of the room's has another password than ours, or one and ours none)
     setTimeout(() => {
-      const text = "A game in this room has another password than this one's: the pilots must tick Private and type the same password (or none) before flying. Reload the page to fly again.";
+      // (a host's game closes the link of a guest with another password, or none, and flies on with the others: nothing
+      // of this page's to change; a guest's is the one turned away)
+      const text = isHost() ? "A guest's game came with another password than this one's, or none: its link was closed."
+        : "A game in this room has another password than this one's: the pilots must tick Private and type the same password (or none) before flying. Reload the page to fly again.";
       chatLine(text, "sys"); status(text);
     }, 0);
     return;
@@ -1380,8 +1383,41 @@ const privateOn = () => $("private").checked;  // (the room is kept out of "Join
 // no password of course--it's only if users choose"): the box beside Private, there only while Private is ticked, and
 // the game's WCPASSWORD at its launch (src/wc.proto: Auth -- each game takes nothing from a link whose other side gave
 // another password, or none).  The pages say only that the room has one (hello's `pw`), never which.
-const roomPassword = () => (privateOn() ? $("roomPassword").value.trim().slice(0, 32) : "");
+// (64 characters, as the native games' WCPASSWORD: the SDL2 port of WC1 (wc1-re-mp) takes as many)
+const roomPassword = () => (privateOn() ? $("roomPassword").value.trim().slice(0, 64) : "");
 const showPassword = () => { $("roomPassword").hidden = !privateOn(); };
+// The password is settled in the room, before anyone flies (the user, 2026-12-10: "the password check should happen asap
+// rather than when I'm committed to flying"; "mismatching password rejection should happen before joining and then a well
+// behaved client should leave the room voluntarily"; "blank password should let anyone join"): a hello says whether the
+// pilot's game has one (`pw`), never which.  A guest whose game has one says it to the host (seat 0) alone, and only to a
+// host whose hello says it has one ({t: "pw", p}, as the game's own link would at flight).  A host with one answers a guest
+// with another, or none, {t: "password", ok: false}: that guest leaves the room and is told why.  A host with none turns
+// nobody away, and its guests' games fly without theirs (start: WCPASSWORD), so whatever they typed lets them in.  The
+// SDL2 port's lobby (wc1-re-mp net/lobby.c) does the same.  With no password nothing more is said than before.
+// (on the console as a room is joined and as the game starts, the user, 2026-12-10: "You have set password of length X"
+// or "You have no password set"; the SDL2 port's says the same)
+const passwordLine = (pw) => (pw ? `You have set password of length ${[...pw].length}` : "You have no password set");
+function refusePassword(seat) {
+  sendLobby({ t: "password", ok: false }, seat);
+  chatLine(`${esc(lobby.names.get(seat) || `Player ${seat + 1}`)} has another password, or none: turned away`, "sys");
+}
+function passwordRefused() {
+  if (lobby.pwRefused) return;
+  lobby.pwRefused = true;
+  const host = lobby.names.get(0) || "The host";
+  const why = roomPassword() ? `${host}'s game has another password: type the same one beside Private, then join again`
+                             : `${host}'s game has a password: tick Private, type it beside it, then join again`;
+  // (a game already running cannot leave without a reload: its links are refused at flight, and the pilot told here)
+  if (running) { chatLine(esc(why), "sys"); return; }
+  const code = lobby.game ? lobby.game.code : "";
+  leaveRoom();
+  if (code && !$("room").value) $("room").value = code;
+  $("private").checked = true;
+  showPassword();
+  topNote(`Left room ${code}: wrong password`, why);
+  status(why);
+  $("roomPassword").focus();
+}
 const myName = () => $("callsign").value.trim() || given.name;
 const isHost = () => lobby.game && lobby.game.selfId === 0;
 // A room of one (Players 1): the page's own, with no lobby server and no
@@ -1900,6 +1936,13 @@ function onLobbyEvent(ev) {
           showPassword();
           chatLine(`${esc(lobby.names.get(ev.from) || m.name || "A pilot")}'s game has a password: type the same one in the box beside Private before flying.`, "sys");
         }
+        // (the room's password: refusePassword)
+        if (ev.from === 0 && !isHost()) {
+          lobby.hostPw = m.pw === true;
+          if (m.pw === true && roomPassword()) sendLobby({ t: "pw", p: roomPassword() }, 0);
+        } else if (isHost() && roomPassword() && m.pw !== true) {
+          refusePassword(ev.from);
+        }
         if (ev.from === 0 && !isHost() && typeof m.capHull === "boolean" && m.capHull !== lobby.capHull) {
           lobby.capHull = m.capHull;
           if (lobbyCapHull()) chatLine(`${esc(m.name)} set ${capHullLabel(lobby.capHull)}`, "sys");
@@ -1914,6 +1957,10 @@ function onLobbyEvent(ev) {
         // (the name the seat gave when it came in, not one a line brings: a line could speak as another pilot; and a
         // line's length is a line's)
         chatLine(`<span class="name">${esc(lobby.names.get(ev.from) || String(m.name || "").slice(0, 32))}:</span> ${esc(String(m.text || "").slice(0, 400))}`);
+      } else if (m.t === "pw" && isHost() && roomPassword()) {
+        if (String(m.p ?? "").trim().slice(0, 64) !== roomPassword()) refusePassword(ev.from);
+      } else if (m.t === "password" && ev.from === 0 && !isHost() && m.ok === false) {
+        passwordRefused();
       } else if (m.t === "start" && ev.from === 0 && !running) {
         if (typeof m.game === "string" && m.game) lobby.games.set(0, m.game);
         lobby.mission = parseMission(m.mission);
@@ -2210,6 +2257,7 @@ async function joinRoom({ create = true, game = null } = {}) {
     if (solo) chatLine(`You are ${esc(myName())}, alone in room ${esc(code)}: Fly starts the game as it is, with its own wingman.`, "sys");
     else chatLine(`You are ${esc(myName())}, player ${esc(game.selfId + 1)} of ${esc(game.maxPlayers)} in room ${esc(code)}${game.selfId === 0 ? " (host)" : ""}. "Copy link" to play with friends.`, "sys");
     log(solo ? `lobby: room ${code} for one (no lobby server)` : `lobby: joined room ${code} as player ${game.selfId} of ${game.maxPlayers}`);
+    if (!solo) log(passwordLine(roomPassword()));
     renderRoster(); updateActions();
     if (PHONE) scrollToFly();           // (and no focus in the chat's box: it would raise the phone's keyboard)
     else $("chatInput").focus();
@@ -2435,6 +2483,7 @@ function leaveRoom() {
   if (lobby.unsubscribe) lobby.unsubscribe();
   if (lobby.game) { try { lobby.game.close(); } catch (e) { /* gone */ } }
   lobby.game = null; lobby.unsubscribe = null; lobby.adopted = false; lobby.backlog = []; lobby.hostPrivate = false; lobby.roomPrivate = null; lobby.pwAsked = false;
+  lobby.hostPw = undefined; lobby.pwRefused = false;
   if (lobby.seatsBefore) { $("seats").value = lobby.seatsBefore; lobby.seatsBefore = null; }
   lobby.names.clear(); lobby.links.clear(); lobby.flying.clear(); lobby.games.clear(); lobby.builds.clear();
   // (While the game runs, the button stays: the way out of it.)
@@ -3114,7 +3163,9 @@ async function start(fromGesture) {
     if (QUICK && gameInfo() && gameInfo().quickStart) {
       env.WCQUICK = "1"; env.WCCALLSIGN = cfg.callsign || myName();
     }
-    if (together && roomPassword()) env.WCPASSWORD = roomPassword();
+    // (a guest of a host whose game has no password flies without its own: refusePassword)
+    if (together && roomPassword() && (isHost() || lobby.hostPw !== false)) env.WCPASSWORD = roomPassword();
+    if (together) log(passwordLine(env.WCPASSWORD || "") + (roomPassword() && !env.WCPASSWORD ? " (the host has none: the game flies without yours)" : ""));
     // (a split screen's two games share this page's one thread: each at Low detail (the user, 2026-12-09: "a lower
     // number of cycles and low shadows and no particles (still large view distance)"), and without the chat's hint
     // and key ("Don't need 0 to talk thing for split screen"))
