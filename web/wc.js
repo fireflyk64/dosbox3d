@@ -20,6 +20,7 @@ import { loadSo3 } from "./so3.js";
 import { readZip, extractInstaller, looksLikeInstaller, identifyGame, installFiles, expandSplitZips, expandInnerZips, expandCdImages, ISO_LAYOUTS,
          saveGame, loadGames, forgetGame, totalSize, gameById, gameByTag, programsIn, knownBuild, legacyOf, legacyAdvice, GAMES } from "./gamefiles.js";
 import { DEFAULT_GAME, LOBBY, TITLE } from "./site.js";
+import * as SITE from "./site.js";
 import { newRoomCode, normalizeCode, roomTag, GAME_TAGS, MAX_CHARS, CALLSIGNS, pickCallsign, givesWay, sameName } from "./chatfilter.js";
 import { initHall, OTHER_SERVER, serverDown } from "./hall.js";
 import { createSetProvider, readTarGz } from "./rvsets.js";
@@ -49,7 +50,9 @@ const QUICK = document.body.dataset.quick || "";
 // using similar techniques as terminal velocity ... 2 640x400 windows side by side ... one to use mouse and the other
 // keyboard"): the frames are /dosbox/ pages with ?splitgame= naming the game (WC1's or WC2's, a Secret Missions or a
 // Special Operations too), offline only (a room has two seats: the two pilots take them).
-const splitWcGame = (id) => { const g = gameById(id || ""); return !!g && g.multiplayer && ["wc1", "wc2"].includes(g.partOf || g.id); };
+// (and Privateer's, its crew's programs and its open rooms': the user, 2026-12-10, "Can we do that too")
+const splitWcGame = (id) => { const g = gameById(id || ""); return !!g && g.multiplayer && ["wc1", "wc2", "priv"].includes(g.partOf || g.id); };
+const splitKind = (id) => { const g = gameById(id || ""); return g && (g.partOf || g.id) === "priv" ? "priv" : "wc"; };
 const SPLIT_GAME = QUICK === "tv" ? "tv" : !QUICK && splitWcGame(query.get("splitgame")) ? query.get("splitgame") : "";
 const SPLIT_PILOT = SPLIT_GAME ? Number(query.get("splitpilot")) || 0 : 0;
 const SPLIT_WC = SPLIT_PILOT > 0 && SPLIT_GAME !== "tv";
@@ -64,6 +67,18 @@ const SPLIT_CURSOR = SPLIT_PILOT === 2 && SPLIT_P2 === "mouse" && !SPLIT_WC;
 // a crowded fight wants ~35,000 for 60 frames a second, ordinary flight under half that)
 const SPLIT_CYCLES = 30000;
 const SPLIT_TAG = SPLIT_PILOT ? "#" + SPLIT_PILOT : "";
+// (a split screen's frame and its parent talk by messages only -- the keys, the room, the game's files, the saved games
+// -- since the right pilot's frame may be of another site (SPLIT_SITE): the browser runs a frame of another site in a
+// process of its own, on a core of its own, where two frames of one site share one thread (measured 2026-12-10: a
+// busy loop in each of two frames of one site ran at 157,000 turns a millisecond, with one of them of another site at
+// 263,000 and 407,000; Privateer split in one tab flew at 36% of real time, alone at 100%).  The parent's origin is
+// in the frame's address: the frame takes messages from it alone.)
+const SPLIT_PARENT = (() => { try { return SPLIT_PILOT ? new URL(query.get("splitparent") || location.origin).origin : ""; } catch (e) { return location.origin; } })();
+const SPLIT_REMOTE = SPLIT_PILOT > 0 && SPLIT_PARENT !== location.origin;
+const toParent = (m) => { try { window.parent.postMessage(m, SPLIT_PARENT); } catch (e) { /* the parent gone */ } };
+// (the site the right pilot's frame comes from: the same page there, the same build -- web/site.js's SPLIT_SITE, or a
+// test's ?splitsite=; none: this page)
+const SPLIT_SITE = (() => { const v = query.get("splitsite") || SITE.SPLIT_SITE || ""; try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? u.href : ""; } catch (e) { return ""; } })();
 // (Wing Commander's Split screen button: only with ?split in the address, never on a phone or a tablet -- one screen,
 // no keyboard -- and not in a split screen's own frames)
 const WC_SPLIT_OFFERED = !QUICK && !SPLIT_PILOT && query.has("split");
@@ -944,7 +959,11 @@ function storeSave(rel, data) {
   try {
     let bin = "";
     for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000));
-    localStorage.setItem(saveKey(rel), JSON.stringify({ when: Date.now(), b64: btoa(bin) }));
+    const value = JSON.stringify({ when: Date.now(), b64: btoa(bin) });
+    localStorage.setItem(saveKey(rel), value);
+    // (a split screen's frame of another site: its saves kept by the parent too, in this site's storage -- the frame's
+    // own is apart from it, the browser's for this pair of sites alone)
+    if (SPLIT_REMOTE) toParent({ t: "split-save", key: saveKey(rel), value });
     return true;
   } catch (e) {
     log("save games: this browser would not store the copy: " + (e && e.message ? e.message : e));
@@ -2782,6 +2801,7 @@ $("privFace").addEventListener("change", () => { try { localStorage.setItem(PRIV
 const PRIV_HIRES_KEY = "wc:privHires", PRIV_HIRES_COCKPIT_KEY = "wc:privHiresCockpit";
 // (ticked unless this browser unticked it: the user, 2026-11-22, "we can tick it for now by default")
 try { $("privHires").checked = localStorage.getItem(PRIV_HIRES_KEY) !== "0"; } catch (e) { $("privHires").checked = true; }
+if (SPLIT_WC) $("privHires").checked = true;     // (a split screen's game: 640 x 400, as Wing Commander's)
 try { $("privHiresCockpit").checked = localStorage.getItem(PRIV_HIRES_COCKPIT_KEY) !== "0"; } catch (e) { $("privHiresCockpit").checked = true; }
 // ?privclassic=1: Privateer exactly as it was before that work (the user, 2026-11-22: "is there a way on the website to
 // run privateer without high res code loaded at all in case it causes an issue?"): the boxes greyed out, WCPRIVCLASSIC
@@ -3965,7 +3985,7 @@ const WC_SPLIT_LEFT = { KeyW: "up", KeyS: "down", KeyA: "left", KeyD: "right", K
                         KeyF: "enter", Tab: "tab", KeyR: "equals", KeyV: "minus", KeyG: "g", KeyX: "w", KeyT: "t", KeyZ: "l",
                         KeyC: "c", KeyB: "n", Backquote: "a" };
 const WC_SPLIT_RIGHT = { KeyI: "equals", KeyK: "minus", KeyJ: "comma", KeyL: "period", KeyH: "tab", KeyU: "t", KeyO: "l",
-                         Semicolon: "c", Enter: "enter", ShiftRight: "tab", ArrowUp: "equals", ArrowDown: "minus",
+                         Semicolon: "c", Enter: "enter", ShiftRight: "tab", ArrowUp: "equals", ArrowDown: "minus", Comma: "comma", Period: "period",
                          ArrowLeft: "comma", ArrowRight: "period", Digit6: "1", Digit7: "2", Digit8: "3", Digit9: "4", Digit0: "5",
                          NumpadAdd: "equals", NumpadSubtract: "minus", Numpad0: "tab", NumpadEnter: "enter", NumpadDecimal: "l",
                          NumpadDivide: "t", NumpadMultiply: "c", Numpad1: "1", Numpad2: "2", Numpad3: "3", Numpad4: "4",
@@ -3973,6 +3993,19 @@ const WC_SPLIT_RIGHT = { KeyI: "equals", KeyK: "minus", KeyJ: "comma", KeyL: "pe
 // (to both: Esc skips a scene and leaves a menu, P pauses -- the room's games stand still together -- and Y and N
 // answer whichever game asks)
 const WC_SPLIT_BOTH = { KeyY: "y", KeyN: "n", Escape: "esc", KeyP: "p" };
+// Privateer's (the user, 2026-12-10, "Can we do that too": its crew -- the left pilot flies, the right mans the turret
+// -- and its open rooms): Wing Commander's keys, and the jump (J) and the nav map for the right pilot too (each flies
+// a ship of its own in an open room); its roll is the keypad's 7 and 9 (splitGameKey); no Y or N to both
+// (Esc too is each pilot's own -- it leaves a base's screen, and the two careers are apart in an open room -- the
+// right pilot's on Backspace)
+const PRIV_SPLIT_LEFT = { ...WC_SPLIT_LEFT, KeyY: "j", Escape: "esc" };
+const PRIV_SPLIT_RIGHT = { ...WC_SPLIT_RIGHT, KeyN: "j", KeyM: "n", Slash: "a", Backspace: "esc" };
+const PRIV_SPLIT_BOTH = { KeyP: "p" };
+// (a key not in the tables goes to the left game only from the keyboard's left half: its F keys, its digits 1-5 -- the
+// comms' answers -- and its own Shift, Ctrl and Caps Lock; with an Alt held the key goes as it is to that Alt's game,
+// the left Alt's the left game, the right Alt's the right game: Alt+O, Privateer's options, and the like)
+const SPLIT_LEFT_REST = /^(F\d+|Digit[1-5]|ShiftLeft|ControlLeft|CapsLock)$/;
+const splitGameKey = (kind, name) => (kind === "priv" ? { comma: "kp7", period: "kp9" }[name] || name : name);
 const SPACE_KEY = "wcTvSplitSpace";      // (who Space fires for: "left" the default, or "right"; kept in this browser)
 const spaceFor = () => { try { return localStorage.getItem(SPACE_KEY) === "right" ? "right" : "left"; } catch (e) { return "left"; } };
 // (KeyboardEvent.code -> the emulator's key name, gamepad.js's KEY)
@@ -3991,9 +4024,14 @@ function splitKeyName(code) {
            NumpadDecimal: "kpperiod" }[code] || null;
 }
 let splitView = null;           // { el, a, b, local, space, held: Map(code -> [{ frame, name }]), count: Map(frame:name -> n) }
+// (a message to one of the split view's frames, to its own origin)
+function splitPost(frame, m, transfer) {
+  const v = splitView;
+  try { frame.contentWindow.postMessage(m, frame === v.b ? v.originB : location.origin, transfer || []); } catch (e) { /* not there yet */ }
+}
 function splitSend(frame, name, down) {
   let ok = false;
-  try { const M = frame.contentWindow.DOSBox; if (M && M._wc_web_key && KEY[name]) { M._wc_web_key(KEY[name], down ? 1 : 0); ok = true; } } catch (e) { /* not there yet */ }
+  if (KEY[name]) { splitPost(frame, { t: "split-key", k: KEY[name], down: down ? 1 : 0 }); ok = true; }
   if (query.get("splitkeylog")) log(`split screen: ${name} ${down ? "down" : "up"} to the ${frame === splitView.a ? "left" : "right"} game${ok ? "" : " (not there)"}`);
 }
 // A key of the keyboard, the parent's or a frame's (the frames hand theirs up): to one game.
@@ -4002,6 +4040,7 @@ function splitKey(code, down, repeat) {
   if (!v || repeat) return;
   const held = v.held, slot = (f, n) => (f === v.a ? "a:" : "b:") + n;
   if (!down) {
+    if (code === "AltLeft" || code === "AltRight") v.alt = null;
     const h = held.get(code);
     if (!h) return;
     held.delete(code);
@@ -4012,10 +4051,17 @@ function splitKey(code, down, repeat) {
     return;
   }
   if (held.has(code)) return;
-  if (v.kind === "wc") {
-    const name = WC_SPLIT_BOTH[code] ? null : WC_SPLIT_RIGHT[code] ? WC_SPLIT_RIGHT[code] : WC_SPLIT_LEFT[code] || splitKeyName(code);
-    const sends = WC_SPLIT_BOTH[code] ? [{ frame: v.a, name: WC_SPLIT_BOTH[code] }, { frame: v.b, name: WC_SPLIT_BOTH[code] }]
-      : !name ? [] : [{ frame: WC_SPLIT_RIGHT[code] ? v.b : v.a, name }];
+  if (v.kind === "wc" || v.kind === "priv") {
+    const [L, R, B] = v.kind === "priv" ? [PRIV_SPLIT_LEFT, PRIV_SPLIT_RIGHT, PRIV_SPLIT_BOTH] : [WC_SPLIT_LEFT, WC_SPLIT_RIGHT, WC_SPLIT_BOTH];
+    let sends;
+    if (code === "AltLeft" || code === "AltRight") {
+      v.alt = code === "AltLeft" ? v.a : v.b;
+      sends = [{ frame: v.alt, name: "leftalt" }];
+    } else if (v.alt && splitKeyName(code)) sends = [{ frame: v.alt, name: splitKeyName(code) }];
+    else if (B[code]) sends = [{ frame: v.a, name: B[code] }, { frame: v.b, name: B[code] }];
+    else if (R[code]) sends = [{ frame: v.b, name: splitGameKey(v.kind, R[code]) }];
+    else if (L[code]) sends = [{ frame: v.a, name: splitGameKey(v.kind, L[code]) }];
+    else sends = SPLIT_LEFT_REST.test(code) && splitKeyName(code) ? [{ frame: v.a, name: splitKeyName(code) }] : [];
     if (!sends.length) return;
     held.set(code, sends);
     for (const x of sends) {
@@ -4025,7 +4071,7 @@ function splitKey(code, down, repeat) {
     }
     return;
   }
-  if (code === "KeyR") { try { v.b.contentWindow.DOSBox?._wc_web_tv_next_weapon?.(); } catch (e) { /* not there yet */ } return; }
+  if (code === "KeyR") { splitPost(v.b, { t: "split-tvweapon" }); return; }
   const press = (frame, name) => {
     const k = slot(frame, name), n = (v.count.get(k) || 0) + 1;
     v.count.set(k, n);
@@ -4047,7 +4093,6 @@ function splitReleaseAll() {
   if (!v) return;
   for (const code of [...v.held.keys()]) splitKey(code, false, false);
 }
-window.tvSplitKey = splitKey;   // (the frames' keys, handed up: same origin)
 function openSplitView(local) {
   if (splitView || running || lobby.game) return;
   unlockAudio(true);
@@ -4068,14 +4113,26 @@ function openSplitView(local) {
 // (what the two games' pages are told: a test's server, its own lobby, its key scripts passed on; their room's kind)
 function splitBase(local) {
   const base = new URLSearchParams();
-  for (const [k, val] of query) if (k.startsWith("env.") || ["server", "hall", "advertise"].includes(k)) base.set(k, val);
+  for (const [k, val] of query) if (k.startsWith("env.") || /^p[12]\.env\./.test(k) || ["server", "hall", "advertise"].includes(k)) base.set(k, val);
   base.set("splitnet", local ? "local" : "online");
   if (local) base.set("lobby", "off");
   return base;
 }
+const SPLIT_REMOTE_WAIT_MS = 20000;
 // The split view: the bar of keys and two frames of this page, each a pilot's game (src(n): its address).
 function splitFrames({ local, kind, base, space, leftMouse, rightMouse, names, bar }) {
-  const src = (n) => { const q = new URLSearchParams(base); q.set("splitpilot", String(n)); q.set("callsign", names[n - 1]); return location.pathname + "?" + q; };
+  // (the right pilot's game from SPLIT_SITE: Wing Commander's and Privateer's, whose page there is /dosbox/'s -- not yet
+  // Terminal Velocity's one-game page)
+  const remote = !!SPLIT_SITE && kind !== "tv";
+  // (p1.env.X / p2.env.X: one game's own setting, a test's key script)
+  const src = (n) => {
+    const q = new URLSearchParams();
+    for (const [k, val] of base) { const m = /^p([12])\.(env\..*)$/.exec(k); if (!m) q.set(k, val); else if (Number(m[1]) === n) q.set(m[2], val); }
+    q.set("splitpilot", String(n)); q.set("callsign", names[n - 1]); q.set("splitparent", location.origin);
+    // (the other site's frame page loads this page from here, web/splitframe/index.html)
+    if (n === 2 && remote) q.set("splitfrom", new URL(".", location.href).href);
+    return (n === 2 && remote ? SPLIT_SITE.replace(/[?#].*$/, "") : location.pathname) + "?" + q;
+  };
   const el = document.createElement("div");
   el.id = "splitView";
   el.innerHTML = `<div id="splitBar">${bar}<span id="splitState">${local ? "offline: the two of you" : "online: others can join"}</span>` +
@@ -4089,7 +4146,20 @@ function splitFrames({ local, kind, base, space, leftMouse, rightMouse, names, b
   // menus and the barracks; the right one takes it when its pilot flies by it)
   if (!leftMouse) a.style.pointerEvents = "none";
   if (!rightMouse) b.style.pointerEvents = "none";
-  splitView = { el, a, b, local, kind, space, held: new Map(), count: new Map(), ready: new Set() };
+  splitView = { el, a, b, local, kind, space, held: new Map(), count: new Map(), ready: new Set(),
+                originB: remote ? new URL(SPLIT_SITE).origin : location.origin };
+  if (remote) log(`split screen: the right pilot's game from ${splitView.originB} (a process of its own)`);
+  // (the other site out of reach -- a computer offline, that site down: the right pilot's game from this page's own site
+  // after SPLIT_REMOTE_WAIT_MS, both games then on one thread)
+  if (remote) setTimeout(() => {
+    const v = splitView;
+    if (!v || v.ready.has(2)) return;
+    log(`split screen: nothing from ${v.originB} in ${SPLIT_REMOTE_WAIT_MS / 1000} s: the right pilot's game from this site instead`);
+    v.originB = location.origin;
+    const q = new URL(b.src).searchParams;
+    q.delete("splitfrom");
+    b.src = location.pathname + "?" + q;
+  }, SPLIT_REMOTE_WAIT_MS);
   a.src = src(1);
   b.src = src(2);
   el.querySelector("#splitFull").addEventListener("click", () => { (el.requestFullscreen || el.webkitRequestFullscreen).call(el); el.focus(); });
@@ -4097,15 +4167,54 @@ function splitFrames({ local, kind, base, space, leftMouse, rightMouse, names, b
   el.tabIndex = -1;
   el.focus();
 }
+// (the right pilot's frame of another site asks for the game: the parent's loaded copy, its files as they are, and this
+// browser's saved games -- the frame's storage has none of them)
+const SPLIT_SAVES_MAX = 8 << 20;
+function splitSendGame(v) {
+  const s = source;
+  if (!s || !s.files || !s.files.length || s.files.some((f) => !(f.data instanceof Uint8Array))) {
+    $("splitState") && ($("splitState").textContent = "this game's files cannot be handed to the right pilot's frame");
+    return;
+  }
+  const saves = [];
+  let size = 0;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(SAVE_PREFIX)) continue;
+      const val = localStorage.getItem(k) || "";
+      if (size + val.length > SPLIT_SAVES_MAX) break;
+      size += val.length;
+      saves.push([k, val]);
+    }
+  } catch (e) { /* none */ }
+  const bytes = s.files.reduce((n, f) => n + f.data.length, 0);
+  log(`split screen: ${s.game.title}'s ${s.files.length} files (${mb(bytes)}) and ${saves.length} saved games to the right pilot's frame`);
+  splitPost(v.b, { t: "split-game", game: { id: s.game.id }, root: s.root || "", label: s.label || "", files: s.files.map((f) => ({ path: f.path, data: f.data })), saves });
+}
+// (a saved game the right pilot's frame of another site made: this site's storage keeps it too, the newer of two)
+function splitTakeSave(key, value) {
+  if (typeof key !== "string" || !key.startsWith(SAVE_PREFIX) || typeof value !== "string" || value.length > SPLIT_SAVES_MAX) return;
+  try {
+    const theirs = JSON.parse(value), mine = JSON.parse(localStorage.getItem(key) || "null");
+    if (!theirs || typeof theirs.b64 !== "string") return;
+    if (mine && (mine.when || 0) > (theirs.when || 0)) return;
+    localStorage.setItem(key, value);
+    log(`split screen: the right pilot's saved game ${key.slice(key.lastIndexOf(":") + 1)} kept in this browser`);
+  } catch (e) { /* not kept */ }
+}
 // Wing Commander's split screen (/dosbox?split, a computer's: the Split screen button beside Fly Alone): the game
 // picked, the mission of the room this page hosts alone (its other settings too), else the first; offline, the two
 // frames' own room.  The left pilot on the keyboard's left half, the right on the mouse and the right half
 // (WC_SPLIT_LEFT, WC_SPLIT_RIGHT); each game at 640 x 400, the right one silent.
 const WC_SPLIT_KEYS_LEFT = "W A S D steer, Q E roll, Space guns, F missile, Tab burner, R V speed, G X next gun / missile, T target, Z lock, C comms (1-5), B nav, ` autopilot";
 const WC_SPLIT_KEYS_RIGHT = "mouse steers, left button guns, right missile, wheel next gun / missile, middle target; I K speed, J L roll, H burner, U target, O lock, ; comms (6-0), Enter missile";
+const PRIV_SPLIT_KEYS_LEFT = "W A S D steer, Q E roll, Space guns, F missile, Tab burner, R V speed, G X next gun / weapon, T target, Z lock, C comms (1-5), B nav, ` autopilot, Y jump, Esc, left Alt+key";
+const PRIV_SPLIT_KEYS_RIGHT = "mouse (Alt+O: mouse flying) steers or aims the turret, left button guns, right missile, wheel next gun / weapon, middle target; I K speed, J L roll, H burner, U target, O lock, ; comms (6-0), M nav, / autopilot, N jump, Backspace Esc, right Alt+key";
 function openWcSplitView() {
   if (splitView || running || !source || !splitWcGame(source.game.id)) return;
-  const keep = lobby.game && aloneInRoom() ? { mission: lobby.mission, rocks: lobby.rocks, wingBumps: lobby.wingBumps, latency: lobby.latency, fps: lobby.fps, capHull: lobby.capHull } : null;
+  const kind = splitKind(source.game.id);
+  const keep = lobby.game && aloneInRoom() && kind === "wc" ? { mission: lobby.mission, rocks: lobby.rocks, wingBumps: lobby.wingBumps, latency: lobby.latency, fps: lobby.fps, capHull: lobby.capHull } : null;
   if (lobby.game) leaveRoom();
   unlockAudio(true);
   const name = myName().slice(0, 11) || "Pilot";
@@ -4121,11 +4230,13 @@ function openWcSplitView() {
     if (keep.capHull) base.set("caphull", "1");
   }
   for (const k of ["cycles", "mission", "fps"]) if (query.get(k) && !base.has(k)) base.set(k, query.get(k));
-  splitFrames({ local: true, kind: "wc", base, leftMouse: true, rightMouse: true,
+  const [kl, kr] = kind === "priv" ? [PRIV_SPLIT_KEYS_LEFT, PRIV_SPLIT_KEYS_RIGHT] : [WC_SPLIT_KEYS_LEFT, WC_SPLIT_KEYS_RIGHT];
+  splitFrames({ local: true, kind, base, leftMouse: true, rightMouse: true,
     names: [name, `${name.slice(0, 9)} 2`],
-    bar: `<span><b>${esc(name)}</b>: ${esc(WC_SPLIT_KEYS_LEFT)}</span><span><b>${esc(name.slice(0, 9))} 2</b>: ${esc(WC_SPLIT_KEYS_RIGHT)}</span>` +
-      `<span>Both: Esc, P pause, Y N</span>` });
-  log(`split screen: ${source.game.title}, ${keep && keep.mission ? missionLabel(keep.mission) : "the first mission"}, offline (the two frames' own room)`);
+    bar: `<span><b>${esc(name)}</b>: ${esc(kl)}</span><span><b>${esc(name.slice(0, 9))} 2</b>: ${esc(kr)}</span>` +
+      `<span>Both: ${kind === "priv" ? "P pause" : "Esc, P pause, Y N"}</span>` });
+  log(`split screen: ${source.game.title}, ${kind === "priv" ? (gameInfo() && gameInfo().crew ? "the left pilot flies, the right mans the turret" : "an open room of two")
+    : keep && keep.mission ? missionLabel(keep.mission) : "the first mission"}, offline (the two frames' own room)`);
 }
 if (!SPLIT_PILOT) {
   for (const type of ["keydown", "keyup"]) window.addEventListener(type, (e) => {
@@ -4138,19 +4249,22 @@ if (!SPLIT_PILOT) {
   document.addEventListener("visibilitychange", () => { if (document.hidden) splitReleaseAll(); });
   window.addEventListener("message", (e) => {
     const v = splitView, m = e.data || {};
-    if (!v || (e.source !== v.a.contentWindow && e.source !== v.b.contentWindow)) return;
+    if (!v || !((e.source === v.a.contentWindow && e.origin === location.origin) || (e.source === v.b.contentWindow && e.origin === v.originB))) return;
+    if (m.t === "split-keyev") { splitKey(String(m.code || ""), !!m.down, !!m.repeat); return; }
+    if (m.t === "split-need-game" && e.source === v.b.contentWindow) { splitSendGame(v); return; }
+    if (m.t === "split-save" && e.source === v.b.contentWindow) { splitTakeSave(m.key, m.value); return; }
     if (m.t === "split-ready") {
       v.ready.add(m.pilot);
       // (offline: the two games' channel, one end each, once both are there)
       if (v.local && v.ready.size === 2 && !v.channel) {
         v.channel = new MessageChannel();
-        v.a.contentWindow.postMessage({ t: "split-port" }, location.origin, [v.channel.port1]);
-        v.b.contentWindow.postMessage({ t: "split-port" }, location.origin, [v.channel.port2]);
+        splitPost(v.a, { t: "split-port" }, [v.channel.port1]);
+        splitPost(v.b, { t: "split-port" }, [v.channel.port2]);
         log("split screen: the two games' channel handed over");
       }
     } else if (m.t === "split-room" && m.code) {
       // (online: pilot 1's room, for pilot 2 to join)
-      v.b.contentWindow.postMessage({ t: "split-join", code: m.code }, location.origin);
+      splitPost(v.b, { t: "split-join", code: m.code });
       $("splitState") && ($("splitState").textContent = `online, room ${m.code}: others can join`);
     } else if (m.t === "split-said" && m.text) {
       $("splitState") && ($("splitState").textContent = m.text);
@@ -4207,7 +4321,7 @@ async function localGame(code) {
   log(`split screen: room ${code} of the two games, as player ${self} (no server)`);
   return g;
 }
-const splitSay = (text) => { try { window.parent.postMessage({ t: "split-said", text }, location.origin); } catch (e) { /* alone */ } };
+const splitSay = (text) => toParent({ t: "split-said", text });
 async function splitJoin(code) {
   if (lobby.game || running) return;
   $("room").value = code;
@@ -4217,7 +4331,7 @@ async function splitJoin(code) {
 async function splitPilotStart() {
   const cs = (query.get("callsign") || "").trim().slice(0, 11);
   if (cs) { $("qCallsign").value = cs; $("callsign").value = cs; }
-  window.parent.postMessage({ t: "split-ready", pilot: SPLIT_PILOT }, location.origin);
+  toParent({ t: "split-ready", pilot: SPLIT_PILOT });
   quick.busy = true; quick.want = true; quick.pressedAt = Date.now();
   try {
     if (!source || !runs(source, QUICK)) {
@@ -4236,7 +4350,7 @@ async function splitPilotStart() {
       $("room").value = "";
       $("seats").value = String(maxSeats()); seatsSet = true;
       await hostRoom();
-      if (lobby.game) window.parent.postMessage({ t: "split-room", code: lobby.game.code }, location.origin);
+      if (lobby.game) toParent({ t: "split-room", code: lobby.game.code });
       else splitSay(`no room could be had: ${$("status").textContent}`);
     }
     // (online, pilot 2: its room's code comes from the parent, split-join)
@@ -4248,16 +4362,37 @@ async function splitPilotStart() {
     quickRender();
   }
 }
+// (a frame of another site: the parent's game and saved games, come in a message -- splitSendGame)
+function splitGameCame(m) {
+  if (runs(source, SPLIT_GAME)) return;
+  const g = gameById(m.game && m.game.id);
+  if (!g) return;
+  let kept = 0;
+  for (const [k, val] of (Array.isArray(m.saves) ? m.saves : []).slice(0, 5000)) {
+    if (typeof k !== "string" || !k.startsWith(SAVE_PREFIX) || typeof val !== "string") continue;
+    try {
+      const mine = JSON.parse(localStorage.getItem(k) || "null"), theirs = JSON.parse(val);
+      if (!mine || (theirs.when || 0) > (mine.when || 0)) { localStorage.setItem(k, val); kept++; }
+    } catch (e) { /* not kept */ }
+  }
+  const files = (Array.isArray(m.files) ? m.files : []).filter((f) => f && typeof f.path === "string" && f.data instanceof Uint8Array);
+  log(`split screen: ${g.title}'s ${files.length} files from the parent page, ${kept} saved games`);
+  setSource({ label: `the parent page's copy${m.label ? ` (${String(m.label).slice(0, 80)})` : ""}`, game: { id: g.id, title: g.title, run: g.run, multiplayer: g.multiplayer },
+              root: String(m.root || ""), files }, SPLIT_GAME);
+}
 // A Wing Commander split screen's game: the game the parent picked, from this browser's saved copies (the frames share
 // its storage); the two frames' room, the left pilot its host; the host flies as soon as the right pilot is in, and the
 // right pilot's game follows it, as a guest's does.
 async function wcSplitStart() {
   const cs = (query.get("callsign") || "").trim().slice(0, 11);
   if (cs) $("callsign").value = cs;
-  window.parent.postMessage({ t: "split-ready", pilot: SPLIT_PILOT }, location.origin);
+  toParent({ t: "split-ready", pilot: SPLIT_PILOT });
   try {
     let tried = false;
-    for (const until = Date.now() + 60000; Date.now() < until && !runs(source, SPLIT_GAME);) {
+    // (a frame of another site has none of this site's saved copies: the parent's game comes in a message)
+    if (SPLIT_REMOTE) { toParent({ t: "split-need-game", game: SPLIT_GAME }); splitSay("the right pilot's game: its files coming over"); }
+    for (const until = Date.now() + (SPLIT_REMOTE ? 180000 : 60000); Date.now() < until && !runs(source, SPLIT_GAME);) {
+      if (SPLIT_REMOTE) { await new Promise((r) => setTimeout(r, 250)); continue; }
       const h = holderOf(SPLIT_GAME);
       if (h && !tried) { tried = true; switchTo(h, SPLIT_GAME); }
       await new Promise((r) => setTimeout(r, 250));
@@ -4324,14 +4459,18 @@ function splitWcMouse() {
 }
 if (SPLIT_PILOT) {
   window.addEventListener("message", (e) => {
-    if (e.source !== window.parent || !e.data) return;
-    if (e.data.t === "split-port" && e.ports && e.ports[0]) { splitPort = e.ports[0]; splitPortWaiters.splice(0).forEach((f) => f()); }
-    else if (e.data.t === "split-join" && e.data.code) void splitJoin(e.data.code);
+    if (e.source !== window.parent || e.origin !== SPLIT_PARENT || !e.data) return;
+    const m = e.data;
+    if (m.t === "split-key") { const M = running && window.DOSBox; if (M && M._wc_web_key) M._wc_web_key(Number(m.k) | 0, m.down ? 1 : 0); }
+    else if (m.t === "split-tvweapon") { const M = running && window.DOSBox; if (M && M._wc_web_tv_next_weapon) M._wc_web_tv_next_weapon(); }
+    else if (m.t === "split-port" && e.ports && e.ports[0]) { splitPort = e.ports[0]; splitPortWaiters.splice(0).forEach((f) => f()); }
+    else if (m.t === "split-join" && m.code) void splitJoin(m.code);
+    else if (m.t === "split-game" && SPLIT_REMOTE) splitGameCame(m);
   });
   // (the keyboard is the parent's to share out: a key pressed while this frame has the focus is handed up)
   for (const type of ["keydown", "keyup"]) window.addEventListener(type, (e) => {
     e.preventDefault(); e.stopImmediatePropagation();
-    try { window.parent.tvSplitKey(e.code, type === "keydown", e.repeat); } catch (err) { /* the parent gone */ }
+    toParent({ t: "split-keyev", code: e.code, down: type === "keydown", repeat: e.repeat });
   }, true);
   if (SPLIT_CURSOR) splitCursor();
   if (SPLIT_WC) splitWcMouse();

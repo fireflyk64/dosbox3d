@@ -23,6 +23,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*a, directory=root, **kw)
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
+        # (as GitHub Pages serves them: a page of another site may load the files -- the split screen's frame page,
+        # web/splitframe/, served here as 127.0.0.1 for a page served as localhost)
+        self.send_header("Access-Control-Allow-Origin", "*")
         super().end_headers()
 
 print(f"serving {root} on http://localhost:{port}/")

@@ -9,7 +9,7 @@
 // time.  Ends "WC SPLIT OK".
 //
 //   node web-wc-split.mjs PAGE_URL [seconds]       (PAGE_URL: the /dosbox/ page)
-//   env: PLAYWRIGHT_DIR, CHROME, GAME_FILE, MISSION, SHOT_DIR, THROTTLE (Chrome's CPU slowed: 2 = half speed),
+//   env: SPLITSITE, PLAYWRIGHT_DIR, CHROME, GAME_FILE, MISSION, SHOT_DIR, THROTTLE (Chrome's CPU slowed: 2 = half speed),
 //        DOOR (Wing Commander II: GAME_FILE its installer, MISSION=1/0 DOOR=0.48,0.55)
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -51,6 +51,9 @@ u.searchParams.set("mission", process.env.MISSION || "4/0");
 u.searchParams.set("env.WCNET_AUTOKEYS", "1");
 u.searchParams.set("env.WCNET_KEYSCRIPT", process.env.KEYSCRIPT || "600:!poke=00BA:00");
 u.searchParams.set("callsign", "CHEAT");
+// (SPLITSITE: the right pilot's frame from another site -- its own process -- e.g. http://127.0.0.1:PORT/dosbox/ for a page
+// served as localhost)
+if (process.env.SPLITSITE) u.searchParams.set("splitsite", process.env.SPLITSITE);
 await page.goto(u.toString());
 await page.setInputFiles("#gamefile", gameFile);
 const kept = await (async () => { const end = Date.now() + 300000; while (Date.now() < end) { if (logs.some((l) => /kept .* in this browser/.test(l))) return true; await sleep(500); } return false; })();

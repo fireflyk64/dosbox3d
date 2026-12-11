@@ -378,3 +378,54 @@ flies once the right pilot is in, the right follows as a guest), `splitWcMouse`,
 **Test:** `GAME_FILE=<GOG WC1 installer> node scripts/web-wc-split.mjs http://HOST/dosbox/ 30` (WC2: its installer,
 `MISSION=1/0 DOOR=0.48,0.55`): keys to the right game only, mouse mappings, 640 x 400, silence, frames per wall
 second; ends "WC SPLIT OK".
+
+### 9.1 Privateer, and the second game on a second core (2026-12-10)
+
+The user: "Does the same strategy also work for privateer both gun crew and hop in hop out mode?", then "Can we do that
+too", then (of a second site) "We could push it using the special other ssh pub key to wolf3d59.github.io and use it
+from there ... Might mean an extra copy of the gog version unless we could send it from ours", "Ideally we wouldn't need
+to keep it up to date somehow".
+
+**Privateer in the split screen:** the same button for Privateer (and Righteous Fire), its open room (each pilot a ship
+of their own) and its crewed programs (the left pilot flies, the right pilot's game is the gunner of turret 1). Keys as
+Wing Commander's, plus: roll on the keypad's 7 / 9 (`splitGameKey`), Y / N jump (left / right), M nav and / autopilot
+for the right pilot, Esc the left pilot's and Backspace the right's (each career apart: no Esc to both), and an Alt
+held sends the key as it is to its side's game (left Alt the left game, right Alt the right: Alt+O for the options,
+where the right pilot picks mouse flying). A key of the keyboard's right half that is in no table goes nowhere (it used
+to fall to the left game).
+
+**Why a second site:** Privateer wants 30,000 cycles; in one tab the two games got 36% of real time (left) while the
+left game alone had 100%. Measured with a busy loop in two frames: same site 157 + 158 (thousand turns/ms, one
+thread), two sandboxed frames 162 + 162 (Chrome groups them in one process), one frame of another site 263 + 407 (two
+processes). So the right pilot's frame comes from another site, `web/site.js` SPLIT_SITE =
+`https://wolf3d59.github.io/splitframe/` (`?splitsite=` for tests; `?splitsite=off` none).
+
+**Nothing to keep up to date there:** `web/splitframe/index.html` (deployed once at that address) fetches the page
+that frames it (`?splitfrom=`, which must be its parent's origin: `location.ancestorOrigins`, else the referrer), puts a
+`<base>` to that page's folder before anything in its head and that page's origin beside `'self'` in its Content
+Security Policy, and writes it: the page and its build are always the framing site's, today's. GitHub Pages serves every
+file with `access-control-allow-origin: *`. The page's build and site compare equal (build.js PAGE_SITE is the base's
+folder).
+
+**Everything between the page and the frames is a message** (`splitPost`, `toParent`, origins checked both ways):
+keys (`split-key` / `split-keyev`), the room's channel port, and, for the frame of another site, its game:
+`split-need-game` -> `splitSendGame` posts the parent's loaded copy (Privateer's 13 files, 158 MB, in about a second)
+and this browser's saved games (`wcsave:`, up to 8 MB) -> `splitGameCame`; a save made there comes back (`split-save`
+-> `splitTakeSave`, the newer kept). No second copy of the game anywhere. If the other site says nothing in 20 s
+(offline, down) the right frame is loaded from this site instead (both on one thread).
+
+**Measured (headless, this machine, the frame page served as 127.0.0.1 for a page as localhost):**
+
+| Run | Left | Right | Left alone |
+|---|---|---|---|
+| Privateer open room, one tab | 36% of real time | (options screen) | 100% |
+| Privateer open room, both firing, second site | 100% | 100% | 100% |
+| Privateer crew, gunner firing, second site | 100% (28.6 fps) | 100% | 100% |
+| WC1 Gimle 1, second site | 21.0 fps, fewest 20 | 21.1, fewest 20 | 21.0 |
+
+(a run while another session's ffmpeg held four of five cores read 54% / 83%: measure on a quiet machine.)
+
+**Tests:** scripts/web-priv-split.mjs (MODE=open|crew, SAVE=OXFORD01.SAV / GALAXY01.SAV, FIRE=1, SPLITSITE=...): PRIV
+SPLIT OK both; scripts/web-wc-split.mjs SPLITSITE=...: WC SPLIT OK (and with the site unreachable: the fallback);
+TV SPLIT OK (its keys by messages now; its right frame stays on its own site); SMOKE OK. web/serve.py now sends
+`access-control-allow-origin: *` as GitHub Pages does.

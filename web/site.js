@@ -28,3 +28,10 @@ export const LOBBY = "";
 // TITLE: the page's heading and its tab's title on this site ("DOOM"); with one, the lobby's greeting speaks of the
 // site's free games and not of Wing Commander.  Empty: Wing Commander, the page's own.
 export const TITLE = "";
+
+// SPLIT_SITE: where a split screen's second game comes from (Wing Commander's and Privateer's, /dosbox?split): the
+// address of web/splitframe/index.html served from ANOTHER site, which loads this page from here as it is (nothing there
+// to keep up to date).  A frame of another site runs in a process of its own, so the two games run on two cores; from
+// this site both would share one thread (Privateer split that way: 36% of real time).  Empty, or out of reach: both
+// games from this site.
+export const SPLIT_SITE = "https://wolf3d59.github.io/splitframe/";

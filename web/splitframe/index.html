@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Split screen</title>
+<link rel="icon" href="data:,">
+<style>html, body { margin: 0; background: #000; color: #888; font: 13px system-ui, sans-serif; }</style>
+</head>
+<body>
+<script>
+// A split screen's second game (web/wc.js splitFrames, SPLIT_SITE): the page that frames this one, loaded here as it is
+// -- its address in ?splitfrom=, its files from there -- so that this frame is of another site and the browser runs it in
+// a process of its own, on a core of its own (two frames of one site share one thread: two games in them each ran at
+// half speed or worse).  Nothing here changes when that page does: every visit takes the page and its build as they
+// are now.  It runs only inside the page it is given (the frame's parent of that same origin).
+(async () => {
+  const say = (t) => { document.body.textContent = t; };
+  const q = new URLSearchParams(location.search);
+  let from;
+  try { from = new URL(q.get("splitfrom") || ""); } catch (e) { say("Nothing to load."); return; }
+  const parent = location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[0]
+    : (() => { try { return new URL(document.referrer).origin; } catch (e) { return ""; } })();
+  if (window.top === window || !/^https?:$/.test(from.protocol) || from.origin !== parent) { say("This page is a part of another page."); return; }
+  let html;
+  try {
+    const r = await fetch(from.href, { cache: "no-cache" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    html = await r.text();
+  } catch (e) { say(`The game page could not be loaded: ${e.message}`); return; }
+  // (its own addresses -- scripts, the emulator, the data -- are its site's: a base before anything else in its head)
+  const base = `<base href="${from.href.replace(/"/g, "%22")}">`;
+  html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => h + base) : base + html;
+  // (its Content Security Policy's 'self' -- its own scripts only -- meant its own site: here that is the site it came
+  // from, named beside 'self', which is this one)
+  html = html.replace(/(<meta[^>]+http-equiv=["']?Content-Security-Policy["']?[^>]*content=")([^"]*)/i,
+    (m, head, policy) => head + policy.replace(/'self'/g, `'self' ${from.origin}`));
+  document.open();
+  document.write(html);
+  document.close();
+})();
+</script>
+</body>
+</html>
