@@ -897,6 +897,9 @@ struct RemoteClient {
     bool needsMissionStartState;
     bool inMission;              // takes part in the frame exchange
     bool leftThisMission;        // died/ejected/exited this mission
+    // Introduced while our mission was on: brought into it when its game asks for its briefing (send_briefing_state),
+    // or at its first frame if it flies already (on_async_tick), never at the Connect itself (take_introductions)
+    bool cameInMission = false;
     int skipPendingEvents;       // events already covered by the start state
     bool seatSpawnFailed = false;  // a ship made for its seat came to nothing this mission
     int startView = 0;           // a gunner: the view (turret) it starts in
@@ -928,6 +931,7 @@ struct RemoteClient {
         inMission = false;
         needsMissionStartState = false;
         requestedBriefingStart = false;
+        cameInMission = false;
     }
 };
 
@@ -1358,7 +1362,13 @@ public:
             // Requests and stale frames that arrived while we were not in
             // the frame loop.
             const NetworkMessage *next = c->conn.peek(CAT_GAME);
-            if (next && next->has_frame() && next->epoch() != epoch_ && !in_simulation) {
+            if (next && next->has_frame() && c->cameInMission && !c->inMission && !c->needsMissionStartState &&
+                within_briefed_mission) {
+                // (a guest whose game flies already, introduced at its first frame: it asks for no briefing)
+                c->cameInMission = false;
+                c->needsMissionStartState = true;
+                wclog(1, "player %d flies already: it joins the mission in progress", c->net);
+            } else if (next && next->has_frame() && next->epoch() != epoch_ && !in_simulation) {
                 c->conn.recv(CAT_GAME, msg);
                 wclog(2, "discarding frame from epoch %u (now %u)", msg.epoch(), epoch_);
             } else if (next && next->has_start_briefing_req()) {
@@ -1866,12 +1876,13 @@ private:
         if (was != flownWith_.end() && was->second != c->callsign) {
             flownWith_.erase(was);  // (somebody else in that seat now: they have not flown with us)
         }
-        if (within_briefed_mission && !is_rv()) {
-            // Joining a mission in progress: bring them in next frame.  (A RetroVega guest is introduced in its base,
-            // long before it may come: it asks at its briefing door, and send_briefing_state brings it in then; the
-            // mark here had the host wait for the frames of a guest still in the bar)
-            c->needsMissionStartState = true;
-        }
+        // Joining a mission in progress: brought in when its game asks for its briefing (send_briefing_state), or at
+        // its first frame if it flies already (on_async_tick), not now.  A guest introduces itself from its barracks
+        // (a saved game's pilot, RetroVega's base) and may stay there a while: a start state sent now went to a game
+        // that was not flying, its briefing wait threw it away, and then it waited in its flight for one that never
+        // came while our flight waited for its frames ("Waiting for X to launch...", for good: neuromancer/wc1-re#66
+        // in wc1-re's port, and the same here whenever the host went to the hangar before its guest was in the barracks)
+        c->cameInMission = within_briefed_mission;
     }
 
     // The lockstep (the user, 2026-11-03: "the first mission is freewheeling, but once a player has successfully
@@ -2055,6 +2066,7 @@ private:
         }
         c->requestedBriefingStart = false;
         c->needsMissionStartState = true;
+        c->cameInMission = false;
         return true;
     }
 
