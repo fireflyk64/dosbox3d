@@ -429,3 +429,28 @@ and this browser's saved games (`wcsave:`, up to 8 MB) -> `splitGameCame`; a sav
 SPLIT OK both; scripts/web-wc-split.mjs SPLITSITE=...: WC SPLIT OK (and with the site unreachable: the fallback);
 TV SPLIT OK (its keys by messages now; its right frame stays on its own site); SMOKE OK. web/serve.py now sends
 `access-control-allow-origin: *` as GitHub Pages does.
+
+### 9.2 Terminal Velocity on the second site too, and the setting per game (2026-12-10)
+
+The user: "Sure improve tv too then. Can we make it configurable so that we could load from this site instead for wc1
+and tv to make it self contained in case we need to get back to single domain."
+
+**Terminal Velocity:** /tv's split screen (online and offline) now has its right pilot's game from SPLIT_SITE as well.
+Its page has not loaded the game itself (its frames do), so on `split-need-game` the parent loads it first -- this
+browser's copy (the registered game) or the site's shareware -- and posts it (the shareware: 44 files, 9.8 MB). The
+frame of another site no longer fetches the shareware on its own at start (`initSources`: nothing while `SPLIT_REMOTE`).
+The frame page needed one change, so wolf3d59's copy was pushed again: a one-game page has a `<base>` of its own
+("../dosbox/"), which the injected base used to override (its scripts then came from /tv/ and failed); now that base is
+taken out and made whole against the page's address.
+
+**The setting (web/site.js):** `SPLIT_SITE_GAMES = ["wc1", "wc2", "priv", "tv"]`, the games whose right frame comes from
+SPLIT_SITE. A game left out has both frames from this site, as before; `SPLIT_SITE = ""` does that for every game. A
+link's `?splitsite=self` has every game from this site for that visit, `?splitsite=<address>` every game from there.
+Checked with site.js variants: TV left out -> localhost; left out but ?splitsite=<address> -> 127.0.0.1; listed ->
+127.0.0.1; listed but ?splitsite=self -> localhost; the game installed in the right frame each time.
+
+**Tests:** web-tv-split.mjs gains SPLITSITE (checks the right frame's origin and that its game was sent over; the mock
+pads of a frame of another site are its own): offline TV SPLIT OK, online with a third page TV SPLIT OK (both games ~69
+pictures a second); WC SPLIT OK again (fewest 20 fps each, 100% of real time). One offline run failed its pad check (the
+right ship turned 8 degrees, against a hill: the left arrow's run beside it had the right ship turning 84 on its own);
+the pad is read as often in either frame (125 reads a second), the rerun passed.

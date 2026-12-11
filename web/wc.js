@@ -76,9 +76,11 @@ const SPLIT_TAG = SPLIT_PILOT ? "#" + SPLIT_PILOT : "";
 const SPLIT_PARENT = (() => { try { return SPLIT_PILOT ? new URL(query.get("splitparent") || location.origin).origin : ""; } catch (e) { return location.origin; } })();
 const SPLIT_REMOTE = SPLIT_PILOT > 0 && SPLIT_PARENT !== location.origin;
 const toParent = (m) => { try { window.parent.postMessage(m, SPLIT_PARENT); } catch (e) { /* the parent gone */ } };
-// (the site the right pilot's frame comes from: the same page there, the same build -- web/site.js's SPLIT_SITE, or a
-// test's ?splitsite=; none: this page)
-const SPLIT_SITE = (() => { const v = query.get("splitsite") || SITE.SPLIT_SITE || ""; try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? u.href : ""; } catch (e) { return ""; } })();
+// (the site the right pilot's frame comes from: the same page there, the same build -- web/site.js's SPLIT_SITE for the
+// games of its SPLIT_SITE_GAMES, or a link's ?splitsite= for every game, "self" none; none: this page)
+const SPLIT_SITE_ASKED = query.get("splitsite") || "";
+const SPLIT_SITE = (() => { const v = SPLIT_SITE_ASKED === "self" ? "" : SPLIT_SITE_ASKED || SITE.SPLIT_SITE || ""; try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? u.href : ""; } catch (e) { return ""; } })();
+const splitSiteFor = (game) => !!SPLIT_SITE && (!!SPLIT_SITE_ASKED || (Array.isArray(SITE.SPLIT_SITE_GAMES) && SITE.SPLIT_SITE_GAMES.includes(game)));
 // (Wing Commander's Split screen button: only with ?split in the address, never on a phone or a tablet -- one screen,
 // no keyboard -- and not in a split screen's own frames)
 const WC_SPLIT_OFFERED = !QUICK && !SPLIT_PILOT && query.has("split");
@@ -853,6 +855,8 @@ async function initSources() {
   // it.  On the site the server's question can take a second or more, and a zip dropped as the page opened was
   // replaced by the page's own game)
   if (source || fetching.size) return;
+  // (a split screen's frame of another site: its game comes from the page it is in -- splitSendGame)
+  if (SPLIT_REMOTE) return;
   // (A link to a room for one game picks that game among the saved copies.)
   // (Nothing saved and no server copy: the game built into the page, so
   // that everybody can fly, and meet in the lobby, with nothing to bring.)
@@ -3929,6 +3933,12 @@ async function quickPlay() {
   hall.announce();
   quickRender();
   try {
+    // (a frame of another site has none of this site's copies: the parent's game comes in a message -- splitSendGame)
+    if (SPLIT_REMOTE && !runs(source, QUICK)) {
+      toParent({ t: "split-need-game", game: QUICK });
+      splitSay("the right pilot's game: its files coming over");
+      for (const until = Date.now() + 180000; Date.now() < until && !runs(source, QUICK);) await new Promise((r) => setTimeout(r, 250));
+    }
     if (!source || !runs(source, QUICK)) {
       const h = holderOf(QUICK);
       quickStep(h ? `the game: ${h}` : "the game: fetching the free one");
@@ -4104,7 +4114,7 @@ function openSplitView(local) {
   const keysLeft = `arrows, ${space === "left" ? "Space, " : ""}Enter or keypad 0 fire, Alt or Y burn, = - speed, Home PgUp roll, 1-7 weapons`;
   const keysRight = p2 === "mouse" ? "flies to the cursor: left button fires, right burns, wheel speed, middle next weapon"
     : `W A S D, Q E roll, ${space === "right" ? "Space or " : ""}left Ctrl fire, Tab burn, T G speed, R next weapon, or a 2nd controller`;
-  splitFrames({ local, kind: "tv", base, space, leftMouse: false, rightMouse: p2 === "mouse",
+  splitFrames({ local, kind: "tv", game: "tv", base, space, leftMouse: false, rightMouse: p2 === "mouse",
     names: [name.slice(0, 11), `${name.slice(0, 9)} 2`],
     bar: `<span><b>${esc(name)}</b>: ${esc(keysLeft)}</span><span><b>${esc(name.slice(0, 9))} 2</b>: ${esc(keysRight)}</span>` +
       `<span>Both: Esc, P pause, Y N</span>` });
@@ -4120,10 +4130,10 @@ function splitBase(local) {
 }
 const SPLIT_REMOTE_WAIT_MS = 20000;
 // The split view: the bar of keys and two frames of this page, each a pilot's game (src(n): its address).
-function splitFrames({ local, kind, base, space, leftMouse, rightMouse, names, bar }) {
-  // (the right pilot's game from SPLIT_SITE: Wing Commander's and Privateer's, whose page there is /dosbox/'s -- not yet
-  // Terminal Velocity's one-game page)
-  const remote = !!SPLIT_SITE && kind !== "tv";
+function splitFrames({ local, kind, game, base, space, leftMouse, rightMouse, names, bar }) {
+  // (the right pilot's game from SPLIT_SITE, for the games site.js names: its frame page loads this page, /dosbox/ or
+  // /tv/, from here)
+  const remote = splitSiteFor(game);
   // (p1.env.X / p2.env.X: one game's own setting, a test's key script)
   const src = (n) => {
     const q = new URLSearchParams();
@@ -4146,7 +4156,7 @@ function splitFrames({ local, kind, base, space, leftMouse, rightMouse, names, b
   // menus and the barracks; the right one takes it when its pilot flies by it)
   if (!leftMouse) a.style.pointerEvents = "none";
   if (!rightMouse) b.style.pointerEvents = "none";
-  splitView = { el, a, b, local, kind, space, held: new Map(), count: new Map(), ready: new Set(),
+  splitView = { el, a, b, local, kind, game, space, held: new Map(), count: new Map(), ready: new Set(),
                 originB: remote ? new URL(SPLIT_SITE).origin : location.origin };
   if (remote) log(`split screen: the right pilot's game from ${splitView.originB} (a process of its own)`);
   // (the other site out of reach -- a computer offline, that site down: the right pilot's game from this page's own site
@@ -4170,7 +4180,14 @@ function splitFrames({ local, kind, base, space, leftMouse, rightMouse, names, b
 // (the right pilot's frame of another site asks for the game: the parent's loaded copy, its files as they are, and this
 // browser's saved games -- the frame's storage has none of them)
 const SPLIT_SAVES_MAX = 8 << 20;
-function splitSendGame(v) {
+async function splitSendGame(v) {
+  // (Terminal Velocity's page has not loaded the game itself: its frames do; the parent then loads it for the frame of
+  // another site, this browser's copy or the site's shareware)
+  if (v.game && !runs(source, v.game)) {
+    const h = holderOf(v.game);
+    try { if (h) switchTo(h, v.game); else if (demoOf(v.game)) await getGame(demoOf(v.game)); } catch (e) { /* below */ }
+    for (const until = Date.now() + 60000; Date.now() < until && !runs(source, v.game);) await new Promise((r) => setTimeout(r, 250));
+  }
   const s = source;
   if (!s || !s.files || !s.files.length || s.files.some((f) => !(f.data instanceof Uint8Array))) {
     $("splitState") && ($("splitState").textContent = "this game's files cannot be handed to the right pilot's frame");
@@ -4231,7 +4248,7 @@ function openWcSplitView() {
   }
   for (const k of ["cycles", "mission", "fps"]) if (query.get(k) && !base.has(k)) base.set(k, query.get(k));
   const [kl, kr] = kind === "priv" ? [PRIV_SPLIT_KEYS_LEFT, PRIV_SPLIT_KEYS_RIGHT] : [WC_SPLIT_KEYS_LEFT, WC_SPLIT_KEYS_RIGHT];
-  splitFrames({ local: true, kind, base, leftMouse: true, rightMouse: true,
+  splitFrames({ local: true, kind, game: gameById(source.game.id).partOf || source.game.id, base, leftMouse: true, rightMouse: true,
     names: [name, `${name.slice(0, 9)} 2`],
     bar: `<span><b>${esc(name)}</b>: ${esc(kl)}</span><span><b>${esc(name.slice(0, 9))} 2</b>: ${esc(kr)}</span>` +
       `<span>Both: ${kind === "priv" ? "P pause" : "Esc, P pause, Y N"}</span>` });
@@ -4251,7 +4268,7 @@ if (!SPLIT_PILOT) {
     const v = splitView, m = e.data || {};
     if (!v || !((e.source === v.a.contentWindow && e.origin === location.origin) || (e.source === v.b.contentWindow && e.origin === v.originB))) return;
     if (m.t === "split-keyev") { splitKey(String(m.code || ""), !!m.down, !!m.repeat); return; }
-    if (m.t === "split-need-game" && e.source === v.b.contentWindow) { splitSendGame(v); return; }
+    if (m.t === "split-need-game" && e.source === v.b.contentWindow) { void splitSendGame(v); return; }
     if (m.t === "split-save" && e.source === v.b.contentWindow) { splitTakeSave(m.key, m.value); return; }
     if (m.t === "split-ready") {
       v.ready.add(m.pilot);
@@ -4334,6 +4351,12 @@ async function splitPilotStart() {
   toParent({ t: "split-ready", pilot: SPLIT_PILOT });
   quick.busy = true; quick.want = true; quick.pressedAt = Date.now();
   try {
+    // (a frame of another site has none of this site's copies: the parent's game comes in a message -- splitSendGame)
+    if (SPLIT_REMOTE && !runs(source, QUICK)) {
+      toParent({ t: "split-need-game", game: QUICK });
+      splitSay("the right pilot's game: its files coming over");
+      for (const until = Date.now() + 180000; Date.now() < until && !runs(source, QUICK);) await new Promise((r) => setTimeout(r, 250));
+    }
     if (!source || !runs(source, QUICK)) {
       const h = holderOf(QUICK);
       if (h) switchTo(h, QUICK);

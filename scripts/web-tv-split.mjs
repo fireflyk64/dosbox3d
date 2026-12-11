@@ -8,7 +8,9 @@
 // "TV SPLIT OK".
 //
 //   node web-tv-split.mjs PAGE_URL LOBBY_URL [seconds]
-//   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, OFFLINE, SECOND, P2 (mouse | keys: the default), HALL (the test's own lobby)
+//   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, OFFLINE, SECOND, P2 (mouse | keys: the default), HALL (the test's own lobby),
+//        SPLITSITE (the right pilot's frame from another site's web/splitframe/: its own process, the game sent over;
+//        "self": both from the page's site, whatever web/site.js says)
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -43,7 +45,10 @@ const page = await ctx.newPage();
 await page.addInitScript(() => {
   const mk = (i) => ({ id: `Mock Pad ${i} (STANDARD GAMEPAD)`, index: i, connected: true, mapping: "standard", timestamp: 0,
                        axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })) });
-  window.__pads = window.top !== window && window.top.__pads ? window.top.__pads : [mk(0), mk(1)];
+  // (a frame of the page's site shares the page's pads; a frame of another site has its own, set beside them: setPads)
+  let top = null;
+  try { top = window.top !== window && window.top.__pads ? window.top.__pads : null; } catch (e) { top = null; }
+  window.__pads = top || [mk(0), mk(1)];
   navigator.getGamepads = () => window.__pads;
   // (each picture the emulator puts on its canvas, timed: the frames as the screen shows them)
   window.__puts = [];
@@ -69,6 +74,7 @@ u.searchParams.set("server", lobbyUrl);
 u.searchParams.set("env.WCNET_LOG", "2");
 u.searchParams.set("splitkeylog", "1");
 if (process.env.HALL) u.searchParams.set("hall", process.env.HALL);
+if (process.env.SPLITSITE) u.searchParams.set("splitsite", process.env.SPLITSITE);
 await page.goto(u.toString());
 await page.waitForFunction(() => document.getElementById("qSplit") && !document.getElementById("qSplit").disabled, null, { timeout: 90000 }).catch(() => {});
 check(!!(await page.$("#qSplit")) && await page.isVisible("#qSplit"), "Play split screen is offered (?split)");
@@ -78,6 +84,14 @@ if (process.env.OFFLINE) { await page.click("#qSplitMore"); await page.click("#q
 else await page.click("#qSplit");
 const said = (who, re) => logs.some((l) => l.startsWith(`[${who}] `) && re.test(l));
 check(await until(() => said("P1", /Duo 2 flies level 0/) && said("P2", /Duo flies level 0/), 150000), "both games fly the first level, each hearing the other");
+if (process.env.SPLITSITE) {
+  const want = process.env.SPLITSITE === "self" ? u.origin : new URL(process.env.SPLITSITE).origin;
+  const fb = await (await page.$("#splitB")).contentFrame();
+  const origin = await fb.evaluate(() => location.origin).catch((e) => String(e));
+  check(origin === want, `the right pilot's game from ${want} (${origin})`);
+  if (want !== u.origin) check(logs.some((l) => /split screen: Terminal Velocity's \d+ files/.test(l)) && said("P2", /files from the parent page/),
+                               "its game sent over from the page");
+}
 // (offline: run with LOBBY_URL a server that is not there -- the games must not need it)
 check(process.env.OFFLINE ? said("P1", /room TV-SPLIT of the two games/) && said("P2", /room TV-SPLIT of the two games/)
                          : said("P1", /lobby: joined room/) && said("P2", /lobby: joined room/),
@@ -160,9 +174,10 @@ console.log(`${stamp()} settled: the left game turned ${d1.toFixed(0)} degrees i
 if ((process.env.P2 || "keys") === "keys") {
   await settle();
   h1 = heading("P1"); h2 = heading("P2");
-  await page.evaluate(() => { window.__pads[1].axes[0] = -1; });
+  const setPads = async (x) => { for (const f of page.frames()) await f.evaluate((v) => { if (window.__pads) window.__pads[1].axes[0] = v; }, x).catch(() => {}); };
+  await setPads(-1);
   await sleep(2500);
-  await page.evaluate(() => { window.__pads[1].axes[0] = 0; });
+  await setPads(0);
   await sleep(2500);
   d1 = turn(h1, heading("P1")); d2 = turn(h2, heading("P2"));
   console.log(`${stamp()} the second pad's stick left: left game ${d1.toFixed(0)} degrees, right ${d2.toFixed(0)}`);

@@ -28,8 +28,14 @@
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     html = await r.text();
   } catch (e) { say(`The game page could not be loaded: ${e.message}`); return; }
-  // (its own addresses -- scripts, the emulator, the data -- are its site's: a base before anything else in its head)
-  const base = `<base href="${from.href.replace(/"/g, "%22")}">`;
+  // (its own addresses -- scripts, the emulator, the data -- are its site's: a base before anything else in its head;
+  // a page with a base of its own, a one-game page's "../dosbox/", has that one, made whole against its address)
+  let where = from.href;
+  html = html.replace(/<base\s[^>]*href=["']?([^"' >]+)["']?[^>]*>/i, (m, href) => {
+    try { where = new URL(href, from.href).href; } catch (e) { /* its address */ }
+    return "";
+  });
+  const base = `<base href="${where.replace(/"/g, "%22")}">`;
   html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => h + base) : base + html;
   // (its Content Security Policy's 'self' -- its own scripts only -- meant its own site: here that is the site it came
   // from, named beside 'self', which is this one)
