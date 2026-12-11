@@ -324,3 +324,57 @@ the game's state is a bug, and the user called it "very buggy". To finish it, ea
 * `docs/quickplay.md`: the one-game pages.
 * Commits on `retrovega` from `d60e395a` (design 1's first steps) to `54a107ff` (the last test change), with the user's
   words quoted in their messages.
+
+---
+
+## 9. Wing Commander 1 and 2 (2026-12-10): the same design, and it is fast
+
+The user, 2026-12-10: "side by side split screen wing commander 1 and 2 using similar techniques as terminal velocity.
+Basically if no mobile then the split screen button shows up. And then 2 640x400 windows show side by side ... one to
+use mouse and the other keyboard with a few keys the mouse player can use (maybe wheel helps cycle guns and missile)";
+then "Put behind split flag".
+
+**Why it works here when Terminal Velocity's did not:** the cost is the emulated CPU. Terminal Velocity wants ~55,000
+cycles a millisecond per game (30,000 in its lighter split settings); Wing Commander flies at 16,000 (its 20 fps page
+default; WC2 caps itself at 15 fps), so two games fit in the one thread's ~70,000. Measured headless on this machine
+(scripts/web-wc-split.mjs; each game at 640 x 400; "alone" = the left game after the right frame is emptied, same run):
+
+| Game, CPU | Split: frames a wall second, each (fewest) | Real time | Left game alone |
+|---|---|---|---|
+| WC1 Gimle 1, full speed | 20.9 / 20.6 (16, 15) | 99% / 98% | 21.1, 100% |
+| WC1 Gimle 1, CPU slowed 2x | 16.4 / 15.7 (10, 10) | 77% / 85% | 20.7, 100% |
+| WC2 1/0, full speed | 16.2 / 15.6 (15, 15) | 100% / 100% | 15.6, 100% |
+
+A first WC2 run read 9 fps at 58% of real time while another session's ffmpeg held three of the machine's cores: the
+alone measure was added so a run compares both on the same machine at the same moment.
+
+**Where:** `/dosbox/?split`, a computer only (never a phone or a tablet). A **Split screen** button beside Fly Alone,
+for Wing Commander 1 or 2 (The Secret Missions 2 and the Special Operations too), where Fly Alone would be: no room, or
+a room this page hosts alone, whose mission and settings the pair then flies (else the first mission). Offline only:
+a room has two seats and the pair takes both (the two frames' own room over a MessageChannel, `localGame`, as TV's
+offline mode).
+
+**Code (web/wc.js):** `openWcSplitView` (the parent), `splitFrames` (the frames and the bar, shared with TV's
+`openSplitView`), `wcSplitStart` (a frame: its game from the browser's saved copies, the room, the left pilot hosts and
+flies once the right pilot is in, the right follows as a guest), `splitWcMouse`, the key tables `WC_SPLIT_LEFT`,
+`WC_SPLIT_RIGHT`, `WC_SPLIT_BOTH` in `splitKey` (`splitView.kind` "wc"). A frame is the /dosbox page with
+`?splitgame=<id>&splitpilot=1|2&splitnet=local&lobby=off&game=<id>` (+ the room's `mission`, `rocks`, `bumps`,
+`latency`, `fps`, `caphull`); `body.splitwc` shows its picture alone (index.html).
+
+**Controls:**
+* Left pilot (keyboard, left half): W A S D steer, Q E roll, Space guns, F missile, Tab afterburner, R V speed, G next
+  gun, X next missile, T target, Z lock, C comms (answers 1-5), B nav map, ` autopilot (the host's: a guest's
+  autopilot is locked out, so the left pilot's).
+* Right pilot (mouse + the keyboard's right half): the game's own mouse steering (locked in its frame), left button
+  guns; in flight the right button a missile, the wheel the next gun (up) or missile (down), the middle button the next
+  target. Keys: I K speed, J L roll, H or right Shift afterburner, U target, O lock, ; comms (answers 6-0 as 1-5),
+  Enter missile, the arrows (up/down speed, left/right roll), the keypad (+ - speed, 0 afterburner, Enter missile,
+  . lock, / target, * comms, digits).
+* Both: Esc, P (pause), Y N.
+* The left game's mouse: never locked (`[sdl] autolock=false`, the pointer where it is) for the menus and WC2's
+  barracks door; in flight none of it reaches the game (it would steer). The right game is silent (one game's AdLib:
+  two scores at once would be noise).
+
+**Test:** `GAME_FILE=<GOG WC1 installer> node scripts/web-wc-split.mjs http://HOST/dosbox/ 30` (WC2: its installer,
+`MISSION=1/0 DOOR=0.48,0.55`): keys to the right game only, mouse mappings, 640 x 400, silence, frames per wall
+second; ends "WC SPLIT OK".
